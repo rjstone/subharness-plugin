@@ -1,0 +1,320 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { createServer } from "../src/server.ts";
+import { loadConfig } from "../src/config.ts";
+import { BackendUnavailable } from "../src/opencode.ts";
+import { FakeBackend } from "./fake-backend.ts";
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function setup(env: Record<string, string> = {}, prepare?: (stateDir: string) => void, progressMs?: number) {
+  const root = mkdtempSync(join(tmpdir(), "subharness-tools-"));
+  const stateDir = join(root, "state");
+  const project = join(root, "project");
+  mkdirSync(project, { recursive: true });
+  prepare?.(stateDir);
+  const cfg = loadConfig({ SUBHARNESS_STATE_DIR: stateDir, ...env });
+  const backend = new FakeBackend();
+  const server = createServer({ cfg, backend, processCwd: project, progressMs });
+  const client = new Client({ name: "test", version: "0.0.0" });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(a), client.connect(b)]);
+  const call = async (name: string, args: Record<string, unknown> = {}) => {
+    const r = (await client.callTool({ name, arguments: args })) as { content: { type: string; text: string }[]; isError?: boolean };
+    return { text: r.content.map((c) => c.text).join("\n"), isError: r.isError === true };
+  };
+  const close = async () => {
+    await client.close();
+    await server.close();
+    rmSync(root, { recursive: true, force: true });
+  };
+  return { root, stateDir, project, backend, client, call, close };
+}
+
+const taskId = (text: string) => /task_id: ([A-Za-z0-9_-]+)/.exec(text)?.[1];
+
+test("tools are listed", async () => {
+  const t = await setup();
+  try {
+    const { tools } = await t.client.listTools();
+    assert.deepEqual(tools.map((x) => x.name).sort(), ["agent", "list", "models", "send_message", "stop", "wait"]);
+  } finally {
+    await t.close();
+  }
+});
+
+test("agent in the foreground returns the report and status completed", async () => {
+  const t = await setup();
+  try {
+    const r = await t.call("agent", { prompt: "look around", description: "explore" });
+    assert.equal(r.isError, false, r.text);
+    assert.match(r.text, /the report/);
+    assert.match(r.text, /status: completed/);
+    assert.match(r.text, /steps 2/);
+    assert.equal(t.backend.prompts[0].agent, "subharness-reader");
+    assert.equal(t.backend.sessions[0].cwd, t.project);
+  } finally {
+    await t.close();
+  }
+});
+
+test("a slow agent moves to the background after the foreground limit; wait returns the report", async () => {
+  const t = await setup({ SUBHARNESS_FOREGROUND_SECONDS: "1" });
+  try {
+    t.backend.delayMs = 3000;
+    const started = Date.now();
+    const r = await t.call("agent", { prompt: "slow", description: "slow task" });
+    assert.ok(Date.now() - started < 2500);
+    assert.match(r.text, /Moved to the background; call wait with this task_id\./);
+    assert.match(r.text, /status: running/);
+    const id = taskId(r.text)!;
+    let w = await t.call("wait", { task_id: id, timeout_seconds: 60 }); // capped at 1 s
+    for (let i = 0; i < 5 && !/status: completed/.test(w.text); i++) w = await t.call("wait", { task_id: id });
+    assert.match(w.text, /the report/);
+    assert.match(w.text, /status: completed/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("run_in_background returns a task id at once and list shows it", async () => {
+  const t = await setup();
+  try {
+    t.backend.delayMs = 500;
+    const r = await t.call("agent", { prompt: "bg", description: "background task", run_in_background: true });
+    const id = taskId(r.text)!;
+    assert.ok(id);
+    assert.match(r.text, /status: running/);
+    const l = await t.call("list");
+    assert.match(l.text, new RegExp(`${id}.*status: running`));
+    assert.match(l.text, /background task/);
+    assert.match(l.text, /subharness-reader/);
+    await t.call("wait", { task_id: id });
+  } finally {
+    await t.close();
+  }
+});
+
+test("worktree isolation needs a git work tree; a read-only agent works in the same dir", async () => {
+  const t = await setup();
+  try {
+    const bad = await t.call("agent", { prompt: "edit", description: "edit", isolation: "worktree", cwd: t.project });
+    assert.equal(bad.isError, true);
+    assert.match(bad.text, /git work tree/);
+    assert.equal(t.backend.sessions.length, 0);
+    const ok = await t.call("agent", { prompt: "read", description: "read", cwd: t.project });
+    assert.equal(ok.isError, false, ok.text);
+    assert.match(ok.text, /status: completed/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("editing agent types without isolation are refused", async () => {
+  const t = await setup();
+  try {
+    for (const type of ["subharness-editor", "build"]) {
+      const r = await t.call("agent", { prompt: "x", description: "x", subagent_type: type });
+      assert.equal(r.isError, true);
+      assert.match(r.text, /isolation/);
+    }
+    assert.equal(t.backend.sessions.length, 0);
+  } finally {
+    await t.close();
+  }
+});
+
+test("worktree isolation in a git repo runs the editor in the worktree and lists changed files", async () => {
+  const t = await setup();
+  try {
+    const git = (...a: string[]) => execFileSync("git", ["-C", t.project, ...a], { stdio: "pipe" });
+    git("init", "-q");
+    writeFileSync(join(t.project, "a.txt"), "a\n");
+    git("add", ".");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
+    const r = await t.call("agent", { prompt: "edit", description: "edit", isolation: "worktree", cwd: t.project });
+    assert.equal(r.isError, false, r.text);
+    assert.equal(t.backend.prompts[0].agent, "subharness-editor");
+    const wt = t.backend.sessions[0].cwd;
+    assert.ok(wt.startsWith(join(t.stateDir, "worktrees")));
+    assert.match(r.text, /worktree .* \(subharness\//);
+    assert.match(r.text, /No files changed/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("an explicit cwd that does not exist is an error", async () => {
+  const t = await setup();
+  try {
+    const r = await t.call("agent", { prompt: "x", description: "x", cwd: join(t.root, "missing") });
+    assert.equal(r.isError, true);
+    assert.match(r.text, /does not exist/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("a running task from an earlier server is interrupted; send_message resumes the same session", async () => {
+  const t = await setup({}, (stateDir) => {
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(join(stateDir, "tasks.json"), JSON.stringify({ tasks: [{
+      id: "ses_old", description: "old task", agent: "subharness-reader", cwd: tmpdir(), mode: "read",
+      status: "running", createdAt: Date.now() - 1000, counters: { steps: 3, edits: 0, compactions: 0, nudges: 0 },
+    }] }));
+  });
+  try {
+    const l = await t.call("list");
+    assert.match(l.text, /ses_old.*status: interrupted/);
+    const r = await t.call("send_message", { task_id: "ses_old", message: "carry on" });
+    assert.equal(r.isError, false, r.text);
+    assert.deepEqual(t.backend.prompts.map((p) => [p.id, p.text]), [["ses_old", "carry on"]]);
+    assert.match(r.text, /status: completed/);
+    assert.match(r.text, /steps 5/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("invalid task ids are refused", async () => {
+  const t = await setup();
+  try {
+    for (const [tool, args] of [["send_message", { task_id: "../x", message: "m" }], ["wait", { task_id: "a b" }], ["stop", { task_id: "x/y" }]] as const) {
+      const r = await t.call(tool, args);
+      assert.equal(r.isError, true, tool);
+      assert.match(r.text, /invalid task id/);
+    }
+    assert.equal(t.backend.prompts.length, 0);
+  } finally {
+    await t.close();
+  }
+});
+
+test("an unavailable backend gives an error naming SUBHARNESS_OPENCODE_BIN; list still works", async () => {
+  const t = await setup();
+  try {
+    t.backend.startError = new BackendUnavailable("opencode could not be started");
+    const r = await t.call("agent", { prompt: "x", description: "x" });
+    assert.equal(r.isError, true);
+    assert.match(r.text, /SUBHARNESS_OPENCODE_BIN/);
+    const l = await t.call("list");
+    assert.equal(l.isError, false);
+    assert.match(l.text, /No tasks/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("a provider error fails the task with its message", async () => {
+  const t = await setup();
+  try {
+    t.backend.failWith = "provider.free-limit (429): free limit reached";
+    const r = await t.call("agent", { prompt: "x", description: "x" });
+    assert.match(r.text, /status: failed/);
+    assert.match(r.text, /free limit reached/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("the fifth task with SUBHARNESS_MAX_TASKS=4 is queued", async () => {
+  const t = await setup({ SUBHARNESS_MAX_TASKS: "4" });
+  try {
+    t.backend.delayMs = 800;
+    const ids: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const r = await t.call("agent", { prompt: `p${i}`, description: `task ${i}`, run_in_background: true });
+      ids.push(taskId(r.text)!);
+    }
+    const l = await t.call("list");
+    assert.match(l.text, new RegExp(`${ids[4]}.*status: queued`));
+    assert.equal((l.text.match(/status: running/g) ?? []).length, 4);
+    const w = await t.call("wait", { task_id: ids });
+    assert.equal((w.text.match(/status: completed/g) ?? []).length, 5);
+  } finally {
+    await t.close();
+  }
+});
+
+test("stop interrupts a running task and returns the partial text", async () => {
+  const t = await setup();
+  try {
+    t.backend.delayMs = 5000;
+    const r = await t.call("agent", { prompt: "long", description: "long", run_in_background: true });
+    const id = taskId(r.text)!;
+    await sleep(50);
+    const s = await t.call("stop", { task_id: id });
+    assert.deepEqual(t.backend.interrupts, [id]);
+    assert.match(s.text, /partial answer/);
+    assert.match(s.text, /status: stopped/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("a loose model name is resolved before prompting", async () => {
+  const t = await setup();
+  try {
+    const r = await t.call("agent", { prompt: "x", description: "x", model: "opus 5.5#high" });
+    assert.equal(r.isError, false, r.text);
+    assert.equal(t.backend.prompts[0].model, "anthropic/claude-opus-5-5#high");
+    const bad = await t.call("agent", { prompt: "x", description: "x", model: "nothing 9" });
+    assert.equal(bad.isError, true);
+    assert.match(bad.text, /models tool/);
+    const m = await t.call("models", { filter: "kimi" });
+    assert.match(m.text, /opencode\/kimi-k3-free/);
+    assert.doesNotMatch(m.text, /opus/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("shared mode without the plugin agents refuses instead of falling back", async () => {
+  const t = await setup({ SUBHARNESS_SERVER: "shared" });
+  try {
+    t.backend.agentList = ["build", "general"];
+    const r = await t.call("agent", { prompt: "x", description: "x" });
+    assert.equal(r.isError, true);
+    assert.match(r.text, /SUBHARNESS_SERVER=private/);
+    assert.equal(t.backend.prompts.length, 0);
+  } finally {
+    await t.close();
+  }
+});
+
+test("a nudge prompts the same session; past the nudge budget the guard stops the task", async () => {
+  const t = await setup({ SUBHARNESS_READ_STEPS: "2", SUBHARNESS_MAX_NUDGES: "1" });
+  try {
+    t.backend.steps = 3;
+    const r = await t.call("agent", { prompt: "read a lot", description: "reader" });
+    const ids = new Set(t.backend.prompts.map((p) => p.id));
+    assert.equal(ids.size, 1);
+    assert.deepEqual(t.backend.prompts.map((p) => p.text), ["read a lot", "You have read enough. Answer now from what you have."]);
+    assert.match(r.text, /status: stopped/);
+    assert.match(r.text, /over-budget/);
+    assert.match(r.text, /nudges 1/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("foreground calls send progress notifications when asked", async () => {
+  const t = await setup({}, undefined, 100);
+  try {
+    t.backend.delayMs = 450;
+    const seen: unknown[] = [];
+    const r = await t.client.callTool({ name: "agent", arguments: { prompt: "x", description: "x" } }, undefined, {
+      onprogress: (p) => seen.push(p),
+    });
+    assert.ok(seen.length >= 2, `got ${seen.length} notifications`);
+    assert.match(JSON.stringify(r), /status: completed/);
+  } finally {
+    await t.close();
+  }
+});

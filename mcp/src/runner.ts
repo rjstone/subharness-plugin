@@ -1,0 +1,152 @@
+// Runs one turn of a task: prompt, watch the events through RunMonitor (nudge, stop), collect the report.
+import type { Backend, BackendEvent } from "./backend.ts";
+import type { Config } from "./config.ts";
+import { RunMonitor } from "./guards.ts";
+import type { TaskRecord, TaskRegistry } from "./registry.ts";
+import { changedFiles } from "./worktree.ts";
+
+export interface RunDeps {
+  cfg: Config;
+  backend: Backend;
+  registry: TaskRegistry;
+  now?: () => number;
+  /** How often the time guards are checked (default 1000 ms). */
+  tickMs?: number;
+}
+
+const SAVE_EVERY_MS = 1000;
+
+export function truncate(text: string, max: number): string {
+  if (max <= 0 || text.length <= max) return text;
+  return `${text.slice(0, max)}\n[truncated: ${text.length - max} more characters]`;
+}
+
+function message(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+type Next = IteratorResult<BackendEvent>;
+
+/**
+ * Sends `text` to the task's session and follows it until the turn ends, a guard stops it or `signal` aborts
+ * (the caller's stop). A nudge interrupts the current turn and, once it is idle, prompts the same session
+ * with the nudge message, so only one turn runs at a time. The record is saved as the run progresses.
+ */
+export async function runTask(deps: RunDeps, rec: TaskRecord, text: string, signal: AbortSignal): Promise<TaskRecord> {
+  const { cfg, backend, registry } = deps;
+  const now = deps.now ?? Date.now;
+  const tickMs = deps.tickMs ?? 1000;
+  const finish = (status: TaskRecord["status"], error?: string) => {
+    rec.status = status;
+    if (error === undefined) delete rec.error; else rec.error = error;
+    rec.finishedAt = now();
+    registry.upsert(rec);
+    return rec;
+  };
+  if (signal.aborted) return finish("stopped", "stopped before it started");
+
+  rec.status = "running";
+  delete rec.error;
+  delete rec.finishedAt;
+  registry.upsert(rec);
+
+  const base = { ...rec.counters };
+  const monitor = new RunMonitor(cfg, rec.mode, rec.maxTurns, now());
+  const sync = () => {
+    const c = monitor.counters;
+    rec.counters = { steps: base.steps + c.steps, edits: base.edits + c.edits, compactions: base.compactions + c.compactions, nudges: base.nudges + c.nudges };
+  };
+  let lastSave = now();
+  const saveSoon = () => {
+    if (now() - lastSave >= SAVE_EVERY_MS) { registry.upsert(rec); lastSave = now(); }
+  };
+
+  const ac = new AbortController();
+  const it = backend.events(rec.id, ac.signal)[Symbol.asyncIterator]();
+  const pull = () => { const p = it.next(); p.catch(() => {}); return p; };
+  let next: Promise<Next> = pull();
+  const aborted = new Promise<"abort">((resolve) => {
+    if (signal.aborted) resolve("abort");
+    else signal.addEventListener("abort", () => resolve("abort"), { once: true });
+  });
+  const interrupt = () => backend.interrupt(rec.id).catch(() => {});
+  let outcome: { status: TaskRecord["status"]; error?: string } | undefined;
+  let providerError: string | undefined;
+  let pendingNudge: string | undefined;
+
+  try {
+    await backend.prompt(rec.id, { text, agent: rec.agent, model: rec.model });
+    while (!outcome) {
+      let timer: NodeJS.Timeout | undefined;
+      const tick = new Promise<"tick">((resolve) => { timer = setTimeout(() => resolve("tick"), tickMs); timer.unref(); });
+      const r = await Promise.race([next, tick, aborted]);
+      clearTimeout(timer);
+      if (r === "abort") {
+        await interrupt();
+        outcome = { status: "stopped", error: "stopped by the caller" };
+      } else if (r === "tick") {
+        const v = monitor.checkTime(now());
+        if (v.kind === "stop") {
+          await interrupt();
+          outcome = { status: "stopped", error: `stopped by the run guard: ${v.reason}` };
+        }
+      } else if (r.done) {
+        outcome = { status: "failed", error: "the opencode event stream ended before the task finished" };
+      } else {
+        next = pull();
+        const ev = r.value;
+        if (ev.type === "error") {
+          providerError = ev.message;
+        } else if (ev.type === "idle") {
+          if (pendingNudge !== undefined) {
+            const nudge = pendingNudge;
+            pendingNudge = undefined;
+            providerError = undefined;
+            await backend.prompt(rec.id, { text: nudge, agent: rec.agent, model: rec.model });
+            monitor.nudged();
+            sync();
+            registry.upsert(rec);
+          } else {
+            outcome = providerError === undefined ? { status: "completed" } : { status: "failed", error: providerError };
+          }
+        } else {
+          const v = monitor.observe(ev, now());
+          sync();
+          if (v.kind === "nudge" && pendingNudge === undefined) {
+            pendingNudge = v.message;
+            await interrupt();
+          } else if (v.kind === "stop") {
+            await interrupt();
+            outcome = { status: "stopped", error: `stopped by the run guard: ${v.reason}` };
+          }
+          saveSoon();
+        }
+      }
+    }
+  } catch (e) {
+    outcome = { status: "failed", error: message(e) };
+  } finally {
+    ac.abort();
+  }
+
+  sync();
+  let report = "";
+  try {
+    report = await backend.lastReply(rec.id);
+  } catch (e) {
+    if (outcome.status === "completed") outcome = { status: "failed", error: `could not read the reply: ${message(e)}` };
+  }
+  report = truncate(report, cfg.maxOutputChars);
+  if (rec.mode === "edit" && rec.worktree) {
+    try {
+      const files = await changedFiles(rec.worktree.path);
+      report += files.length
+        ? `\n\nChanged files in ${rec.worktree.path} (branch ${rec.worktree.branch}):\n${files.map((f) => `- ${f}`).join("\n")}`
+        : `\n\nNo files changed in ${rec.worktree.path}.`;
+    } catch (e) {
+      report += `\n\nCould not list changed files: ${message(e)}`;
+    }
+  }
+  rec.result = report;
+  return finish(outcome.status, outcome.error);
+}

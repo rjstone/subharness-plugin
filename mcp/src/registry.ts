@@ -11,6 +11,7 @@ export interface TaskRecord {
   cwd: string;
   mode: "read" | "edit";
   worktree?: { path: string; branch: string };
+  maxTurns?: number;
   status: TaskStatus;
   createdAt: number;
   finishedAt?: number;

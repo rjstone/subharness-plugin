@@ -1,0 +1,336 @@
+// The MCP tools: agent, send_message, wait, stop, list, models.
+import { randomBytes } from "node:crypto";
+import { statSync } from "node:fs";
+import { z } from "zod";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { Backend } from "./backend.ts";
+import type { Config } from "./config.ts";
+import type { Limiter } from "./limiter.ts";
+import { resolveModel } from "./models.ts";
+import { BackendUnavailable } from "./opencode.ts";
+import { resolveProjectDir } from "./project.ts";
+import type { TaskRecord, TaskRegistry } from "./registry.ts";
+import { runTask } from "./runner.ts";
+import { createWorktree, isGitWorkTree } from "./worktree.ts";
+
+export interface ToolDeps {
+  cfg: Config;
+  backend: Backend;
+  registry: TaskRegistry;
+  limiter: Limiter;
+  processCwd: string;
+  /** Interval of progress notifications during foreground calls (default 10 s). */
+  progressMs?: number;
+}
+
+const READER = "subharness-reader";
+const EDITOR = "subharness-editor";
+const PLUGIN_AGENTS = [READER, EDITOR];
+const TASK_ID = /^[A-Za-z0-9_-]+$/;
+const BACKGROUND_TEXT = "Moved to the background; call wait with this task_id.";
+
+class ToolError extends Error {}
+
+type Extra = {
+  _meta?: { progressToken?: string | number };
+  sendNotification: (n: { method: "notifications/progress"; params: { progressToken: string | number; progress: number; message?: string } }) => Promise<void>;
+};
+
+type Result = { content: { type: "text"; text: string }[]; isError?: boolean };
+
+const text = (t: string): Result => ({ content: [{ type: "text", text: t }] });
+
+function errorResult(e: unknown): Result {
+  let msg = e instanceof Error ? e.message : String(e);
+  if (e instanceof BackendUnavailable && !msg.includes("SUBHARNESS_OPENCODE_BIN")) {
+    msg += ". Check that opencode v2 is installed: set SUBHARNESS_OPENCODE_BIN to its path, or SUBHARNESS_SERVER to a running opencode server.";
+  }
+  return { content: [{ type: "text", text: `Error: ${msg}` }], isError: true };
+}
+
+export function statusLine(rec: TaskRecord): string {
+  const c = rec.counters;
+  let line = `task_id: ${rec.id} | status: ${rec.status} | steps ${c.steps}, edits ${c.edits}, compactions ${c.compactions}, nudges ${c.nudges}`;
+  if (rec.worktree) line += ` | worktree ${rec.worktree.path} (${rec.worktree.branch})`;
+  return line;
+}
+
+function report(rec: TaskRecord): string {
+  const parts: string[] = [];
+  if (rec.result) parts.push(rec.result);
+  if (rec.error) parts.push(`Error: ${rec.error}`);
+  parts.push(statusLine(rec));
+  return parts.join("\n\n");
+}
+
+function checkId(id: string): string {
+  if (!TASK_ID.test(id)) throw new ToolError(`invalid task id "${id}": use the task_id an earlier call returned`);
+  return id;
+}
+
+export function registerTools(server: McpServer, deps: ToolDeps): void {
+  const { cfg, backend, registry, limiter } = deps;
+  const progressMs = deps.progressMs ?? 10_000;
+  const running = new Map<string, { promise: Promise<TaskRecord>; ac: AbortController }>();
+
+  const startRun = (rec: TaskRecord, prompt: string) => {
+    const ac = new AbortController();
+    rec.status = "queued";
+    registry.upsert(rec);
+    const promise = limiter
+      .run(() => runTask({ cfg, backend, registry }, rec, prompt, ac.signal))
+      .catch((e) => {
+        rec.status = "failed";
+        rec.error = e instanceof Error ? e.message : String(e);
+        rec.finishedAt = Date.now();
+        registry.upsert(rec);
+        return rec;
+      })
+      .finally(() => {
+        if (running.get(rec.id)?.promise === promise) running.delete(rec.id);
+      });
+    running.set(rec.id, { promise, ac });
+    return promise;
+  };
+
+  /** Waits up to `seconds` for the promises, sending progress notifications if the request asked for them. */
+  const waitFor = async (promises: Promise<unknown>[], seconds: number, extra: Extra, ids: string[]): Promise<boolean> => {
+    const token = extra._meta?.progressToken;
+    let n = 0;
+    const progress = token === undefined ? undefined : setInterval(() => {
+      const msg = ids.map((id) => {
+        const r = registry.get(id);
+        return r ? `${id}: ${r.status}, ${r.counters.steps} steps, ${r.counters.edits} edits` : id;
+      }).join("; ");
+      extra.sendNotification({ method: "notifications/progress", params: { progressToken: token, progress: ++n, message: msg } }).catch(() => {});
+    }, progressMs);
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const done = Promise.all(promises).then(() => true);
+      const timeout = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), seconds * 1000); });
+      return await Promise.race([done, timeout]);
+    } finally {
+      clearTimeout(timer);
+      if (progress) clearInterval(progress);
+    }
+  };
+
+  const foreground = async (rec: TaskRecord, promise: Promise<TaskRecord>, background: boolean | undefined, extra: Extra): Promise<Result> => {
+    if (background) return text(`Started in the background; call wait with this task_id.\n\n${statusLine(rec)}`);
+    const done = await waitFor([promise], cfg.foregroundSeconds, extra, [rec.id]);
+    if (!done) return text(`${BACKGROUND_TEXT}\n\n${statusLine(rec)}`);
+    const r = await promise;
+    return { content: [{ type: "text", text: report(r) }], isError: r.status === "failed" ? true : undefined };
+  };
+
+  const roots = async (): Promise<string[]> => {
+    if (!server.server.getClientCapabilities()?.roots) return [];
+    try {
+      const r = await server.server.listRoots(undefined, { timeout: 5000 });
+      return r.roots.map((x) => x.uri);
+    } catch {
+      return [];
+    }
+  };
+
+  /** Shared and URL servers can't get our agents injected: they must already be defined there. */
+  const checkAgentAvailable = async (agent: string) => {
+    if (cfg.server.kind === "private" || !PLUGIN_AGENTS.includes(agent)) return;
+    const available = await backend.agents();
+    if (available.includes(agent)) return;
+    throw new ToolError(
+      `the ${agent} agent is not defined on this opencode server (SUBHARNESS_SERVER=${cfg.server.kind === "url" ? cfg.server.url : "shared"}). ` +
+      `Read-only enforcement needs it: use private mode (SUBHARNESS_SERVER=private), or define ${PLUGIN_AGENTS.join(" and ")} in your opencode config.`,
+    );
+  };
+
+  /** A session id the registry has never seen, taken over as a read-only task. */
+  const adopt = (id: string, description: string): TaskRecord => ({
+    id, description, agent: READER, cwd: deps.processCwd, mode: "read", status: "interrupted",
+    createdAt: Date.now(), counters: { steps: 0, edits: 0, compactions: 0, nudges: 0 },
+  });
+
+  const tool = <A>(fn: (args: A, extra: Extra) => Promise<Result>) => async (args: A, extra: unknown): Promise<Result> => {
+    try {
+      return await fn(args, extra as Extra);
+    } catch (e) {
+      return errorResult(e);
+    }
+  };
+
+  server.registerTool("agent", {
+    description:
+      "Start a subagent on an opencode model to do a task and return its report. By default it is read-only " +
+      `(${READER}): it reads, searches and answers but cannot change files. To let it change files set ` +
+      `isolation: "worktree": it then works in a new git worktree on its own branch (default type ${EDITOR}) and ` +
+      "the report lists the changed files; your working tree is never touched. Calls that take longer than the " +
+      "foreground limit move to the background and return a task_id for wait.",
+    inputSchema: {
+      prompt: z.string().min(1).describe("The full task: the subagent sees nothing of this conversation"),
+      description: z.string().min(1).describe("A short (3-5 word) description of the task"),
+      subagent_type: z.string().optional().describe(`Agent to use (see list). Default ${READER}; any other type needs isolation: "worktree"`),
+      model: z.string().optional().describe('Model as "provider/model[#variant]" or loose words such as "opus 5.5" (see models)'),
+      run_in_background: z.boolean().optional().describe("Return a task_id at once instead of waiting"),
+      isolation: z.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files"),
+      cwd: z.string().optional().describe("Project directory (default: the client's first root, else the server's directory)"),
+      max_turns: z.number().int().positive().optional().describe("Stop after this many model steps"),
+    },
+  }, tool(async (args: {
+    prompt: string; description: string; subagent_type?: string; model?: string; run_in_background?: boolean;
+    isolation?: "worktree"; cwd?: string; max_turns?: number;
+  }, extra) => {
+    const agent = args.subagent_type ?? (args.isolation ? EDITOR : READER);
+    if (!args.isolation && agent !== READER) {
+      throw new ToolError(`subagent_type "${agent}" can change files; set isolation: "worktree" to run it in its own git worktree (only ${READER} runs without isolation)`);
+    }
+    if (args.cwd !== undefined) {
+      let isDir = false;
+      try { isDir = statSync(args.cwd).isDirectory(); } catch { /* missing */ }
+      if (!isDir) throw new ToolError(`cwd "${args.cwd}" does not exist or is not a directory`);
+    }
+    const dir = resolveProjectDir(args.cwd, await roots(), deps.processCwd);
+    if (!dir) throw new ToolError("no usable project directory: pass cwd");
+    if (args.isolation && !(await isGitWorkTree(dir))) {
+      throw new ToolError(`isolation: "worktree" needs a git work tree, and ${dir} is not inside one; run read-only (no isolation) or pick a git repository as cwd`);
+    }
+    await backend.start();
+    await checkAgentAvailable(agent);
+    const mode: TaskRecord["mode"] = agent === READER ? "read" : "edit";
+    let model: string | undefined;
+    if (args.model !== undefined) {
+      const r = resolveModel(args.model, await backend.models(), cfg.preferredProviders);
+      if ("candidates" in r) throw new ToolError(`model "${args.model}" is ambiguous; pick one of: ${r.candidates.join(", ")}`);
+      if ("none" in r) throw new ToolError(`no model matches "${args.model}"; list the available ones with the models tool`);
+      model = r.id;
+    } else if (mode === "read") {
+      model = cfg.readModel;
+    }
+    let worktree: TaskRecord["worktree"];
+    if (args.isolation) worktree = await createWorktree(dir, cfg.stateDir, `w${randomBytes(6).toString("hex")}`);
+    const sessionCwd = worktree?.path ?? dir;
+    const id = await backend.createSession({ cwd: sessionCwd, title: args.description });
+    if (!TASK_ID.test(id)) throw new ToolError(`opencode returned an unusable session id "${id}"`);
+    const rec: TaskRecord = {
+      id, description: args.description, agent, cwd: sessionCwd, mode, status: "queued", createdAt: Date.now(),
+      counters: { steps: 0, edits: 0, compactions: 0, nudges: 0 },
+    };
+    if (model !== undefined) rec.model = model;
+    if (worktree) rec.worktree = worktree;
+    if (args.max_turns !== undefined) rec.maxTurns = args.max_turns;
+    const promise = startRun(rec, args.prompt);
+    return foreground(rec, promise, args.run_in_background, extra);
+  }));
+
+  server.registerTool("send_message", {
+    description:
+      "Send a follow-up message to a finished, stopped or interrupted task: the same subagent session continues " +
+      "with its earlier context. Also accepts an opencode session id this server has not seen (taken over read-only).",
+    inputSchema: {
+      task_id: z.string().describe("The task_id of an earlier agent call"),
+      message: z.string().min(1).describe("What the subagent should do next"),
+      run_in_background: z.boolean().optional().describe("Return at once instead of waiting"),
+    },
+  }, tool(async (args: { task_id: string; message: string; run_in_background?: boolean }, extra) => {
+    const id = checkId(args.task_id);
+    if (running.has(id)) throw new ToolError(`task ${id} is still ${registry.get(id)?.status ?? "running"}; wait for it or stop it first`);
+    const rec = registry.get(id) ?? adopt(id, "adopted opencode session");
+    await backend.start();
+    await checkAgentAvailable(rec.agent);
+    delete rec.result;
+    const promise = startRun(rec, args.message);
+    return foreground(rec, promise, args.run_in_background, extra);
+  }));
+
+  server.registerTool("wait", {
+    description:
+      `Wait for one or more tasks and return their reports. Waits at most ${cfg.foregroundSeconds} s; a task still ` +
+      "running then shows status running: call wait again.",
+    inputSchema: {
+      task_id: z.union([z.string(), z.array(z.string()).min(1)]).describe("A task_id or a list of them"),
+      timeout_seconds: z.number().positive().optional().describe(`At most ${cfg.foregroundSeconds}`),
+    },
+  }, tool(async (args: { task_id: string | string[]; timeout_seconds?: number }, extra) => {
+    const ids = [...new Set((Array.isArray(args.task_id) ? args.task_id : [args.task_id]).map(checkId))];
+    const notes = new Map<string, string>();
+    for (const id of ids) {
+      if (registry.get(id)) continue;
+      // Never seen: take the opencode session over and show its last reply.
+      let reply: string;
+      try {
+        reply = await backend.lastReply(id);
+      } catch (e) {
+        if (e instanceof BackendUnavailable) throw e;
+        throw new ToolError(`unknown task id "${id}": neither this server nor opencode knows it`);
+      }
+      const rec = adopt(id, "adopted opencode session");
+      rec.result = reply;
+      registry.upsert(rec);
+      notes.set(id, "Adopted an opencode session this server had not seen; its run state is unknown, this is its last reply.");
+    }
+    const seconds = Math.min(args.timeout_seconds ?? cfg.foregroundSeconds, cfg.foregroundSeconds);
+    const pending = ids.map((id) => running.get(id)?.promise).filter((p): p is Promise<TaskRecord> => p !== undefined);
+    if (pending.length) await waitFor(pending, seconds, extra, ids);
+    const out = ids.map((id) => {
+      const rec = registry.get(id)!;
+      const body = rec.status === "running" || rec.status === "queued" ? statusLine(rec) : report(rec);
+      return notes.has(id) ? `${notes.get(id)}\n\n${body}` : body;
+    });
+    return text(out.join("\n\n---\n\n"));
+  }));
+
+  server.registerTool("stop", {
+    description: "Stop a running or queued task. Returns what it had written so far.",
+    inputSchema: { task_id: z.string().describe("The task_id to stop") },
+  }, tool(async (args: { task_id: string }) => {
+    const id = checkId(args.task_id);
+    const entry = running.get(id);
+    const rec = registry.get(id);
+    if (!entry || !rec) {
+      if (!rec) throw new ToolError(`unknown task id "${id}"`);
+      return text(`Task ${id} is not running.\n\n${report(rec)}`);
+    }
+    if (rec.status === "queued") {
+      // Not started: it would hold the caller until a slot frees, so mark it now; the runner skips it later.
+      entry.ac.abort();
+      rec.status = "stopped";
+      rec.error = "stopped before it started";
+      rec.finishedAt = Date.now();
+      registry.upsert(rec);
+      return text(report(rec));
+    }
+    entry.ac.abort();
+    return text(report(await entry.promise));
+  }));
+
+  server.registerTool("list", {
+    description: "List tasks (newest first, with status and worktree) and the agent types agent can use.",
+    inputSchema: {},
+  }, tool(async () => {
+    const tasks = registry.list();
+    const lines = tasks.length
+      ? tasks.map((t) => `- ${statusLine(t)} | ${t.agent}${t.model ? ` on ${t.model}` : ""} | ${t.description} | ${new Date(t.createdAt).toISOString()}`)
+      : ["No tasks."];
+    let agents = [...PLUGIN_AGENTS];
+    let note = "";
+    try {
+      agents = [...new Set([...PLUGIN_AGENTS, ...(await backend.agents())])];
+    } catch (e) {
+      note = `\n(opencode is not available, so its own agents are not listed: ${e instanceof Error ? e.message : String(e)})`;
+    }
+    return text(`Tasks:\n${lines.join("\n")}\n\nAgent types: ${agents.join(", ")}${note}\n` +
+      `Only ${READER} runs without isolation; the others need isolation: "worktree".`);
+  }));
+
+  server.registerTool("models", {
+    description: "List the models opencode can use, as provider/model ids for the model argument of agent.",
+    inputSchema: { filter: z.string().optional().describe("Only models whose id or name contains every word of this") },
+  }, tool(async (args: { filter?: string }) => {
+    const words = (args.filter ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+    const models = (await backend.models()).filter((m) => {
+      const hay = `${m.id} ${m.name}`.toLowerCase();
+      return words.every((w) => hay.includes(w));
+    });
+    if (!models.length) return text(words.length ? `No model matches "${args.filter}".` : "opencode lists no models.");
+    return text(models.map((m) => `- ${m.id} (${m.name})${m.free ? " free" : ""}${m.variants.length ? ` variants: ${m.variants.join(", ")}` : ""}`).join("\n"));
+  }));
+}
