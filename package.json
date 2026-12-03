@@ -1,26 +1,22 @@
 {
-  "name": "harness-plugin-template",
-  "version": "0.3.0",
-  "description": "Template for one coding-agent plugin that installs into Claude Code, Codex, Copilot, Cursor, Antigravity, Gemini CLI, opencode, Pi and other harnesses, and through npx skills.",
+  "name": "subharness",
+  "version": "0.1.0",
+  "description": "Run Claude Code subagents on opencode models. A Node MCP server starts subagent sessions on any model opencode can reach, so a task can go to a cheaper or different model while Claude stays the orchestrator.",
   "license": "MIT",
   "author": "rjstone",
-  "homepage": "https://github.com/rjstone/harness-plugin-template",
+  "homepage": "https://github.com/rjstone/subharness-plugin",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/rjstone/harness-plugin-template.git"
+    "url": "git+https://github.com/rjstone/subharness-plugin.git"
   },
   "type": "module",
   "keywords": [
-    "template",
-    "skills",
-    "agent-plugins",
-    "pi-package"
+    "subagents",
+    "opencode",
+    "mcp",
+    "delegation",
+    "models"
   ],
-  "pi": {
-    "skills": [
-      "./skills"
-    ]
-  },
   "engines": {
     "node": ">=22.18"
   },

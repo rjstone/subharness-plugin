@@ -1,14 +1,14 @@
 {
-  "name": "harness-plugin-template",
+  "name": "subharness",
   "owner": {
     "name": "rjstone"
   },
-  "description": "Single-plugin marketplace for harness-plugin-template. The plugin is the repository root.",
+  "description": "Single-plugin marketplace for subharness. The plugin is the repository root.",
   "plugins": [
     {
-      "name": "harness-plugin-template",
+      "name": "subharness",
       "source": "./",
-      "description": "Template for one coding-agent plugin that installs into Claude Code, Codex, Copilot, Cursor, Antigravity, Gemini CLI, opencode, Pi and other harnesses, and through npx skills."
+      "description": "Run Claude Code subagents on opencode models. A Node MCP server starts subagent sessions on any model opencode can reach, so a task can go to a cheaper or different model while Claude stays the orchestrator."
     }
   ]
 }

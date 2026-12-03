@@ -1,0 +1,1 @@
+{"servers":{"subharness":{"type":"stdio","command":"node","args":["{root}/mcp/dist/server.js"],"env":{"SUBHARNESS_STATE_DIR":"{data}"}}}}
