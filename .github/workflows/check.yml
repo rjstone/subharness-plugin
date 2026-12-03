@@ -1,0 +1,14 @@
+# Runs this repo's checks (scripts/ci.sh), Claude Code validation and, on main, the badges.
+# Generated from plugin.config.json by scripts/build.ts; don't edit by hand. The steps live in the
+# CI repo named by `ci.repo` (reusable workflow, called at `ci.ref`).
+name: check
+on: [push, pull_request, workflow_dispatch]   # workflow_dispatch: release.yml starts it after a manual release
+permissions:
+  contents: read
+jobs:
+  check:
+    permissions:
+      contents: write   # for the nested badges job; the nested check job lowers it to read
+    uses: rjstone/plugin-marketplace/.github/workflows/plugin-check.yml@main
+    with:
+      template-repo: rjstone/harness-plugin-template   # drift report; see AGENTS.md
