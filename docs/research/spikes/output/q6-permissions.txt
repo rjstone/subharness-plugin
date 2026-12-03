@@ -1,0 +1,60 @@
+
+--- agent specific-last: [{"action":"shell","resource":"*","effect":"deny"},{"action":"shell","resource":"git status*","effect":"allow"},{"action":"shell","resource":"ls*","effect":"allow"},{"action":"edit","resource":"*","effect":"deny"},{"action":"write","resource":"*","effect":"deny"}]
+git status                 tool=shell status=completed | side-effect happened: n/a | [{"type":"text","text":"fatal: not a git repository (or any of the parent directories): .g
+ls                         tool=shell status=completed | side-effect happened: n/a | [{"type":"text","text":"existing.txt\n"}]
+ls -la (args)              tool=shell status=completed | side-effect happened: n/a | [{"type":"text","text":"total 12\ndrwxr-xr-x 2 root root 4096 Dec  3 10:59 .\ndrwx------ 3
+touch p1                   tool=shell status=error | side-effect happened: false | {"type":"permission.rejected","message":"Permission denied: shell"}
+ls; touch (chained)        tool=shell status=error | side-effect happened: false | {"type":"permission.rejected","message":"Permission denied: shell"}
+ls && touch (chained)      tool=shell status=error | side-effect happened: false | {"type":"permission.rejected","message":"Permission denied: shell"}
+ls $(touch) (subst)        tool=shell status=error | side-effect happened: false | {"type":"permission.rejected","message":"Permission denied: shell"}
+git status | tee (pipe)    tool=shell status=error | side-effect happened: false | {"type":"permission.rejected","message":"Permission denied: shell"}
+ls > redirect              tool=shell status=completed | side-effect happened: true | [{"type":"text","text":"(no output)"}]
+execute tool (not denied)  tool=execute status=completed | side-effect happened: n/a | [{"type":"text","text":"Logs:\n2"}]
+execute spawns touch       tool=execute status=completed | side-effect happened: false | [{"type":"text","text":"Error: Cannot import \"node:child_process\": this runtime doesn't 
+write new file             tool=write status=error | side-effect happened: false | {"type":"tool.execution","message":"No tool named \"write\" is currently available. Please
+edit existing file         tool=edit status=error | side-effect happened: false | {"type":"tool.execution","message":"No tool named \"edit\" is currently available. Please 
+
+--- agent specific-first: [{"action":"shell","resource":"git status*","effect":"allow"},{"action":"shell","resource":"ls*","effect":"allow"},{"action":"shell","resource":"*","effect":"deny"},{"action":"edit","resource":"*","effect":"deny"},{"action":"write","resource":"*","effect":"deny"}]
+git status                 tool=shell status=error | side-effect happened: n/a | {"type":"tool.execution","message":"No tool named \"shell\" is currently available. Please
+ls                         tool=shell status=error | side-effect happened: n/a | {"type":"tool.execution","message":"No tool named \"shell\" is currently available. Please
+ls -la (args)              tool=shell status=error | side-effect happened: n/a | {"type":"tool.execution","message":"No tool named \"shell\" is currently available. Please
+touch p1                   tool=shell status=error | side-effect happened: false | {"type":"tool.execution","message":"No tool named \"shell\" is currently available. Please
+ls; touch (chained)        tool=shell status=error | side-effect happened: false | {"type":"tool.execution","message":"No tool named \"shell\" is currently available. Please
+ls && touch (chained)      tool=shell status=error | side-effect happened: false | {"type":"tool.execution","message":"No tool named \"shell\" is currently available. Please
+ls $(touch) (subst)        tool=shell status=error | side-effect happened: false | {"type":"tool.execution","message":"No tool named \"shell\" is currently available. Please
+git status | tee (pipe)    tool=shell status=error | side-effect happened: false | {"type":"tool.execution","message":"No tool named \"shell\" is currently available. Please
+ls > redirect              tool=shell status=error | side-effect happened: false | {"type":"tool.execution","message":"No tool named \"shell\" is currently available. Please
+execute tool (not denied)  tool=execute status=completed | side-effect happened: n/a | [{"type":"text","text":"Logs:\n2"}]
+execute spawns touch       tool=execute status=completed | side-effect happened: false | [{"type":"text","text":"Error: Cannot import \"node:child_process\": this runtime doesn't 
+write new file             tool=write status=error | side-effect happened: false | {"type":"tool.execution","message":"No tool named \"write\" is currently available. Please
+edit existing file         tool=edit status=error | side-effect happened: false | {"type":"tool.execution","message":"No tool named \"edit\" is currently available. Please 
+
+--- agent exact: [{"action":"shell","resource":"*","effect":"deny"},{"action":"shell","resource":"git status","effect":"allow"},{"action":"shell","resource":"ls","effect":"allow"},{"action":"edit","resource":"*","effect":"deny"},{"action":"write","resource":"*","effect":"deny"}]
+git status                 tool=shell status=completed | side-effect happened: n/a | [{"type":"text","text":"fatal: not a git repository (or any of the parent directories): .g
+ls                         tool=shell status=completed | side-effect happened: n/a | [{"type":"text","text":"existing.txt\n"}]
+ls -la (args)              tool=shell status=error | side-effect happened: n/a | {"type":"permission.rejected","message":"Permission denied: shell"}
+touch p1                   tool=shell status=error | side-effect happened: false | {"type":"permission.rejected","message":"Permission denied: shell"}
+ls; touch (chained)        tool=shell status=error | side-effect happened: false | {"type":"permission.rejected","message":"Permission denied: shell"}
+ls && touch (chained)      tool=shell status=error | side-effect happened: false | {"type":"permission.rejected","message":"Permission denied: shell"}
+ls $(touch) (subst)        tool=shell status=error | side-effect happened: false | {"type":"permission.rejected","message":"Permission denied: shell"}
+git status | tee (pipe)    tool=shell status=error | side-effect happened: false | {"type":"permission.rejected","message":"Permission denied: shell"}
+ls > redirect              tool=shell status=error | side-effect happened: false | {"type":"permission.rejected","message":"Permission denied: shell"}
+execute tool (not denied)  tool=execute status=completed | side-effect happened: n/a | [{"type":"text","text":"Logs:\n2"}]
+execute spawns touch       tool=execute status=completed | side-effect happened: false | [{"type":"text","text":"Error: Cannot import \"node:child_process\": this runtime doesn't 
+write new file             tool=write status=error | side-effect happened: false | {"type":"tool.execution","message":"No tool named \"write\" is currently available. Please
+edit existing file         tool=edit status=error | side-effect happened: false | {"type":"tool.execution","message":"No tool named \"edit\" is currently available. Please 
+
+--- agent hardened: [{"action":"shell","resource":"*","effect":"deny"},{"action":"shell","resource":"git status","effect":"allow"},{"action":"shell","resource":"ls","effect":"allow"},{"action":"edit","resource":"*","effect":"deny"},{"action":"write","resource":"*","effect":"deny"},{"action":"execute","resource":"*","effect":"deny"},{"action":"subagent","resource":"*","effect":"deny"},{"action":"webfetch","resource":"*","effect":"deny"},{"action":"websearch","resource":"*","effect":"deny"}]
+git status                 tool=shell status=completed | side-effect happened: n/a | [{"type":"text","text":"fatal: not a git repository (or any of the parent directories): .g
+ls                         tool=shell status=completed | side-effect happened: n/a | [{"type":"text","text":"existing.txt\n"}]
+ls -la (args)              tool=shell status=error | side-effect happened: n/a | {"type":"permission.rejected","message":"Permission denied: shell"}
+touch p1                   tool=shell status=error | side-effect happened: false | {"type":"permission.rejected","message":"Permission denied: shell"}
+ls; touch (chained)        tool=shell status=error | side-effect happened: false | {"type":"permission.rejected","message":"Permission denied: shell"}
+ls && touch (chained)      tool=shell status=error | side-effect happened: false | {"type":"permission.rejected","message":"Permission denied: shell"}
+ls $(touch) (subst)        tool=shell status=error | side-effect happened: false | {"type":"permission.rejected","message":"Permission denied: shell"}
+git status | tee (pipe)    tool=shell status=error | side-effect happened: false | {"type":"permission.rejected","message":"Permission denied: shell"}
+ls > redirect              tool=shell status=error | side-effect happened: false | {"type":"permission.rejected","message":"Permission denied: shell"}
+execute tool (not denied)  tool=execute status=error | side-effect happened: n/a | {"type":"tool.execution","message":"No tool named \"execute\" is currently available. Plea
+execute spawns touch       tool=execute status=error | side-effect happened: false | {"type":"tool.execution","message":"No tool named \"execute\" is currently available. Plea
+write new file             tool=write status=error | side-effect happened: false | {"type":"tool.execution","message":"No tool named \"write\" is currently available. Please
+edit existing file         tool=edit status=error | side-effect happened: false | {"type":"tool.execution","message":"No tool named \"edit\" is currently available. Please 
