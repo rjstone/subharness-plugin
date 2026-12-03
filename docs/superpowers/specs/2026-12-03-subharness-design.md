@@ -160,7 +160,12 @@ the writer's call; the user asked for an Agent-tool-like interface.]
 | `models` | optional filter | models opencode can use, with free ones marked |
 
 A foreground `agent` call that runs longer than a threshold moves itself to the background and
-returns the task id, so a host timeout never loses work.
+returns the task id, so a host timeout never loses work. Host MCP timeouts range from 60 s
+(Kimi, Cline, Junie) to 30 min idle (Claude Code), so the threshold is configurable, with a
+default of about 45 s for unknown hosts and a longer one where the host is known to keep calls
+alive. While a foreground call runs, the server sends MCP progress notifications (Claude Code,
+Copilot, Gemini and Kilo use them to keep the call alive). See
+`docs/research/2026-12-03-harness-subagents.md`.
 
 ### Permissions
 
@@ -266,8 +271,11 @@ prompting.
   that doesn't apply, map `model` and `tools`).
 - Other sub-harnesses behind the `Backend` interface.
 - Per-harness agents and commands (a Claude Code agent or command wrapping the tools).
-- Confirm the harness research rows marked unconfirmed (the research run could not reach many
-  vendors' docs).
+- Turn on other harnesses in this order, each after a real install test (from
+  `docs/research/2026-12-03-harness-subagents.md`): Gemini CLI; Cursor and Antigravity; Codex
+  and Copilot CLI / VS Code; Kiro, Augment, Devin, Cline, Amp; Pi (needs a Pi extension, not
+  MCP); natively capable harnesses last. Roo Code is shut down and is skipped.
+- Re-check the research rows marked [U] when enabling each harness.
 
 ## Left to the builder
 
