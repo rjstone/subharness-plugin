@@ -226,6 +226,17 @@ export class OpencodeBackend implements Backend {
     this.child = child;
     this.onExit = () => killGroupNow(child);
     process.on("exit", this.onExit);
+    // If the server dies later, forget it so the next call respawns it (same state dir).
+    child.once("exit", () => {
+      if (this.child !== child) return; // stopped or replaced on purpose
+      this.child = undefined;
+      this.starting = undefined;
+      this.url = undefined;
+      this.auth = undefined;
+      this.locations.clear();
+      if (this.onExit) { process.off("exit", this.onExit); this.onExit = undefined; }
+      killGroupNow(child); // anything it left in its group
+    });
     this.setEndpoint(`http://127.0.0.1:${port}`, "opencode", password);
 
     const fail = async (why: string) => {

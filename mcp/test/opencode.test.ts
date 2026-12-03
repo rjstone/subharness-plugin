@@ -269,3 +269,25 @@ test("private mode: backends on the same stateDir share the state dir, get their
     assert.equal(await c.lastReply(id), "before restart");
   } finally { await a.stop(); await b.stop(); await c.stop(); }
 });
+
+test("private mode: a server that dies is respawned on the next call; a failed respawn names SUBHARNESS_OPENCODE_BIN", async () => {
+  const bin = fakeBin();
+  const b = new OpencodeBackend(loadConfig({ SUBHARNESS_OPENCODE_BIN: bin, SUBHARNESS_STATE_DIR: tmp(), SUBHARNESS_LOW_PRIORITY: "false" }), {});
+  try {
+    const id = await b.createSession({ cwd: "/w", title: "t" });
+    const first = await (await fetch(b.baseUrl + "/fake/env")).json();
+    process.kill(first.pid, "SIGKILL");
+    for (let i = 0; i < 100 && b.baseUrl !== undefined; i++) await sleep(20);
+    assert.equal(b.baseUrl, undefined, "the backend did not notice the exit");
+
+    assert.deepEqual(await b.agents(), ["build", "general"]); // respawned
+    const second = await (await fetch(b.baseUrl + "/fake/env")).json();
+    assert.notEqual(second.pid, first.pid);
+    assert.equal(await b.lastReply(id), ""); // the session is still known (same state dir)
+
+    process.kill(second.pid, "SIGKILL");
+    for (let i = 0; i < 100 && b.baseUrl !== undefined; i++) await sleep(20);
+    writeFileSync(bin, "#!/bin/sh\necho broken >&2\nexit 1\n");
+    await assert.rejects(b.agents(), (e: unknown) => e instanceof BackendUnavailable && e.message.includes("SUBHARNESS_OPENCODE_BIN"));
+  } finally { await b.stop(); }
+});
