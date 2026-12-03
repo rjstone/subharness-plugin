@@ -1,0 +1,247 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { chmodSync, mkdtempSync, writeFileSync, mkdirSync, readFileSync } from "node:fs";
+import { getPriority, tmpdir } from "node:os";
+import { spawn } from "node:child_process";
+import type { SpawnOptions } from "node:child_process";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { loadConfig } from "../src/config.ts";
+import type { BackendEvent } from "../src/backend.ts";
+import { OpencodeBackend, BackendUnavailable, parseModel } from "../src/opencode.ts";
+import { startFake, scriptedTurn } from "./fake-opencode.ts";
+import type { Fake } from "./fake-opencode.ts";
+
+const tmp = () => mkdtempSync(join(tmpdir(), "sh-oc-"));
+const FAKE = fileURLToPath(new URL("./fake-opencode.ts", import.meta.url));
+
+/** A fake `opencode` executable that runs fake-opencode.ts under this node. */
+function fakeBin(): string {
+  const f = join(tmp(), "opencode");
+  writeFileSync(f, `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" "$@"\n`);
+  chmodSync(f, 0o755);
+  return f;
+}
+
+function urlBackend(fake: Fake, extra: Record<string, unknown> = {}) {
+  const cfg = loadConfig({ SUBHARNESS_SERVER: `http://opencode:pw@127.0.0.1:${fake.port}`, SUBHARNESS_STATE_DIR: tmp() });
+  return new OpencodeBackend(cfg, extra);
+}
+
+/** Running (not exited, and not a zombie waiting for a reaper). */
+function alive(pid: number): boolean {
+  try { process.kill(pid, 0); } catch { return false; }
+  try { return readFileSync(`/proc/${pid}/stat`, "utf8").split(") ")[1]?.[0] !== "Z"; } catch { return true; }
+}
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+test("parseModel splits provider, model and variant", () => {
+  assert.deepEqual(parseModel("opencode/big-pickle"), { providerID: "opencode", id: "big-pickle" });
+  assert.deepEqual(parseModel("acme/paid-1#high"), { providerID: "acme", id: "paid-1", variant: "high" });
+  assert.deepEqual(parseModel("openrouter/meta/llama-4"), { providerID: "openrouter", id: "meta/llama-4" });
+  assert.throws(() => parseModel("no-slash"), /provider\/model/);
+});
+
+test("url mode: session, prompt, events, lastReply and interrupt use the recorded routes", async () => {
+  const fake = await startFake({ password: "pw", onPrompt: (f, id) => scriptedTurn(f, id, "/w/new.txt") });
+  const b = urlBackend(fake);
+  try {
+    await b.start();
+    assert.equal(b.baseUrl, `http://127.0.0.1:${fake.port}`);
+    assert.equal(b.serverStateDir, undefined);
+    const id = await b.createSession({ cwd: "/w", title: "t1" });
+    const create = fake.requests.find((r) => r.method === "POST" && r.path === "/api/session");
+    assert.deepEqual(create?.body, { title: "t1", location: { directory: "/w" } });
+    // catalog of /w was polled until loaded (first call is empty)
+    const modelGets = fake.requests.filter((r) => r.path === "/api/model" && r.query.get("location[directory]") === "/w");
+    assert.ok(modelGets.length >= 2, `polled ${modelGets.length} times`);
+
+    const ac = new AbortController();
+    const got: BackendEvent[] = [];
+    const done = (async () => { for await (const e of b.events(id, ac.signal)) { got.push(e); if (e.type === "idle") ac.abort(); } })();
+    // an event of another session must not show up
+    await b.prompt(id, { text: "do it", agent: "general", model: "mock/m1#deep" });
+    fake.emit("session.step.started", { sessionID: "other" });
+    await done;
+
+    const after = fake.requests.slice(fake.requests.indexOf(create!) + 1).filter((r) => r.method === "POST");
+    assert.deepEqual(after.map((r) => [r.path, r.body]), [
+      [`/api/session/${id}/agent`, { agent: "general" }],
+      [`/api/session/${id}/model`, { model: { providerID: "mock", id: "m1", variant: "deep" } }],
+      [`/api/session/${id}/prompt`, { text: "do it" }],
+    ]);
+    const ev = fake.requests.find((r) => r.path === "/api/event");
+    assert.ok(ev && ev.query.getAll("types").includes("session.text.delta"));
+    assert.deepEqual(got, [
+      { type: "step" }, { type: "edit", path: "/w/new.txt" }, { type: "step" },
+      { type: "text", delta: "final " }, { type: "text", delta: "answer" }, { type: "idle" },
+    ]);
+    assert.equal(await b.lastReply(id), "final answer");
+
+    // same agent and model again: no session update, prompt only
+    const before = fake.requests.length;
+    await b.prompt(id, { text: "again", agent: "general", model: "mock/m1#deep" });
+    assert.deepEqual(fake.requests.slice(before).filter((r) => r.method === "POST").map((r) => r.path), [`/api/session/${id}/prompt`]);
+
+    await b.interrupt(id);
+    assert.equal(fake.requests.at(-1)?.path, `/api/session/${id}/interrupt`);
+    assert.equal(fake.requests.at(-1)?.method, "POST");
+    // basic auth from the URL's user info was sent (the fake answers 401 otherwise)
+  } finally { await b.stop(); await fake.stop(); }
+});
+
+test("prompt rejects an unknown agent, model or variant before calling the server", async () => {
+  const fake = await startFake({ password: "pw" });
+  const b = urlBackend(fake);
+  try {
+    const id = await b.createSession({ cwd: "/w", title: "t" });
+    await assert.rejects(b.prompt(id, { text: "x", agent: "nope" }), /unknown agent "nope".*general/);
+    await assert.rejects(b.prompt(id, { text: "x", agent: "build", model: "acme/none" }), /unknown model "acme\/none"/);
+    await assert.rejects(b.prompt(id, { text: "x", agent: "build", model: "acme/paid-1#low" }), /variant "low".*high/);
+    assert.equal(fake.requests.filter((r) => r.path.endsWith("/prompt")).length, 0);
+  } finally { await b.stop(); await fake.stop(); }
+});
+
+test("execution.failed becomes an error event then idle", async () => {
+  const fake = await startFake({
+    password: "pw",
+    onPrompt: (f, id) => {
+      f.emit("session.compaction.started", { sessionID: id, reason: "auto" });
+      f.emit("session.execution.failed", { sessionID: id, error: { type: "provider.free-limit", message: "Free limit reached", status: 429 } });
+    },
+  });
+  const b = urlBackend(fake);
+  try {
+    const id = await b.createSession({ cwd: "/w", title: "t" });
+    const ac = new AbortController();
+    const got: BackendEvent[] = [];
+    const done = (async () => { for await (const e of b.events(id, ac.signal)) { got.push(e); if (e.type === "idle") ac.abort(); } })();
+    await b.prompt(id, { text: "x", agent: "build" });
+    await done;
+    assert.deepEqual(got, [
+      { type: "compaction" },
+      { type: "error", message: "provider.free-limit (429): Free limit reached" },
+      { type: "idle" },
+    ]);
+  } finally { await b.stop(); await fake.stop(); }
+});
+
+test("models() marks free models; agents() leaves hidden ones out", async () => {
+  const fake = await startFake({ password: "pw", lazyCalls: 3 });
+  const b = urlBackend(fake);
+  try {
+    assert.deepEqual(await b.models(), [
+      { id: "opencode/big-pickle", provider: "opencode", name: "Big Pickle", free: true, variants: [] },
+      { id: "acme/paid-1", provider: "acme", name: "Paid", free: false, variants: ["high"] },
+      { id: "mock/m1", provider: "mock", name: "Mock 1", free: false, variants: ["fast", "deep"] },
+    ]);
+    assert.deepEqual(await b.agents(), ["build", "general"]);
+  } finally { await b.stop(); await fake.stop(); }
+});
+
+test("an unreachable URL makes start() reject with BackendUnavailable naming the URL", async () => {
+  const fake = await startFake();
+  const port = fake.port;
+  await fake.stop();
+  const cfg = loadConfig({ SUBHARNESS_SERVER: `http://127.0.0.1:${port}`, SUBHARNESS_STATE_DIR: tmp() });
+  const b = new OpencodeBackend(cfg, {});
+  await assert.rejects(b.start(), (e: unknown) => e instanceof BackendUnavailable && e.message.includes(`http://127.0.0.1:${port}`));
+});
+
+test("shared mode reads the service registration file; missing file is BackendUnavailable", async () => {
+  const fake = await startFake({ password: "sp" });
+  const state = tmp();
+  const old = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = state;
+  try {
+    const cfg = loadConfig({ SUBHARNESS_SERVER: "shared", SUBHARNESS_STATE_DIR: tmp() });
+    await assert.rejects(new OpencodeBackend(cfg, {}).start(), (e: unknown) => e instanceof BackendUnavailable && /service\.json/.test(e.message));
+    mkdirSync(join(state, "opencode"), { recursive: true });
+    writeFileSync(join(state, "opencode", "service.json"), JSON.stringify({ url: fake.url, password: "sp", pid: 1, version: "2.4.4" }));
+    const b = new OpencodeBackend(cfg, {});
+    await b.start();
+    assert.equal(b.baseUrl, fake.url);
+    assert.deepEqual(await b.agents(), ["build", "general"]);
+    await b.stop();
+  } finally {
+    if (old === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = old;
+    await fake.stop();
+  }
+});
+
+test("private mode: a missing opencode binary is BackendUnavailable naming SUBHARNESS_OPENCODE_BIN", async () => {
+  for (const low of ["true", "false"]) {
+    const cfg = loadConfig({ SUBHARNESS_OPENCODE_BIN: join(tmp(), "no-such-opencode"), SUBHARNESS_STATE_DIR: tmp(), SUBHARNESS_LOW_PRIORITY: low });
+    const b = new OpencodeBackend(cfg, {});
+    await assert.rejects(b.start(), (e: unknown) => e instanceof BackendUnavailable && e.message.includes("SUBHARNESS_OPENCODE_BIN"));
+    await b.stop();
+  }
+});
+
+test("private mode: a binary that exits at once is BackendUnavailable naming SUBHARNESS_OPENCODE_BIN", async () => {
+  const f = join(tmp(), "opencode");
+  writeFileSync(f, "#!/bin/sh\necho boom >&2\nexit 3\n");
+  chmodSync(f, 0o755);
+  const b = new OpencodeBackend(loadConfig({ SUBHARNESS_OPENCODE_BIN: f, SUBHARNESS_STATE_DIR: tmp() }), {});
+  await assert.rejects(b.start(), (e: unknown) => e instanceof BackendUnavailable && e.message.includes("SUBHARNESS_OPENCODE_BIN") && e.message.includes("boom"));
+});
+
+test("private mode: two backends get their own port and state dir; env, agents and priority are set; stop() kills the group", async () => {
+  const bin = fakeBin();
+  const [s1, s2] = [tmp(), tmp()];
+  const oldContent = process.env.OPENCODE_CONFIG_CONTENT;
+  process.env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ providers: { p: {} }, agents: { mine: { mode: "subagent" }, "subharness-reader": { mode: "primary" } } });
+  const agents = { "subharness-reader": { mode: "subagent", permissions: [{ action: "shell", resource: "*", effect: "deny" }] } };
+  const calls: { cmd: string; args: readonly string[]; detached?: boolean }[] = [];
+  const spawnImpl = ((cmd: string, args: readonly string[], opts: SpawnOptions) => {
+    calls.push({ cmd, args, detached: opts.detached });
+    return spawn(cmd, args, opts);
+  }) as typeof spawn;
+  const b1 = new OpencodeBackend(loadConfig({ SUBHARNESS_OPENCODE_BIN: bin, SUBHARNESS_STATE_DIR: s1 }), agents, spawnImpl);
+  const b2 = new OpencodeBackend(loadConfig({ SUBHARNESS_OPENCODE_BIN: bin, SUBHARNESS_STATE_DIR: s2, SUBHARNESS_LOW_PRIORITY: "false" }), {});
+  try {
+    assert.equal(b1.serverStateDir, join(s1, `opencode-${process.pid}`));
+    assert.equal(b2.serverStateDir, join(s2, `opencode-${process.pid}`));
+    await Promise.all([b1.start(), b1.start(), b2.start()]); // start is idempotent
+    assert.ok(b1.baseUrl && b2.baseUrl);
+    assert.notEqual(new URL(b1.baseUrl).port, new URL(b2.baseUrl).port);
+
+    const env1 = await (await fetch(b1.baseUrl + "/fake/env")).json();
+    const env2 = await (await fetch(b2.baseUrl + "/fake/env")).json();
+    for (const [env, dir] of [[env1, b1.serverStateDir], [env2, b2.serverStateDir]]) {
+      assert.equal(env.XDG_DATA_HOME, join(dir, "data"));
+      assert.equal(env.XDG_STATE_HOME, join(dir, "state"));
+      assert.equal(env.XDG_CACHE_HOME, join(dir, "cache"));
+      assert.equal(env.XDG_CONFIG_HOME, process.env.XDG_CONFIG_HOME);
+      assert.equal(env.hasPassword, true);
+      assert.deepEqual(env.args.slice(0, 3), ["serve", "--hostname", "127.0.0.1"]);
+    }
+    // ours win for our ids; the user's other content is kept
+    assert.deepEqual(JSON.parse(env1.OPENCODE_CONFIG_CONTENT), {
+      providers: { p: {} }, agents: { mine: { mode: "subagent" }, ...agents },
+    });
+    assert.equal(env2.OPENCODE_CONFIG_CONTENT, process.env.OPENCODE_CONFIG_CONTENT);
+    assert.equal(calls.length, 1);
+    assert.deepEqual([calls[0].cmd, ...calls[0].args.slice(0, 4)], ["nice", "-n", "19", bin, "serve"]);
+    assert.equal(calls[0].detached, true);
+    assert.equal(getPriority(env1.pid), 19);
+    assert.equal(getPriority(env2.pid), getPriority(process.pid));
+    // the API needs the password the backend chose
+    assert.equal((await fetch(b1.baseUrl + "/api/info")).status, 401);
+    assert.deepEqual(await b1.agents(), ["build", "general", "mine", "subharness-reader"]);
+
+    await b1.stop();
+    assert.equal(alive(env1.pid), false, "server still running");
+    for (let i = 0; i < 20 && alive(env1.sleeperPid); i++) await sleep(50);
+    assert.equal(alive(env1.sleeperPid), false, "grandchild still running");
+    assert.equal(alive(env2.pid), true);
+    // start after stop spawns a fresh server
+    await b1.start();
+    const env3 = await (await fetch(b1.baseUrl + "/fake/env")).json();
+    assert.notEqual(env3.pid, env1.pid);
+  } finally {
+    if (oldContent === undefined) delete process.env.OPENCODE_CONFIG_CONTENT; else process.env.OPENCODE_CONFIG_CONTENT = oldContent;
+    await b1.stop();
+    await b2.stop();
+  }
+});

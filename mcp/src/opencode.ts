@@ -1,0 +1,455 @@
+// Backend on opencode v2 (2.4.4) over its HTTP API, plain fetch. Routes, fields and events are the
+// ones recorded in docs/research/2026-12-03-opencode-spikes.md.
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
+import { createServer } from "node:net";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { ChildProcess } from "node:child_process";
+import type { Config } from "./config.ts";
+import type { Backend, BackendEvent, ModelInfo } from "./backend.ts";
+import { exited, findExecutable, hasExited, killGroup, killGroupNow, spawnGroup } from "./process.ts";
+import type { SpawnFn } from "./process.ts";
+
+export type { Backend, BackendEvent, ModelInfo } from "./backend.ts";
+
+/** opencode can't be reached or started. The message names what to fix. */
+export class BackendUnavailable extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "BackendUnavailable";
+  }
+}
+
+export interface ModelRef { providerID: string; id: string; variant?: string }
+
+/** "provider/model[#variant]" -> {providerID, id, variant?}; the model id may itself contain "/". */
+export function parseModel(s: string): ModelRef {
+  const hash = s.indexOf("#");
+  const base = hash >= 0 ? s.slice(0, hash) : s;
+  const variant = hash >= 0 ? s.slice(hash + 1) : undefined;
+  const slash = base.indexOf("/");
+  if (slash <= 0 || slash === base.length - 1) throw new Error(`model "${s}" must be "provider/model" or "provider/model#variant"`);
+  const ref: ModelRef = { providerID: base.slice(0, slash), id: base.slice(slash + 1) };
+  if (variant) ref.variant = variant;
+  return ref;
+}
+
+const EVENT_TYPES = [
+  "session.step.started",
+  "session.tool.input.started",
+  "session.tool.called",
+  "session.tool.success",
+  "session.compaction.started",
+  "session.text.delta",
+  "session.execution.succeeded",
+  "session.execution.failed",
+  "session.execution.interrupted",
+];
+const EDIT_TOOLS = new Set(["edit", "write"]);
+const READY_TIMEOUT_MS = 30_000;
+const CATALOG_TIMEOUT_MS = 10_000;
+const POLL_MS = 200;
+const STDERR_TAIL = 4000;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+interface RawModel { id: string; providerID: string; name?: string; enabled?: boolean; cost?: { input: number; output: number }[]; variants?: { id: string }[] }
+interface RawAgent { id: string; mode?: string; hidden?: boolean }
+interface SessionState { cwd?: string; agent?: string; model?: string }
+
+function errorText(e: unknown): string {
+  if (e === undefined || e === null) return "unknown error";
+  if (typeof e === "string") return e;
+  if (typeof e === "object") {
+    const o = e as { type?: string; message?: string; status?: number };
+    const head = [o.type, o.status !== undefined ? `(${o.status})` : undefined].filter(Boolean).join(" ");
+    if (o.message) return head ? `${head}: ${o.message}` : o.message;
+    if (head) return head;
+  }
+  return JSON.stringify(e);
+}
+
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const s = createServer();
+    s.unref();
+    s.once("error", reject);
+    s.listen(0, "127.0.0.1", () => {
+      const a = s.address();
+      const port = typeof a === "object" && a ? a.port : 0;
+      s.close(() => resolve(port));
+    });
+  });
+}
+
+/** opencode's shared-service registration file (as @opencode/client's Service.discover reads it). */
+export function sharedServiceFile(env: NodeJS.ProcessEnv = process.env): string {
+  return join(env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "opencode", "service.json");
+}
+
+/** Our agents merged into any OPENCODE_CONFIG_CONTENT already set; ours win for our ids. */
+export function mergeConfigContent(existing: string | undefined, agents: Record<string, unknown>): string | undefined {
+  if (Object.keys(agents).length === 0) return existing;
+  let base: Record<string, unknown> = {};
+  if (existing) {
+    try {
+      const p = JSON.parse(existing);
+      if (p && typeof p === "object" && !Array.isArray(p)) base = p;
+    } catch { /* not JSON: opencode could not use it either; replaced by ours */ }
+  }
+  const theirs = base.agents && typeof base.agents === "object" ? (base.agents as Record<string, unknown>) : {};
+  return JSON.stringify({ ...base, agents: { ...theirs, ...agents } });
+}
+
+export class OpencodeBackend implements Backend {
+  readonly serverStateDir?: string;
+  private cfg: Config;
+  private extraAgents: Record<string, unknown>;
+  private spawnImpl?: SpawnFn;
+  private url?: string;
+  private auth?: string;
+  private child?: ChildProcess;
+  private onExit?: () => void;
+  private starting?: Promise<void>;
+  private locations = new Map<string, Promise<void>>();
+  private sessions = new Map<string, SessionState>();
+  private connecting = new Map<string, Set<Promise<unknown>>>();
+
+  constructor(cfg: Config, extraAgents: Record<string, unknown>, spawnImpl?: SpawnFn) {
+    this.cfg = cfg;
+    this.extraAgents = extraAgents;
+    this.spawnImpl = spawnImpl;
+    if (cfg.server.kind === "private") this.serverStateDir = join(cfg.stateDir, `opencode-${process.pid}`);
+  }
+
+  get baseUrl(): string | undefined { return this.url; }
+
+  start(): Promise<void> {
+    if (!this.starting) {
+      this.starting = this.doStart().catch((e) => {
+        this.starting = undefined; // a later call tries again
+        throw e;
+      });
+    }
+    return this.starting;
+  }
+
+  async stop(): Promise<void> {
+    const pending = this.starting;
+    if (pending) await pending.catch(() => {});
+    await this.teardown();
+  }
+
+  /** Forgets the endpoint and kills our server, if any. Does not wait for a pending start. */
+  private async teardown(): Promise<void> {
+    const child = this.child;
+    this.child = undefined;
+    this.starting = undefined;
+    this.url = undefined;
+    this.auth = undefined;
+    this.locations.clear();
+    if (this.onExit) { process.off("exit", this.onExit); this.onExit = undefined; }
+    if (child) await killGroup(child);
+  }
+
+  private async doStart(): Promise<void> {
+    const mode = this.cfg.server;
+    if (mode.kind === "url") {
+      const u = new URL(mode.url);
+      const user = decodeURIComponent(u.username), pass = decodeURIComponent(u.password);
+      u.username = ""; u.password = "";
+      this.setEndpoint(u.toString().replace(/\/+$/, ""), pass ? (user || "opencode") : undefined, pass || undefined);
+      await this.probe(`the opencode server at ${this.url} (SUBHARNESS_SERVER) is not reachable`);
+      return;
+    }
+    if (mode.kind === "shared") {
+      const file = sharedServiceFile();
+      let info: { url?: string; password?: string };
+      try { info = JSON.parse(readFileSync(file, "utf8")); } catch {
+        throw new BackendUnavailable(`no shared opencode service is registered (${file} is missing or unreadable): start it with "opencode service start", or set SUBHARNESS_SERVER=private`);
+      }
+      if (!info.url) throw new BackendUnavailable(`${file} names no service URL`);
+      this.setEndpoint(info.url.replace(/\/+$/, ""), info.password ? "opencode" : undefined, info.password);
+      await this.probe(`the shared opencode service at ${this.url} (from ${file}) is not reachable: start it with "opencode service start", or set SUBHARNESS_SERVER=private`);
+      return;
+    }
+    await this.startPrivate();
+  }
+
+  private setEndpoint(url: string, user?: string, password?: string): void {
+    this.url = url;
+    this.auth = password === undefined ? undefined : "Basic " + Buffer.from(`${user ?? "opencode"}:${password}`).toString("base64");
+  }
+
+  private async probe(message: string): Promise<void> {
+    try {
+      const r = await fetch(this.url + "/api/info", { headers: this.headers(), signal: AbortSignal.timeout(5000) });
+      if (r.status === 401) throw new BackendUnavailable(`${message}: HTTP 401 (wrong or missing password)`);
+      if (!r.ok) throw new BackendUnavailable(`${message}: HTTP ${r.status}`);
+    } catch (e) {
+      this.url = undefined;
+      if (e instanceof BackendUnavailable) throw e;
+      throw new BackendUnavailable(`${message}: ${(e as Error).message}`);
+    }
+  }
+
+  private async startPrivate(): Promise<void> {
+    const bin = this.cfg.opencodeBin;
+    const hint = `set SUBHARNESS_OPENCODE_BIN to the path of the opencode binary (now "${bin}")`;
+    if (!this.spawnImpl && !findExecutable(bin)) throw new BackendUnavailable(`opencode was not found: ${hint}`);
+    const root = this.serverStateDir!;
+    const dirs = { XDG_DATA_HOME: join(root, "data"), XDG_STATE_HOME: join(root, "state"), XDG_CACHE_HOME: join(root, "cache") };
+    for (const d of Object.values(dirs)) await mkdir(d, { recursive: true });
+    const password = randomBytes(24).toString("hex");
+    const port = await freePort();
+    const env: NodeJS.ProcessEnv = { ...process.env, ...dirs, OPENCODE_PASSWORD: password };
+    const content = mergeConfigContent(process.env.OPENCODE_CONFIG_CONTENT, this.extraAgents);
+    if (content !== undefined) env.OPENCODE_CONFIG_CONTENT = content;
+
+    let child: ChildProcess;
+    try {
+      child = spawnGroup(bin, ["serve", "--hostname", "127.0.0.1", "--port", String(port)], {
+        env, cwd: root, lowPriority: this.cfg.lowPriority, spawnImpl: this.spawnImpl,
+      });
+    } catch (e) {
+      throw new BackendUnavailable(`opencode could not be started (${(e as Error).message}): ${hint}`);
+    }
+    let tail = "";
+    const keep = (d: Buffer) => { tail = (tail + String(d)).slice(-STDERR_TAIL); };
+    child.stdout?.on("data", keep);
+    child.stderr?.on("data", keep);
+    let spawnError: Error | undefined;
+    child.on("error", (e) => { spawnError = e; });
+    this.child = child;
+    this.onExit = () => killGroupNow(child);
+    process.on("exit", this.onExit);
+    this.setEndpoint(`http://127.0.0.1:${port}`, "opencode", password);
+
+    const fail = async (why: string) => {
+      const out = tail.split(password).join("<password>").trim();
+      await this.teardown();
+      return new BackendUnavailable(`opencode failed to start (${why})${out ? `: ${out}` : ""}. If it is not opencode v2, ${hint}`);
+    };
+    const deadline = Date.now() + READY_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      if (spawnError) throw await fail(spawnError.message);
+      if (hasExited(child)) throw await fail(`exited with ${child.exitCode ?? child.signalCode}`);
+      try {
+        const r = await fetch(this.url + "/api/info", { headers: this.headers(), signal: AbortSignal.timeout(2000) });
+        if (r.ok) return;
+      } catch { /* not listening yet */ }
+      await Promise.race([sleep(POLL_MS), exited(child)]);
+    }
+    throw await fail(`no answer on ${this.url} within ${READY_TIMEOUT_MS / 1000} s`);
+  }
+
+  private headers(json = false): Record<string, string> {
+    const h: Record<string, string> = {};
+    if (this.auth) h.authorization = this.auth;
+    if (json) h["content-type"] = "application/json";
+    return h;
+  }
+
+  private async api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
+    await this.start();
+    let r: Response;
+    try {
+      r = await fetch(this.url + path, {
+        method, headers: this.headers(body !== undefined), body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    } catch (e) {
+      throw new BackendUnavailable(`opencode at ${this.url} did not answer ${method} ${path}: ${(e as Error).message}`);
+    }
+    const text = await r.text();
+    if (!r.ok) throw new Error(`opencode ${method} ${path} -> HTTP ${r.status}: ${text.slice(0, 300)}`);
+    return (text ? JSON.parse(text) : undefined) as T;
+  }
+
+  private loc(dir: string): string { return `location[directory]=${encodeURIComponent(dir)}`; }
+
+  private async rawModels(dir: string): Promise<RawModel[]> {
+    return (await this.api<{ data: RawModel[] }>("GET", `/api/model?${this.loc(dir)}`)).data ?? [];
+  }
+
+  private async rawAgents(dir: string): Promise<RawAgent[]> {
+    return (await this.api<{ data: RawAgent[] }>("GET", `/api/agent?${this.loc(dir)}`)).data ?? [];
+  }
+
+  /** A location's catalog loads lazily: poll until models and our agents are listed (bounded). */
+  private ensureLocation(dir: string): Promise<void> {
+    let p = this.locations.get(dir);
+    if (!p) {
+      const want = Object.keys(this.extraAgents);
+      p = (async () => {
+        const deadline = Date.now() + CATALOG_TIMEOUT_MS;
+        for (;;) {
+          const [models, agents] = await Promise.all([this.rawModels(dir), this.rawAgents(dir)]);
+          const ids = new Set(agents.map((a) => a.id));
+          if (models.length > 0 && want.every((a) => ids.has(a))) return;
+          if (Date.now() >= deadline) return; // proceed; validation reports what is missing
+          await sleep(POLL_MS);
+        }
+      })();
+      p.catch(() => this.locations.delete(dir));
+      this.locations.set(dir, p);
+    }
+    return p;
+  }
+
+  async createSession(o: { cwd: string; title: string }): Promise<string> {
+    await this.ensureLocation(o.cwd);
+    const r = await this.api<{ data: { id: string; agent?: string } }>("POST", "/api/session", {
+      title: o.title, location: { directory: o.cwd },
+    });
+    this.sessions.set(r.data.id, { cwd: o.cwd });
+    return r.data.id;
+  }
+
+  async prompt(id: string, o: { text: string; agent: string; model?: string }): Promise<void> {
+    const s = this.sessions.get(id) ?? {};
+    const model = o.model ?? this.cfg.defaultModel;
+    const ref = model === undefined ? undefined : parseModel(model);
+    if (s.cwd !== undefined) await this.validate(s.cwd, o.agent, model, ref);
+    if (s.agent !== o.agent) await this.api("POST", `/api/session/${id}/agent`, { agent: o.agent });
+    s.agent = o.agent;
+    if (ref && s.model !== model) await this.api("POST", `/api/session/${id}/model`, { model: ref });
+    if (model !== undefined) s.model = model;
+    this.sessions.set(id, s);
+    // Event streams opened for this session must be connected before the turn starts.
+    const pending = this.connecting.get(id);
+    if (pending) await Promise.allSettled([...pending]);
+    await this.api("POST", `/api/session/${id}/prompt`, { text: o.text });
+  }
+
+  private async validate(dir: string, agent: string, model: string | undefined, ref: ModelRef | undefined): Promise<void> {
+    await this.ensureLocation(dir);
+    const agents = await this.agentIds(dir);
+    if (!agents.includes(agent)) throw new Error(`unknown agent "${agent}"; available: ${agents.join(", ")}`);
+    if (!ref) return;
+    const m = (await this.rawModels(dir)).find((x) => x.providerID === ref.providerID && x.id === ref.id);
+    if (!m) throw new Error(`unknown model "${ref.providerID}/${ref.id}"; list the models opencode can use with the models tool`);
+    const variants = (m.variants ?? []).map((v) => v.id);
+    if (ref.variant && !variants.includes(ref.variant)) {
+      throw new Error(`model "${model}": unknown variant "${ref.variant}"; variants: ${variants.join(", ") || "none"}`);
+    }
+  }
+
+  events(id: string, signal: AbortSignal): AsyncIterable<BackendEvent> {
+    const ac = new AbortController();
+    const onAbort = () => ac.abort();
+    if (signal.aborted) ac.abort(); else signal.addEventListener("abort", onAbort, { once: true });
+    const query = EVENT_TYPES.map((t) => `types=${encodeURIComponent(t)}`).join("&");
+    const conn = this.start().then(() => fetch(`${this.url}/api/event?${query}`, { headers: this.headers(), signal: ac.signal }));
+    let set = this.connecting.get(id);
+    if (!set) this.connecting.set(id, (set = new Set()));
+    set.add(conn);
+    const done = () => { set!.delete(conn); if (set!.size === 0) this.connecting.delete(id); };
+    conn.then(done, done);
+    const self = this;
+    return (async function* () {
+      try {
+        let res: Response;
+        try { res = await conn; } catch (e) {
+          if (ac.signal.aborted) return;
+          throw e instanceof BackendUnavailable ? e : new BackendUnavailable(`opencode event stream at ${self.url}: ${(e as Error).message}`);
+        }
+        if (!res.ok || !res.body) throw new Error(`opencode GET /api/event -> HTTP ${res.status}`);
+        const tools = new Map<string, { name: string; path?: string }>();
+        const dec = new TextDecoder();
+        let buf = "";
+        const reader = res.body.getReader();
+        for (;;) {
+          let chunk: ReadableStreamReadResult<Uint8Array>;
+          try { chunk = await reader.read(); } catch (e) {
+            if (ac.signal.aborted) return;
+            throw e;
+          }
+          if (chunk.done) {
+            if (ac.signal.aborted) return;
+            yield { type: "error", message: "the opencode event stream closed" };
+            return;
+          }
+          buf += dec.decode(chunk.value, { stream: true }).replace(/\r\n/g, "\n");
+          let i: number;
+          while ((i = buf.indexOf("\n\n")) >= 0) {
+            const raw = buf.slice(0, i);
+            buf = buf.slice(i + 2);
+            const data = raw.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trim()).join("");
+            if (!data) continue;
+            let ev: { type?: string; data?: Record<string, any> };
+            try { ev = JSON.parse(data); } catch { continue; }
+            const d = ev.data ?? {};
+            if (d.sessionID !== id) continue;
+            for (const out of mapEvent(ev.type ?? "", d, tools)) yield out;
+          }
+        }
+      } finally {
+        signal.removeEventListener("abort", onAbort);
+        ac.abort();
+      }
+    })();
+  }
+
+  async lastReply(id: string): Promise<string> {
+    const r = await this.api<{ data: { type: string; content?: { type: string; text?: string }[] }[] }>("GET", `/api/session/${id}/message`);
+    for (const m of r.data ?? []) { // newest first
+      if (m.type !== "assistant") continue;
+      const text = (m.content ?? []).filter((c) => c.type === "text" && c.text).map((c) => c.text).join("");
+      if (text) return text;
+    }
+    return "";
+  }
+
+  async interrupt(id: string): Promise<void> {
+    await this.api("POST", `/api/session/${id}/interrupt`);
+  }
+
+  /** Models opencode lists for `cwd` (default: this process's directory). */
+  async models(cwd: string = process.cwd()): Promise<ModelInfo[]> {
+    await this.ensureLocation(cwd);
+    return (await this.rawModels(cwd)).filter((m) => m.enabled !== false).map((m) => ({
+      id: `${m.providerID}/${m.id}`,
+      provider: m.providerID,
+      name: m.name ?? m.id,
+      free: (m.cost ?? []).length > 0 && (m.cost ?? []).every((c) => c.input === 0 && c.output === 0),
+      variants: (m.variants ?? []).map((v) => v.id),
+    }));
+  }
+
+  /** Agent ids usable for a session in `cwd` (hidden internal agents left out). */
+  async agents(cwd: string = process.cwd()): Promise<string[]> {
+    await this.ensureLocation(cwd);
+    return this.agentIds(cwd);
+  }
+
+  private async agentIds(dir: string): Promise<string[]> {
+    return (await this.rawAgents(dir)).filter((a) => !a.hidden).map((a) => a.id);
+  }
+}
+
+function mapEvent(type: string, d: Record<string, any>, tools: Map<string, { name: string; path?: string }>): BackendEvent[] {
+  switch (type) {
+    case "session.step.started": return [{ type: "step" }];
+    case "session.tool.input.started":
+      if (typeof d.id === "string") tools.set(d.id, { name: String(d.name ?? "") });
+      return [];
+    case "session.tool.called": {
+      const t = tools.get(d.id);
+      if (t && typeof d.input?.path === "string") t.path = d.input.path;
+      return [];
+    }
+    case "session.tool.success": {
+      const t = tools.get(d.id);
+      tools.delete(d.id);
+      return t && EDIT_TOOLS.has(t.name) && t.path ? [{ type: "edit", path: t.path }] : [];
+    }
+    case "session.compaction.started": return [{ type: "compaction" }];
+    case "session.text.delta": return typeof d.delta === "string" ? [{ type: "text", delta: d.delta }] : [];
+    case "session.execution.succeeded":
+    case "session.execution.interrupted": return [{ type: "idle" }];
+    case "session.execution.failed": return [{ type: "error", message: errorText(d.error) }, { type: "idle" }];
+    default: return [];
+  }
+}
