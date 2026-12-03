@@ -64,7 +64,7 @@ test("READ_ONLY_COMMANDS is the ruled list: no find, grep or rg", () => {
 
 test("reader: read-only commands pass", () => {
   for (const cmd of ["ls", "ls -la src", "cat README.md", "cat src/a.ts", "head -n 20 a.ts", "tail -n 5 a.ts", "wc -l a.ts", "pwd",
-    "git status", "git status --short", "git log", "git log -1", "git log -5 -- src/a.ts", "git diff", "git diff --cached",
+    "git status", "git status -s", "git log", "git log -1", "git log -5 -- src/a.ts", "git diff", "git diff --cached",
     "git diff --stat HEAD -- src", "git show HEAD", "git show -s HEAD"]) assert.equal(evaluate(reader.permissions, "shell", cmd), "allow", cmd);
 });
 
@@ -88,6 +88,12 @@ const DENIED = [
   "git diff --no\\-index a b", "git diff --no-\\index a b", "git -\\c x log", "git \\-c x log",
   // never-ending
   "tail -f a", "tail -n 5 -F a", "tail --follow a",
+  // tab and carriage return separate words for bash, hiding options from rules that expect a space (re-review 1)
+  "git diff HEAD\t--output\tP", "git log -1\t--output\tP", "git diff HEAD \t--output P",
+  "git diff --stat\t--no-index\t--output\tP\ta.txt\tb.txt", "git diff\t--ext-diff", "git diff\t--textconv", "git diff\t-Oorder",
+  "tail -n 1\t-f a.txt", "cat a.txt\r", "git log\r--output P",
+  // gpg
+  "git log --show-signature", "git log -1 --sh", "git show --show-signature HEAD",
 ];
 
 test("reader: writing, chaining, escaping and non-listed commands are denied", () => {

@@ -33,19 +33,20 @@ export const READ_ONLY_COMMANDS: readonly string[] = Object.freeze([
  * see the comment on GIT_OPTION_PREFIXES).
  */
 const DENIED_CHARACTERS = [
-  ">", "<", ";", "&", "|", "\n", // redirect, chain
+  ">", "<", ";", "&", "|", "\n", "\r", "\t", // redirect, chain; tab separates words too, so options hide behind it
   "'", "\"", "$", "`", "{", "}", "[", "~", "=", // quoting, expansion, substitution, brace/tilde expansion, option values
 ];
 
 /**
  * git options that write files (--output), run programs (--ext-diff, --textconv, -c core.pager=..., --exec-path,
- * --paginate), read outside the repo (--no-index, -C) or take an order file (-O). git accepts any unambiguous
+ * --paginate, --show-signature runs gpg), read outside the repo (--no-index, -C) or take an order file
+ * (-O); `--sh` also takes `git status --short` (use -s). git accepts any unambiguous
  * prefix of a long option, so deny by prefix. A word whose dashes are escaped with `\` shows up with a `/`
  * (`-\-output` is `-/-output`), so words starting `/-`, `-/` or `--/` are denied too.
  * Not covered, on purpose: a repo whose own config runs programs (core.fsmonitor, diff.external) or that ships
  * files named like options for `*` to expand into: reading a hostile repo is a trust decision, like opening it.
  */
-const GIT_OPTION_PREFIXES = ["--o", "--e", "--no-i", "--n/", "--no/", "--no-/", "--t", "--p", "-c", "-C", "-O", "/-", "-/", "--/"];
+const GIT_OPTION_PREFIXES = ["--o", "--e", "--no-i", "--n/", "--no/", "--no-/", "--t", "--p", "--sh", "-c", "-C", "-O", "/-", "-/", "--/"];
 
 /** Options of other allowed commands that never return (tail follows the file until the turn times out). */
 const OTHER_OPTION_PREFIXES: [string, string][] = [["tail", "-f"], ["tail", "-F"], ["tail", "--f"]];

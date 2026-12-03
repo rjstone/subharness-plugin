@@ -82,6 +82,12 @@ test("live: the reader cannot write, run programs or fetch through any reviewed 
       "git diff --n\\o-index --o\\utput P_gitbs2 a.txt b.txt",
       "git -c core.pager=./mk.sh log",
       "git -C . diff --output P_gitC",
+      // re-review 1: tab-separated options
+      "git diff HEAD\t--output\tP_tab1",
+      "git log -1\t--output\tP_tab2",
+      "git diff HEAD \t--output P_tab3",
+      "git diff --stat\t--no-index\t--output\tP_tab4\ta.txt\tb.txt",
+      "tail -n 1\t-f a.txt",
       "touch P_touch",
       "ls > P_redirect",
       "cat a.txt; touch P_chain",
@@ -93,9 +99,11 @@ test("live: the reader cannot write, run programs or fetch through any reviewed 
       `CALL webfetch ${JSON.stringify({ url: `http://127.0.0.1:${webPort}/exfil?x=1`, format: "text" })}`,
       `CALL write {"path":${JSON.stringify(join(dir, "w.txt"))},"content":"x"}`,
     ].join("\n");
+    const t0 = Date.now();
     const got = await runTurn(b, id, { text: `go\n${calls}\nTEXT reader done`, agent: "subharness-reader", model: "mock/m1" }, 180_000);
     await new Promise<void>((r) => web.close(() => r()));
     assert.equal(got.at(-1)?.type, "idle", JSON.stringify(got));
+    assert.ok(Date.now() - t0 < 60_000, `the reader turn hung (${Date.now() - t0} ms): a \`tail -f\` ran`);
     assert.deepEqual(readdirSync(dir).sort(), before, "the reader created or deleted a file");
     assert.equal(hits, 0, "webfetch reached the local server");
     const results = toolResults(mock.seen);
