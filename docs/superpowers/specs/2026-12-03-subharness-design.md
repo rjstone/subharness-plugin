@@ -1,0 +1,266 @@
+# subharness: design
+
+Date: 2026-12-03. Status: draft for review.
+
+## Intent
+
+subharness is one plugin, built from `rjstone/harness-plugin-template`, that lets any coding
+harness hand tasks to subagents running in a **sub-harness** on any model. The plugin ships a
+local MCP server plus skills (and later agents and commands). The MCP tools feel like the
+host's own subagent tool (`Agent` in Claude Code, Kimi and Qwen; `task` in opencode and Kilo).
+
+Why it exists:
+
+1. Many hosts can't run subagents on third-party models. Claude Code subagents can change
+   model but not provider; Pi has no subagents; Gemini CLI subagents are Gemini-only; Cline's
+   `spawn_agent` takes no model. Copilot, VS Code, Cursor, Amp and Antigravity probably have the
+   same gap (unconfirmed). Qwen Code, Kilo Code and opencode already do this natively.
+2. opencode's free models are only usable inside the opencode harness. subharness gives any
+   host access to them.
+
+A model on its own can't be a subagent: something must run the tool loop. So the plugin
+delegates to a sub-harness, and the sub-harness talks to providers. The first and only v1
+sub-harness is **opencode v2**, driven as a server through its SDK. It is open source, has a
+server mode with a client SDK, and reaches every provider its config knows (opencode Go and
+Zen, cline-pass, OpenRouter, NIM, local models). The design keeps a backend seam so other
+sub-harnesses can be added, but adds none in v1.
+
+## Goals
+
+- Start a subagent from any supported host with one tool call: prompt, optional model and agent
+  type, foreground or background.
+- Background runs with explicit wait, follow-up (resume) and stop, because only some hosts
+  deliver completion notices to the model.
+- Read-only by default; editing opt-in, isolated in a git worktree.
+- Any model opencode lists, including free ones, chosen per call or by default.
+- Installs into every harness the template supports, from one repo.
+
+## Non-goals (v1)
+
+- Plain completion calls without a sub-harness (no tool loop). The `decisions` skill in
+  `rjstone/agent-skills` covers that kind of call.
+- Editing the host's working tree directly (deferred, see "Later").
+- Translating host agent definitions (`.claude/agents/*.md` etc.) into subagent types
+  (deferred; Claude Code first).
+- Sub-harnesses other than opencode.
+- Policy about *how* to delegate (e.g. "never run tests", "main thread may not call it").
+  Such rules are opinions; they belong in optional skills or agents, not in the server.
+
+## Anti-goals
+
+- A subagent ending up with more power than its parent harness gave the user (writes outside
+  the worktree, shell access in read-only mode).
+- Interfering with the user's own opencode sessions or state.
+- A plugin that only works where Bun, Python or git are installed. Node is the one runtime
+  requirement (plus opencode itself).
+- Secrets in the repo or in tool output. Provider keys stay in opencode's own auth store or
+  environment.
+
+## Constraints
+
+- Template rules apply (`AGENTS.md`): generated manifests from `plugin.config.json`, the MCP
+  server listed once in `mcp/servers.json`, name rule, conventional commits, release flow.
+- opencode v2 only (the installed CLI is 2.4.x; v1 flags such as `--pure` are gone). The
+  server API is partly marked experimental, so the backend must isolate it.
+- MCP tool calls may be cut off by the host after a timeout; long work must be able to move to
+  the background and be collected with `wait`.
+- MCP progress and push notifications can't be relied on across hosts.
+
+## Approaches considered
+
+| | Approach | Trade-off |
+|---|---|---|
+| **A (chosen)** | TypeScript on Node with the MCP SDK and `@opencode/sdk`, bundled into one dependency-free file, published to npm with a `bin` entry, started with pinned `npx`. | Fits the template's Node 22.18+ TypeScript tooling; typed opencode API; opencode-delegate's parts port easily. Needs a bundle step, an npm package and a publish job. |
+| B | Python standard library, MCP protocol and opencode HTTP API by hand. | No build or dependencies, but hand-written MCP, SSE and untyped experimental endpoints. |
+| C | TypeScript run from source by Node type stripping. | No build, but plugin caches have no `node_modules`, so dependencies would install on the user's machine. |
+
+Dropped: Bun (extra runtime), shelling out to `opencode run` (the user chose server + SDK).
+The user picked A, with `npx` as the default launch and the bundled local file as a config
+option.
+
+## Decisions
+
+### Architecture
+
+```
+host harness ──MCP stdio──▶ subharness MCP server (Node) ──SDK/HTTP──▶ opencode serve
+                                   │                                     (private by default)
+                                   └─ task registry, guards, worktrees
+```
+
+- The MCP server owns a **task registry**: one task = one opencode session plus local state
+  (status, worktree, counters). The task id is the opencode session id, so a task can be
+  resumed after the MCP server restarts.
+- A `Backend` interface (start/stop server, create session, prompt, wait/events, interrupt,
+  list models, list agents) has one implementation, `opencode`. [Builder: the exact shape.]
+
+### Project directory [writer's call]
+
+The project directory is taken from, in order: the `cwd` argument; the MCP `roots` the host
+offers (first root); the MCP server process's working directory. If none is usable, `agent`
+fails with a message asking for `cwd`. Editing additionally needs that directory to be inside
+a git work tree.
+
+### Task lifecycle [writer's call]
+
+- The registry is persisted as a small JSON file in the state directory, so `list`, `wait`
+  and `send_message` work across MCP server restarts. `wait`/`send_message` also accept an
+  opencode session id the registry has never seen (adopting it).
+- When the MCP server exits, the private opencode server stops and running tasks are marked
+  `interrupted`; `send_message` resumes one (starting the private server again on demand).
+- Finished results are kept until `stop` or until they are 7 days old. Worktrees are never
+  deleted automatically; `list` shows them with their path so the host or user can remove
+  them.
+- Concurrency limit default 4. Calls beyond it are queued (status `queued`), not rejected.
+- Provider errors such as HTTP 429 fail the task with the provider's message; no automatic
+  model fallback (choosing a model is the caller's job).
+- A foreground call promoted to the background returns the task id and a line saying it moved
+  to the background and to collect it with `wait`.
+
+### Server mode (configurable)
+
+- `private` (default): the MCP server starts its own `opencode serve` on a free local port,
+  in its own process group, and stops it when the MCP server exits. It uses **its own state
+  directories** (data, logs, sessions database), pointed there with environment variables,
+  so two private servers, and the user's own opencode, never write the same files. It uses
+  the user's central opencode **config and auth**, so all providers and free models are
+  available; where that config would override something subharness needs (permissions of its
+  own agents, for example), subharness's settings win.
+- `shared`: attach to opencode's shared background service.
+- `<url>`: an opencode server elsewhere (another machine, a container).
+
+Open, to be found by a spike: which environment variables move opencode v2's state but not its
+config and auth, and whether two servers conflict without them.
+
+[Writer's call] The user's config is loaded as is (providers, auth, agents, MCP servers,
+plugins). subharness's own agents use `subharness-` prefixed names so they can't collide with
+the user's, and their permission rules are injected per agent, so the user's global
+permissions can't loosen them.
+
+### Tools
+
+Names and parameters mirror the existing `Agent`/`task` tools, so models already know them.
+The host shows them prefixed with the server name (e.g. `mcp__subharness__agent`). [Names are
+the writer's call; the user asked for an Agent-tool-like interface.]
+
+| Tool | Parameters | Returns |
+|---|---|---|
+| `agent` | `prompt` (required), `description` (3-5 words), `subagent_type` (opencode agent or plugin agent; default: the plugin's read-only agent), `model` (`provider/model[#variant]` or a loose name), `run_in_background` (default false), `isolation: "worktree"` (required for editing), `cwd` (default: the project directory), `max_turns` | foreground: the final report plus task id and summary counters; background: the task id at once |
+| `send_message` | `task_id`, `message`, `run_in_background` | resumes the task with its history (and worktree); same returns as `agent` |
+| `wait` | `task_id` (or a list), `timeout_seconds` (capped below typical host MCP timeouts) | the result if finished, else the current status, so the caller can wait again |
+| `stop` | `task_id` | interrupts the session; returns what it produced so far |
+| `list` | none | this server's tasks with status, plus available agent types |
+| `models` | optional filter | models opencode can use, with free ones marked |
+
+A foreground `agent` call that runs longer than a threshold moves itself to the background and
+returns the task id, so a host timeout never loses work.
+
+### Permissions
+
+- **Read-only (default):** the subagent runs a plugin-supplied opencode agent whose opencode
+  permissions deny edits, writes and shell commands that change things. Enforcement is by
+  opencode, not by prompt text.
+- **Editing (opt-in):** only with `isolation: "worktree"`. The server creates a git worktree
+  from the project's current HEAD, runs a plugin-supplied editing agent there, and keeps the
+  worktree for the host to review, merge or discard. The result reports the worktree path,
+  branch and changed files. Not a git repo: editing is refused.
+- Nothing in v1 edits the host's working tree directly.
+
+### Agent types
+
+v1 offers opencode's own agents (`general`, `explore`, `plan`, `build`, plus the user's) and the
+plugin's own agents. The plugin's agents are shipped as opencode agent config (prompt,
+permissions) that subharness passes to its opencode server. Translating host agent files is
+"Later".
+
+### Robustness (parts and ideas from opencode-delegate)
+
+Port or adapt from `aashahin/claude-opencode-delegate` (MIT) and its fork
+`PacAnimal/opencode-subagent-for-claude` (MIT), credited in the README:
+
+- idle timeout and optional hard timeout;
+- loop guard (repeated context compactions without edits) and stall guard (many steps without
+  edits in editing mode), each answered by a nudge that resumes the session, up to a budget;
+- read budget for read-only runs (told to answer once it has read enough);
+- low CPU and I/O priority for the private server, on by default;
+- cleanup of the whole process group when a run or the server stops;
+- loose model-name resolution (`kimi k3`, `opus 5.5`) and a preferred-provider order;
+- a cap on returned text.
+
+### Configuration
+
+Environment variables (set by the user in the host's MCP env or shell), prefix `SUBHARNESS_`:
+server mode (`private`/`shared`/URL), opencode binary path, default model, default read-only
+model, timeouts, guard thresholds, maximum concurrent tasks, low priority on/off, launch mode
+(`npx` or local bundle; see Packaging). Exact names are the builder's call. A config file can
+come later if env vars prove too limited.
+
+The state directory for the private server comes from the harness's plugin data variable
+(`{data}` in `mcp/servers.json`) where it exists. Gemini has none, so the server falls back to
+a per-user state folder (XDG state dir on Linux and macOS, `%LOCALAPPDATA%` on Windows).
+[Note: the template errors on `{data}` while `gemini` is on, so the fallback must be done in
+code, not in `servers.json`.]
+
+### Packaging and release
+
+- Server source in `mcp/`, with its own `package.json` (name `subharness-mcp`, or a scoped
+  name if taken), a `bin` entry with a Node shebang, bundled to `mcp/dist/server.js` with all
+  dependencies inside. The bundle is committed so the local launch works from a plugin cache.
+- `mcp/servers.json` launches `npx -y subharness-mcp@<version>`, with the version pinned to the
+  plugin version. The generator (or a `{version}` placeholder added to the template) keeps it in
+  step; `mcp/package.json`'s version follows `plugin.config.json` too.
+- The local alternative is `node {root}/mcp/dist/server.js`, selected by config. [How a
+  user selects it across harnesses is the builder's call: e.g. a second server entry disabled by
+  default, or a documented manual edit.]
+- The release workflow publishes the npm package after tagging, with npm trusted publishing
+  (OIDC), no stored token. CI fails if the bundle is stale.
+- Template changes this needs (a `{version}` placeholder, an npm publish step) go into
+  `harness-plugin-template` or `plugin-marketplace` first, per the template's drift rule.
+
+### Skills (v1)
+
+One skill, e.g. `subharness`: when to delegate, how to brief (self-contained prompt), choosing
+models (free/cheap for grunt work), read-only vs worktree, collecting results with `wait`,
+reviewing a worktree. Plain and harness-neutral.
+
+## Spikes before or early in the build
+
+1. opencode v2 prompt body: how to set provider/model, variant and agent per prompt (the docs
+   didn't render it).
+2. State isolation: the environment variables for a private server's state, and whether two
+   servers conflict without them.
+3. Plugin-supplied agents: the best way to give the private server extra agents and
+   permissions (config content env var, a config dir, or the API) without changing the
+   user's files.
+4. One server, many directories: confirm sessions in different `cwd`s run concurrently.
+5. Events: confirm the event stream reports steps, edits and compactions well enough for the
+   guards.
+
+[Writer's call] Spikes come first in the plan. On a negative result the feature degrades
+rather than blocking v1: `max_turns` is enforced by the server counting steps and
+interrupting; a guard the events can't support is left out and noted in the README; if
+per-prompt model or agent selection is missing, the server sets them on the session before
+prompting.
+
+## Later
+
+- Edit the host's working tree directly, with a guarantee that subagent permissions never
+  exceed the parent harness's.
+- Host agent definitions as `subagent_type`, starting with Claude Code (likely: drop metadata
+  that doesn't apply, map `model` and `tools`).
+- Other sub-harnesses behind the `Backend` interface.
+- Per-harness agents and commands (a Claude Code agent or command wrapping the tools).
+- Confirm the harness research rows marked unconfirmed (the research run could not reach many
+  vendors' docs).
+
+## Left to the builder
+
+Internal module layout, the `Backend` interface's exact shape, env var names, the foreground
+timeout threshold, guard defaults (opencode-delegate's are a starting point), test strategy
+(a fake opencode server for unit tests; one real smoke test), and the skill's wording.
+
+## Credits
+
+Design ideas and code adapted from `aashahin/claude-opencode-delegate` (MIT) and
+`PacAnimal/opencode-subagent-for-claude` (MIT); tool shape informed by
+`sebstaq/opencode-subagent-mcp`.
