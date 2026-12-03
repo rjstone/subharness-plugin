@@ -7256,7 +7256,7 @@ var require_dist = __commonJS({
 });
 
 // src/server.ts
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 // node_modules/zod/v3/helpers/util.js
@@ -23557,9 +23557,14 @@ var StdioServerTransport = class {
 };
 
 // src/server.ts
+function serverVersion() {
+  if (true) return "0.1.0";
+  const url = new URL("../../plugin.config.json", import.meta.url);
+  return JSON.parse(readFileSync(url, "utf8")).version;
+}
 function createServer(_deps = {}) {
   const server = new McpServer(
-    { name: "subharness", version: "0.1.0" },
+    { name: "subharness", version: serverVersion() },
     { capabilities: { tools: {} } }
   );
   return server;
@@ -23582,5 +23587,6 @@ if (isMain()) {
   });
 }
 export {
-  createServer
+  createServer,
+  serverVersion
 };

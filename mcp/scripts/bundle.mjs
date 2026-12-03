@@ -7,6 +7,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const { version } = JSON.parse(readFileSync(join(root, "..", "plugin.config.json"), "utf8"));
 const check = process.argv.includes("--check");
 const dist = join(root, "dist", "server.js");
 const tmp = check ? mkdtempSync(join(tmpdir(), "subharness-bundle-")) : null;
@@ -21,6 +22,7 @@ try {
     format: "esm",
     target: "node22",
     banner: { js: "#!/usr/bin/env node" },
+    define: { __SUBHARNESS_VERSION__: JSON.stringify(version) },
     logLevel: "warning",
   });
   if (check) {

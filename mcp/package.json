@@ -1,6 +1,5 @@
 {
   "name": "subharness-mcp",
-  "version": "0.1.0",
   "private": true,
   "type": "module",
   "bin": { "subharness-mcp": "dist/server.js" },
