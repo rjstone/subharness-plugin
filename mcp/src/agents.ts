@@ -73,13 +73,19 @@ const ENV_FILES: Rule[] = [deny("read", "*.env"), deny("read", "*.env.*"), allow
 export const CONFINE_TO_DIRECTORY: readonly Rule[] = Object.freeze([deny("external_directory")]);
 
 /**
+ * Tools an editing agent never gets: `execute` (a JS sandbox that can schedule automations outliving the task
+ * and manage git worktrees) and the web (`webfetch`, `websearch`: nothing it read leaves the machine).
+ */
+export const EDITOR_DENIED_TOOLS: readonly Rule[] = Object.freeze([deny("execute"), deny("webfetch"), deny("websearch")]);
+
+/**
  * Session rules for every isolated (worktree) session, applied on top of the agent's own rules, so they also
  * bind opencode's built-in agents. external_directory does not cover paths inside a shell command's arguments
  * or redirects (`touch /elsewhere/f` runs), so unless `editorShell` the shell is denied outright (a catch-all
  * deny placed last removes the tool, spike Q6).
  */
 export function isolationRules(editorShell: boolean): Rule[] {
-  return [...CONFINE_TO_DIRECTORY, ...(editorShell ? [] : [deny("shell")])];
+  return [...CONFINE_TO_DIRECTORY, ...EDITOR_DENIED_TOOLS, ...(editorShell ? [] : [deny("shell")])];
 }
 
 const READER_SYSTEM = [
@@ -131,7 +137,7 @@ export function pluginAgents(o: { editorShell?: boolean } = {}): Record<"subharn
       description: "Editing subagent: changes files in an isolated worktree, never commits",
       mode: "subagent",
       system: editorSystem(shell),
-      permissions: [allow("edit"), allow("write"), shell ? allow("shell") : deny("shell"), ...ENV_FILES, ...CONFINE_TO_DIRECTORY],
+      permissions: [allow("edit"), allow("write"), shell ? allow("shell") : deny("shell"), ...ENV_FILES, ...CONFINE_TO_DIRECTORY, ...EDITOR_DENIED_TOOLS],
     },
   };
 }

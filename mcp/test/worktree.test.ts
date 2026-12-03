@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { changedFiles, createWorktree, isGitWorkTree } from "../src/worktree.ts";
+import { changedFiles, createWorktree, isGitWorkTree, outwardSymlinks, removeWorktree } from "../src/worktree.ts";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
 
@@ -53,4 +53,37 @@ test("createWorktree fails clearly when the branch already exists", async (t) =>
   const r = repo(t), state = tmp(t);
   await createWorktree(r, state, "abcdefabcdef-1");
   await assert.rejects(createWorktree(r, state, "abcdefabcdef-2"), /already exists/);
+});
+
+test("outwardSymlinks: links inside the worktree are fine, links leaving it are listed", async (t) => {
+  const r = repo(t), state = tmp(t), outside = tmp(t);
+  mkdirSync(join(r, "sub"));
+  writeFileSync(join(r, "sub", "f.txt"), "f\n");
+  symlinkSync("sub/f.txt", join(r, "in-file"));
+  symlinkSync("sub", join(r, "in-dir"));
+  symlinkSync("../a.txt", join(r, "sub", "up-inside"));
+  symlinkSync("missing-inside", join(r, "dangling-inside"));
+  git(r, "add", ".");
+  git(r, "commit", "-q", "-m", "inside links");
+  const ok = await createWorktree(r, state, "inside-only");
+  assert.deepEqual(await outwardSymlinks(ok.path), []);
+
+  symlinkSync(outside, join(r, "abs-out"));
+  symlinkSync("../../etc", join(r, "sub", "rel-out"));
+  symlinkSync(join(outside, "missing", "f"), join(r, "dangling-out"));
+  symlinkSync("in-dir/../../x", join(r, "via-link-out"));
+  git(r, "add", ".");
+  git(r, "commit", "-q", "-m", "outward links");
+  const bad = await createWorktree(r, state, "with-outward");
+  assert.deepEqual(await outwardSymlinks(bad.path), ["abs-out", "dangling-out", "sub/rel-out", "via-link-out"]);
+});
+
+test("removeWorktree removes the worktree folder and its branch", async (t) => {
+  const r = repo(t), state = tmp(t);
+  const wt = await createWorktree(r, state, "to-remove");
+  writeFileSync(join(wt.path, "new.txt"), "x");
+  await removeWorktree(r, wt);
+  assert.equal(existsSync(wt.path), false);
+  assert.equal(git(r, "branch", "--list", wt.branch), "");
+  assert.doesNotMatch(git(r, "worktree", "list"), /to-remove/);
 });

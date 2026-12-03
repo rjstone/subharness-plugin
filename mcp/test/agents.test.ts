@@ -146,15 +146,22 @@ test("editor with editorShell: edit, write and shell allowed", () => {
 
 test("isolation session rules: outside paths always denied, shell denied unless editorShell", () => {
   const off = isolationRules(false), on = isolationRules(true);
-  for (const rules of [off, on]) assert.equal(evaluate(rules, "external_directory", "/x/*"), "deny");
+  for (const rules of [off, on]) {
+    assert.equal(evaluate(rules, "external_directory", "/x/*"), "deny");
+    for (const tool of ["execute", "webfetch", "websearch"]) assert.equal(evaluate(rules, tool, "*"), "deny", tool);
+  }
   assert.equal(evaluate(off, "shell", "npm test"), "deny");
   assert.equal(evaluate(on, "shell", "npm test"), undefined);
   // session rules come after the agent's own, so they win over build's default allows
   assert.equal(evaluate([{ action: "shell", resource: "*", effect: "allow" }, ...off], "shell", "touch x"), "deny");
 });
 
-test("editor: paths outside its directory are denied", () => {
-  assert.equal(evaluate(editor.permissions, "external_directory", "/home/u/repo/*"), "deny");
+test("editor: paths outside its directory, execute and the web are denied, in both shell modes", () => {
+  const withShell = (pluginAgents({ editorShell: true }) as Record<string, AgentCfg>)["subharness-editor"];
+  for (const ed of [editor, withShell]) {
+    assert.equal(evaluate(ed.permissions, "external_directory", "/home/u/repo/*"), "deny");
+    for (const tool of ["execute", "webfetch", "websearch"]) assert.equal(evaluate(ed.permissions, tool, "*"), "deny", tool);
+  }
 });
 
 test("editor prompt: isolated worktree, only the brief, never commits, stays in its directory", () => {

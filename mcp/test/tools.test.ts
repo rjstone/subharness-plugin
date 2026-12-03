@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -364,6 +364,9 @@ test("isolated sessions are created with the rule that denies paths outside the 
     await t.call("agent", { prompt: "read", description: "read", cwd: t.project });
     assert.deepEqual(t.backend.sessions[0].permissions, [
       { action: "external_directory", resource: "*", effect: "deny" },
+      { action: "execute", resource: "*", effect: "deny" },
+      { action: "webfetch", resource: "*", effect: "deny" },
+      { action: "websearch", resource: "*", effect: "deny" },
       { action: "shell", resource: "*", effect: "deny" },
     ]);
     assert.equal(t.backend.sessions[1].permissions, undefined);
@@ -399,7 +402,36 @@ test("SUBHARNESS_EDITOR_SHELL=true keeps the shell for isolated sessions", async
     git("add", ".");
     git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
     await t.call("agent", { prompt: "edit", description: "edit", isolation: "worktree", cwd: t.project });
-    assert.deepEqual(t.backend.sessions[0].permissions, [{ action: "external_directory", resource: "*", effect: "deny" }]);
+    assert.deepEqual(t.backend.sessions[0].permissions, [
+      { action: "external_directory", resource: "*", effect: "deny" },
+      { action: "execute", resource: "*", effect: "deny" },
+      { action: "webfetch", resource: "*", effect: "deny" },
+      { action: "websearch", resource: "*", effect: "deny" },
+    ]);
+  } finally {
+    await t.close();
+  }
+});
+
+test("isolation is refused for a repo with a tracked symlink leaving the worktree; the worktree is removed", async () => {
+  const t = await setup();
+  try {
+    const git = (...a: string[]) => execFileSync("git", ["-C", t.project, ...a], { stdio: "pipe", encoding: "utf8" });
+    git("init", "-q");
+    writeFileSync(join(t.project, "a.txt"), "a\n");
+    symlinkSync(t.root, join(t.project, "lnk"));
+    symlinkSync("a.txt", join(t.project, "ok-link"));
+    git("add", ".");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
+    const r = await t.call("agent", { prompt: "edit", description: "edit", isolation: "worktree", cwd: t.project });
+    assert.equal(r.isError, true);
+    assert.match(r.text, /symlink/);
+    assert.match(r.text, /\blnk\b/);
+    assert.doesNotMatch(r.text, /ok-link/);
+    assert.equal(t.backend.sessions.length, 0);
+    assert.equal(git("branch", "--list", "subharness/*").trim(), "");
+    assert.doesNotMatch(git("worktree", "list"), /worktrees/);
+    assert.deepEqual(existsSync(join(t.stateDir, "worktrees")) ? readdirSync(join(t.stateDir, "worktrees")) : [], []);
   } finally {
     await t.close();
   }

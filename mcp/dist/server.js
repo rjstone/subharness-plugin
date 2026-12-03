@@ -2984,7 +2984,7 @@ var require_compile = __commonJS({
       const schOrFunc = root.refs[ref];
       if (schOrFunc)
         return schOrFunc;
-      let _sch = resolve.call(this, root, ref);
+      let _sch = resolve2.call(this, root, ref);
       if (_sch === void 0) {
         const schema = (_a3 = root.localRefs) === null || _a3 === void 0 ? void 0 : _a3[ref];
         const { schemaId } = this.opts;
@@ -3011,7 +3011,7 @@ var require_compile = __commonJS({
     function sameSchemaEnv(s1, s2) {
       return s1.schema === s2.schema && s1.root === s2.root && s1.baseId === s2.baseId;
     }
-    function resolve(root, ref) {
+    function resolve2(root, ref) {
       let sch;
       while (typeof (sch = this.refs[ref]) == "string")
         ref = sch;
@@ -3875,7 +3875,7 @@ var require_fast_uri = __commonJS({
       }
       return uri;
     }
-    function resolve(baseURI, relativeURI, options) {
+    function resolve2(baseURI, relativeURI, options) {
       const schemelessOptions = options ? Object.assign({ scheme: "null" }, options) : { scheme: "null" };
       const {
         parsed: baseParsed,
@@ -3911,50 +3911,50 @@ var require_fast_uri = __commonJS({
       schemelessOptions.skipEscape = true;
       return serialize(resolved, schemelessOptions);
     }
-    function resolveComponent(base, relative, options, skipNormalization) {
+    function resolveComponent(base, relative2, options, skipNormalization) {
       const target = {};
       if (!skipNormalization) {
         base = parse3(serialize(base, options), options);
-        relative = parse3(serialize(relative, options), options);
+        relative2 = parse3(serialize(relative2, options), options);
       }
       options = options || {};
-      if (!options.tolerant && relative.scheme) {
-        target.scheme = relative.scheme;
-        target.userinfo = relative.userinfo;
-        target.host = relative.host;
-        target.port = relative.port;
-        target.path = removeDotSegments(relative.path || "");
-        target.query = relative.query;
+      if (!options.tolerant && relative2.scheme) {
+        target.scheme = relative2.scheme;
+        target.userinfo = relative2.userinfo;
+        target.host = relative2.host;
+        target.port = relative2.port;
+        target.path = removeDotSegments(relative2.path || "");
+        target.query = relative2.query;
       } else {
-        if (relative.userinfo !== void 0 || relative.host !== void 0 || relative.port !== void 0) {
-          target.userinfo = relative.userinfo;
-          target.host = relative.host;
-          target.port = relative.port;
-          target.path = removeDotSegments(relative.path || "");
-          target.query = relative.query;
+        if (relative2.userinfo !== void 0 || relative2.host !== void 0 || relative2.port !== void 0) {
+          target.userinfo = relative2.userinfo;
+          target.host = relative2.host;
+          target.port = relative2.port;
+          target.path = removeDotSegments(relative2.path || "");
+          target.query = relative2.query;
         } else {
-          if (!relative.path) {
+          if (!relative2.path) {
             target.path = base.path;
-            if (relative.query !== void 0) {
-              target.query = relative.query;
+            if (relative2.query !== void 0) {
+              target.query = relative2.query;
             } else {
               target.query = base.query;
             }
           } else {
-            if (relative.path[0] === "/") {
-              target.path = removeDotSegments(relative.path);
+            if (relative2.path[0] === "/") {
+              target.path = removeDotSegments(relative2.path);
             } else {
               const baseHasAuthority = base.userinfo !== void 0 || base.host !== void 0 || base.port !== void 0;
               if (baseHasAuthority && !base.path) {
-                target.path = "/" + relative.path;
+                target.path = "/" + relative2.path;
               } else if (!base.path) {
-                target.path = relative.path;
+                target.path = relative2.path;
               } else {
-                target.path = base.path.slice(0, base.path.lastIndexOf("/") + 1) + relative.path;
+                target.path = base.path.slice(0, base.path.lastIndexOf("/") + 1) + relative2.path;
               }
               target.path = base.scheme === void 0 && !baseHasAuthority && target.path[0] !== "/" ? removeDotSegmentsRelative(target.path) : removeDotSegments(target.path);
             }
-            target.query = relative.query;
+            target.query = relative2.query;
           }
           target.userinfo = base.userinfo;
           target.host = base.host;
@@ -3962,7 +3962,7 @@ var require_fast_uri = __commonJS({
         }
         target.scheme = base.scheme;
       }
-      target.fragment = relative.fragment;
+      target.fragment = relative2.fragment;
       return target;
     }
     function equal(uriA, uriB, options) {
@@ -4266,7 +4266,7 @@ var require_fast_uri = __commonJS({
     var fastUri = {
       SCHEMES,
       normalize,
-      resolve,
+      resolve: resolve2,
       resolveComponent,
       equal,
       serialize,
@@ -7256,7 +7256,7 @@ var require_dist = __commonJS({
 });
 
 // src/server.ts
-import { readFileSync as readFileSync3, realpathSync } from "node:fs";
+import { readFileSync as readFileSync3, realpathSync as realpathSync2 } from "node:fs";
 import { join as join5 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
@@ -15959,7 +15959,7 @@ var recursive = /* @__PURE__ */ new WeakMap();
 var NONE = 0;
 var ASSUMED = 1;
 var PROVEN = 2;
-function isRecursive(inst, stack, resolve) {
+function isRecursive(inst, stack, resolve2) {
   const cached2 = recursive.get(inst);
   if (cached2 !== void 0)
     return cached2 ? PROVEN : NONE;
@@ -15969,7 +15969,7 @@ function isRecursive(inst, stack, resolve) {
   let result = NONE;
   const check2 = (child) => {
     if (result !== PROVEN && child?._zod) {
-      const answer = isRecursive(child, stack, resolve);
+      const answer = isRecursive(child, stack, resolve2);
       if (answer > result)
         result = answer;
     }
@@ -15980,7 +15980,7 @@ function isRecursive(inst, stack, resolve) {
       const desc = Object.getOwnPropertyDescriptor(sh, key);
       if (spread && !desc.enumerable)
         continue;
-      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve) : NONE;
+      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve2) : NONE;
       if (child > answer)
         answer = child;
     }
@@ -16044,7 +16044,7 @@ function isRecursive(inst, stack, resolve) {
       break;
     // `$ZodLazy` caches its inner on the def, so a resolved edge is followed exactly
     case "lazy": {
-      const inner = def._cachedInner ?? (resolve ? inst._zod.innerType : void 0);
+      const inner = def._cachedInner ?? (resolve2 ? inst._zod.innerType : void 0);
       merge2(inner ? isRecursive(inner, stack, false) : ASSUMED);
       break;
     }
@@ -34482,7 +34482,7 @@ var Protocol = class {
           return;
         }
         const pollInterval = task2.pollInterval ?? this._options?.defaultTaskPollInterval ?? 1e3;
-        await new Promise((resolve) => setTimeout(resolve, pollInterval));
+        await new Promise((resolve2) => setTimeout(resolve2, pollInterval));
         options?.signal?.throwIfAborted();
       }
     } catch (error62) {
@@ -34499,7 +34499,7 @@ var Protocol = class {
    */
   request(request, resultSchema, options) {
     const { relatedRequestId, resumptionToken, onresumptiontoken, task, relatedTask } = options ?? {};
-    return new Promise((resolve, reject) => {
+    return new Promise((resolve2, reject) => {
       const earlyReject = (error62) => {
         reject(error62);
       };
@@ -34577,7 +34577,7 @@ var Protocol = class {
           if (!parseResult.success) {
             reject(parseResult.error);
           } else {
-            resolve(parseResult.data);
+            resolve2(parseResult.data);
           }
         } catch (error62) {
           reject(error62);
@@ -34839,12 +34839,12 @@ var Protocol = class {
       }
     } catch {
     }
-    return new Promise((resolve, reject) => {
+    return new Promise((resolve2, reject) => {
       if (signal.aborted) {
         reject(new McpError(ErrorCode.InvalidRequest, "Request cancelled"));
         return;
       }
-      const timeoutId = setTimeout(resolve, interval);
+      const timeoutId = setTimeout(resolve2, interval);
       signal.addEventListener("abort", () => {
         clearTimeout(timeoutId);
         reject(new McpError(ErrorCode.InvalidRequest, "Request cancelled"));
@@ -35984,7 +35984,7 @@ var McpServer = class {
     let task = createTaskResult.task;
     const pollInterval = task.pollInterval ?? 5e3;
     while (task.status !== "completed" && task.status !== "failed" && task.status !== "cancelled") {
-      await new Promise((resolve) => setTimeout(resolve, pollInterval));
+      await new Promise((resolve2) => setTimeout(resolve2, pollInterval));
       const updatedTask = await extra.taskStore.getTask(taskId);
       if (!updatedTask) {
         throw new McpError(ErrorCode.InternalError, `Task ${taskId} not found during polling`);
@@ -36648,12 +36648,12 @@ var StdioServerTransport = class {
     this.onclose?.();
   }
   send(message2) {
-    return new Promise((resolve) => {
+    return new Promise((resolve2) => {
       const json2 = serializeMessage(message2);
       if (this._stdout.write(json2)) {
-        resolve();
+        resolve2();
       } else {
-        this._stdout.once("drain", resolve);
+        this._stdout.once("drain", resolve2);
       }
     });
   }
@@ -36702,8 +36702,9 @@ var deny = (action, resource = "*") => ({ action, resource, effect: "deny" });
 var allow = (action, resource = "*") => ({ action, resource, effect: "allow" });
 var ENV_FILES = [deny("read", "*.env"), deny("read", "*.env.*"), allow("read", "*.env.example")];
 var CONFINE_TO_DIRECTORY = Object.freeze([deny("external_directory")]);
+var EDITOR_DENIED_TOOLS = Object.freeze([deny("execute"), deny("webfetch"), deny("websearch")]);
 function isolationRules(editorShell) {
-  return [...CONFINE_TO_DIRECTORY, ...editorShell ? [] : [deny("shell")]];
+  return [...CONFINE_TO_DIRECTORY, ...EDITOR_DENIED_TOOLS, ...editorShell ? [] : [deny("shell")]];
 }
 var READER_SYSTEM = [
   "You are a read-only research subagent. You cannot change anything: editing and writing files are",
@@ -36752,7 +36753,7 @@ function pluginAgents(o = {}) {
       description: "Editing subagent: changes files in an isolated worktree, never commits",
       mode: "subagent",
       system: editorSystem(shell),
-      permissions: [allow("edit"), allow("write"), shell ? allow("shell") : deny("shell"), ...ENV_FILES, ...CONFINE_TO_DIRECTORY]
+      permissions: [allow("edit"), allow("write"), shell ? allow("shell") : deny("shell"), ...ENV_FILES, ...CONFINE_TO_DIRECTORY, ...EDITOR_DENIED_TOOLS]
     }
   };
 }
@@ -36833,8 +36834,8 @@ var Limiter = class {
   }
   async run(fn, onQueued) {
     if (this.#active >= this.#max) {
-      await new Promise((resolve) => {
-        this.#waiting.push(resolve);
+      await new Promise((resolve2) => {
+        this.#waiting.push(resolve2);
         onQueued?.();
       });
     } else {
@@ -36879,7 +36880,7 @@ function spawnGroup(bin, args, o) {
 var hasExited = (c) => c.exitCode !== null || c.signalCode !== null;
 function exited(c) {
   if (hasExited(c)) return Promise.resolve();
-  return new Promise((resolve) => c.once("exit", () => resolve()));
+  return new Promise((resolve2) => c.once("exit", () => resolve2()));
 }
 function signalGroup(c, sig, platform) {
   if (c.pid === void 0) return;
@@ -36984,14 +36985,14 @@ function errorText(e) {
   return JSON.stringify(e);
 }
 function freePort() {
-  return new Promise((resolve, reject) => {
+  return new Promise((resolve2, reject) => {
     const s = createServer();
     s.unref();
     s.once("error", reject);
     s.listen(0, "127.0.0.1", () => {
       const a = s.address();
       const port = typeof a === "object" && a ? a.port : 0;
-      s.close(() => resolve(port));
+      s.close(() => resolve2(port));
     });
   });
 }
@@ -37614,13 +37615,13 @@ var RunMonitor = class {
 
 // src/worktree.ts
 import { execFile } from "node:child_process";
-import { mkdirSync as mkdirSync2 } from "node:fs";
-import { join as join4 } from "node:path";
+import { existsSync, mkdirSync as mkdirSync2, readlinkSync, realpathSync } from "node:fs";
+import { dirname as dirname2, isAbsolute as isAbsolute2, join as join4, relative, resolve } from "node:path";
 function git(dir, args) {
-  return new Promise((resolve, reject) => {
+  return new Promise((resolve2, reject) => {
     execFile("git", ["-C", dir, ...args], { maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err) reject(new Error(`git ${args[0]} failed: ${String(stderr).trim() || err.message}`));
-      else resolve(stdout);
+      else resolve2(stdout);
     });
   });
 }
@@ -37655,6 +37656,47 @@ async function changedFiles(worktreePath) {
     if (code[0] === "R" || code[0] === "C") i++;
   }
   return [...files].sort();
+}
+async function removeWorktree(repoDir, wt) {
+  await git(repoDir, ["worktree", "remove", "--force", wt.path]);
+  await git(repoDir, ["branch", "-D", wt.branch]);
+}
+function realOrNearest(p) {
+  let head = p;
+  const rest = [];
+  while (!existsSync(head)) {
+    const up = dirname2(head);
+    if (up === head) break;
+    rest.unshift(head.slice(up.length).replace(/^[\\/]+/, ""));
+    head = up;
+  }
+  return join4(realpathSync(head), ...rest);
+}
+async function outwardSymlinks(worktreePath) {
+  const root = realpathSync(worktreePath);
+  const out = await git(worktreePath, ["ls-files", "-s", "-z"]);
+  const bad = [];
+  for (const entry of out.split("\0")) {
+    const tab = entry.indexOf("	");
+    if (tab < 0 || !entry.startsWith("120000 ")) continue;
+    const rel = entry.slice(tab + 1);
+    const link = join4(root, rel);
+    let target;
+    try {
+      target = realpathSync(link);
+    } catch (e) {
+      try {
+        if (e.code !== "ENOENT") throw e;
+        target = realOrNearest(resolve(dirname2(link), readlinkSync(link)));
+      } catch {
+        bad.push(rel);
+        continue;
+      }
+    }
+    const r = relative(root, target);
+    if (r === ".." || r.startsWith(`..${"/"}`) || r.startsWith("..\\") || isAbsolute2(r)) bad.push(rel);
+  }
+  return bad.sort();
 }
 
 // src/runner.ts
@@ -37706,9 +37748,9 @@ async function runTask(deps, rec, text2, signal) {
     return p;
   };
   let next = pull();
-  const aborted2 = new Promise((resolve) => {
-    if (signal.aborted) resolve("abort");
-    else signal.addEventListener("abort", () => resolve("abort"), { once: true });
+  const aborted2 = new Promise((resolve2) => {
+    if (signal.aborted) resolve2("abort");
+    else signal.addEventListener("abort", () => resolve2("abort"), { once: true });
   });
   const interrupt = () => backend.interrupt(rec.id).catch(() => {
   });
@@ -37716,8 +37758,8 @@ async function runTask(deps, rec, text2, signal) {
   let providerError;
   let pendingNudge;
   let wake;
-  let tick = new Promise((resolve) => {
-    wake = resolve;
+  let tick = new Promise((resolve2) => {
+    wake = resolve2;
   });
   const interval = setInterval(() => wake("tick"), tickMs);
   interval.unref();
@@ -37731,8 +37773,8 @@ async function runTask(deps, rec, text2, signal) {
         break;
       }
       if (r === "tick") {
-        tick = new Promise((resolve) => {
-          wake = resolve;
+        tick = new Promise((resolve2) => {
+          wake = resolve2;
         });
       } else if (r.done) {
         outcome = { status: "failed", error: "the opencode event stream ended before the task finished" };
@@ -37876,8 +37918,8 @@ function registerTools(server2, deps) {
     let timer;
     try {
       const done = Promise.all(promises).then(() => true);
-      const timeout = new Promise((resolve) => {
-        timer = setTimeout(() => resolve(false), seconds * 1e3);
+      const timeout = new Promise((resolve2) => {
+        timer = setTimeout(() => resolve2(false), seconds * 1e3);
       });
       return await Promise.race([done, timeout]);
     } finally {
@@ -37977,7 +38019,26 @@ ${statusLine(rec)}`);
       model = cfg.readModel;
     }
     let worktree;
-    if (args.isolation) worktree = await createWorktree(dir, cfg.stateDir, `w${randomBytes2(6).toString("hex")}`);
+    if (args.isolation) {
+      worktree = await createWorktree(dir, cfg.stateDir, `w${randomBytes2(6).toString("hex")}`);
+      let links;
+      try {
+        links = await outwardSymlinks(worktree.path);
+      } catch (e) {
+        links = [`(could not check: ${e instanceof Error ? e.message : String(e)})`];
+      }
+      if (links.length) {
+        let cleanup = "";
+        try {
+          await removeWorktree(dir, worktree);
+        } catch (e) {
+          cleanup = ` The worktree could not be removed (${e instanceof Error ? e.message : String(e)}): remove ${worktree.path} and branch ${worktree.branch} by hand.`;
+        }
+        throw new ToolError(
+          `isolation refused: the repository tracks symlinks that lead outside the worktree, through which an editing agent could change files elsewhere: ${links.join(", ")}. Remove or retarget them, or run read-only (no isolation).${cleanup}`
+        );
+      }
+    }
     const sessionCwd = worktree?.path ?? dir;
     const id = await backend.createSession({
       cwd: sessionCwd,
@@ -38171,7 +38232,7 @@ async function main() {
 }
 function isMain() {
   try {
-    return realpathSync(process.argv[1] ?? "") === realpathSync(fileURLToPath2(import.meta.url));
+    return realpathSync2(process.argv[1] ?? "") === realpathSync2(fileURLToPath2(import.meta.url));
   } catch {
     return false;
   }

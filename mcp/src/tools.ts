@@ -12,7 +12,7 @@ import { BackendUnavailable } from "./opencode.ts";
 import { resolveProjectDir } from "./project.ts";
 import type { TaskRecord, TaskRegistry } from "./registry.ts";
 import { runTask } from "./runner.ts";
-import { createWorktree, isGitWorkTree } from "./worktree.ts";
+import { createWorktree, isGitWorkTree, outwardSymlinks, removeWorktree } from "./worktree.ts";
 
 export interface ToolDeps {
   cfg: Config;
@@ -216,7 +216,25 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
       model = cfg.readModel;
     }
     let worktree: TaskRecord["worktree"];
-    if (args.isolation) worktree = await createWorktree(dir, cfg.stateDir, `w${randomBytes(6).toString("hex")}`);
+    if (args.isolation) {
+      worktree = await createWorktree(dir, cfg.stateDir, `w${randomBytes(6).toString("hex")}`);
+      let links: string[];
+      try {
+        links = await outwardSymlinks(worktree.path);
+      } catch (e) {
+        links = [`(could not check: ${e instanceof Error ? e.message : String(e)})`];
+      }
+      if (links.length) {
+        let cleanup = "";
+        try { await removeWorktree(dir, worktree); } catch (e) {
+          cleanup = ` The worktree could not be removed (${e instanceof Error ? e.message : String(e)}): remove ${worktree.path} and branch ${worktree.branch} by hand.`;
+        }
+        throw new ToolError(
+          `isolation refused: the repository tracks symlinks that lead outside the worktree, through which an editing agent could change files elsewhere: ${links.join(", ")}.` +
+          ` Remove or retarget them, or run read-only (no isolation).${cleanup}`,
+        );
+      }
+    }
     const sessionCwd = worktree?.path ?? dir;
     const id = await backend.createSession({
       cwd: sessionCwd, title: args.description, ...(worktree ? { permissions: isolationRules(cfg.editorShell) } : {}),
