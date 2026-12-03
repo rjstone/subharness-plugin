@@ -31,7 +31,7 @@ and so on) and the skill `subharness:subharness`, which tells the model when and
 | `send_message` | `task_id`, `message`, `run_in_background` | Continues a finished, stopped or interrupted task with its history (and worktree). |
 | `wait` | `task_id` (one or a list), `timeout_seconds` | Returns the reports of finished tasks; a task still running shows `running`, so call `wait` again. |
 | `stop` | `task_id` | Interrupts a task and returns what it produced so far. |
-| `list` | none | Tasks (newest first) with status and worktree path, and the agent types `agent` accepts. |
+| `list` | none | Tasks (newest first) with status and worktree path, and the two agent types `agent` accepts. |
 | `models` | `filter` | Models opencode can use, as `provider/model` ids; free ones are marked. |
 
 `model` takes a `provider/model[#variant]` id or loose words (`"kimi k3"`). Tasks are kept for 7
@@ -39,21 +39,35 @@ days; worktrees are never deleted automatically.
 
 ## Read-only and editing agents
 
-- **Read-only (default, `subharness-reader`).** opencode's permission rules, not the prompt,
-  enforce it: no edit or write tool, no web fetch or search, no sub-subagents. The shell runs
+- **Only subharness's own agents, with an allowlist.** v0.1 runs two agent types, and opencode's
+  permission rules, not the prompt, enforce what each may do. Each agent's rules first deny every
+  tool, then allow only what it needs: opencode's `read`, `glob`, `grep` and `skill`, plus the
+  shell and editing tools below. Everything else stays unavailable: tools from MCP servers in your
+  opencode config, custom and plugin tools, Code Mode (`execute`), the web, sub-subagents and
+  `question` (nobody could answer it). opencode's own agents (`build`, `general`, `explore`,
+  `plan`) are refused.
+- **Read-only (default, `subharness-reader`).** No edit or write tool. It is confined to the
+  project directory: opencode's file tools refuse paths outside it, and `.env` files (any case,
+  any folder; `.env.example` excepted) are refused to the read and grep tools. The shell runs
   only `ls`, `cat`, `head`, `wc`, `pwd`, `git status`, `git log`, `git diff` and `git show`, with
   plain arguments: quotes, `\`, `$`, `=`, `~`, braces, brackets, redirects, pipes and command
-  chaining are refused, and so are git options that write files or run programs (`--output`,
-  `--ext-diff`, `--textconv`, `-c`, `-C`, `--no-index`, pager options and a few more; their long
-  prefixes, so for example `git log --oneline` and `git status --short` are refused too, use
-  `-s`). Searching uses opencode's glob and grep tools.
-- **Editing (`isolation: "worktree"`, default type `subharness-editor`).** subharness creates a
+  chaining are refused; so are arguments that are absolute paths or start with a dot (`..`, `./x`,
+  `.env`, `.github`) or contain `/.`, and git options that write files or run programs
+  (`--output`, `--ext-diff`, `--textconv`, `-c`, `-C`, `--no-index`, pager options and a few more;
+  their long prefixes, so for example `git log --oneline` and `git status --short` are refused
+  too, use `-s`). Searching uses opencode's glob and grep tools.
+  Known gaps: opencode's grep tool searches hidden files, so a `.env` that no ignore file
+  excludes (a project that isn't a git repo, or a `.env` missing from `.gitignore`) can show up
+  in grep results; and a `.env` committed to git shows up in `git diff`, `git log -p` and
+  `git show` output.
+- **Editing (`isolation: "worktree"`, type `subharness-editor`).** subharness creates a
   git worktree from the project's HEAD on a new `subharness/...` branch, in the plugin's data
   folder, and runs the agent there. The report lists the changed files; changes are left
-  uncommitted for you to review and merge. Every agent run with isolation (also opencode's
-  `build` or `general`) is confined by session rules: no path outside the worktree, no edit of
-  `.git` or of opencode project config (`.opencode/`, `opencode.json(c)`) in any case spelling,
-  no `execute` tool and no web. Only `subharness-reader` may run without isolation.
+  uncommitted for you to review and merge. The editor may read, search, edit and write only
+  inside the worktree (its rules are also set on the session): no path outside it, no `.env`
+  reads, no edit of `.git` or of opencode project config (`.opencode/`, `opencode.json(c)`) in any
+  case spelling. Only `subharness-reader` runs without isolation, and only `subharness-editor`
+  with it.
 - **Editing agents have no shell by default**, so they cannot run builds, tests or linters.
   `SUBHARNESS_EDITOR_SHELL=true` gives them a shell that is **not sandboxed**: opencode does not
   check paths inside shell arguments, so a command can read or write anywhere your user can.
@@ -72,15 +86,17 @@ days; worktrees are never deleted automatically.
   your global config folder. In this mode subharness injects its two agents, turns off opencode
   formatters and LSP servers, and ignores project config (`.opencode/` folders and
   `opencode.json` in the project), because a project plugin would run inside the server.
-  Private servers that share one plugin data folder (several Claude Code sessions) share one
-  opencode database; that works, but they see each other's sessions.
+  Several Claude Code windows each start their own MCP server and private opencode server on
+  the same plugin data folder. They share one opencode database and one task list: `list` and
+  `wait` show every window's tasks, a restart marks interrupted only the tasks whose window is
+  gone, and `send_message` and `stop` refuse a task that another open window is running.
 - `shared`: use opencode's shared background service.
 - an `http(s)://` URL: an opencode server elsewhere.
 
 In `shared` and URL modes subharness cannot add its agents or enforce the read-only rules, so
 `subharness-reader` and `subharness-editor` are refused there unless you define agents with those
-names in your own opencode config. The other agent types run with that server's own permissions
-and config (formatters, LSP and project plugins included).
+names in your own opencode config; they then run with your definitions and that server's config
+(formatters, LSP and project plugins included). The editor's session rules still apply.
 
 ### Keys
 
@@ -116,9 +132,10 @@ Set these in the MCP server's environment (for Claude Code, the shell you start 
 | `SUBHARNESS_LOW_PRIORITY` | `true` | run the private server at low CPU priority |
 | `SUBHARNESS_EDITOR_SHELL` | `false` | give editing agents a shell (not sandboxed, see above) |
 | `SUBHARNESS_MAX_OUTPUT` | `40000` | characters of a report returned (0 = no cap) |
-| `SUBHARNESS_STATE_DIR` | plugin data folder | registry, worktrees and the private server's state |
+| `SUBHARNESS_STATE_DIR` | set by the plugin to its data folder (`${CLAUDE_PLUGIN_DATA}` in Claude Code); unset: `$XDG_STATE_HOME/subharness`, `~/.local/state/subharness` or `%LOCALAPPDATA%\subharness` | registry, worktrees and the private server's state |
 
-When the MCP server exits, running tasks are marked `interrupted`; `send_message` resumes one.
+When an MCP server exits, its running tasks are marked `interrupted` when the next server starts;
+`send_message` resumes one.
 
 ## Credits
 

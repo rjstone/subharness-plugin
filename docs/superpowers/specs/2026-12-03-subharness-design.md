@@ -296,6 +296,12 @@ Rulings made while building v0.1 (the build ledger has the reasons). They amend 
   (`<stateDir>/opencode/...`, no process id), so tasks resume after a restart. Private servers that
   share one state folder share one opencode database (spiked: no lock errors). This replaces
   "never write the same files".
+- **Several windows, one task list** (final review). Every Claude Code window runs its own MCP
+  server on the same `tasks.json`. Each record names its owner process; every write merges with
+  the file under an `O_EXCL` lock file (a lock older than 5 s is taken as left by a crashed
+  writer); startup marks interrupted (and `.git`-checks) only tasks whose owner is gone;
+  `send_message` and `stop` refuse a task another live server owns. Malformed records are dropped
+  at load.
 - **Shared and URL modes** can't inject the plugin's agents, so `subharness-reader` and
   `subharness-editor` are refused there unless the user's opencode config defines them; read-only
   is never silently dropped.
@@ -305,9 +311,25 @@ Rulings made while building v0.1 (the build ledger has the reasons). They amend 
   quotes, `\`, `$`, `=`, `~`, braces, brackets, redirects, pipes, chaining or tabs are denied, and
   git options that write files, run programs or read outside the repo are denied by prefix. The
   reader also has no web, `execute` or sub-subagents. Rules use only allow and deny, never `ask`.
-- **Agent types.** Only `subharness-reader` runs without isolation; every other type (opencode's
-  `build`, `general`, `explore`, `plan` too) needs `isolation: "worktree"`.
-- **Editing agents** (every agent run with isolation) get session rules: nothing outside the
+- **Allowlist first** (final review). opencode's default is `* * allow`, so any tool not denied
+  (MCP tools from the user's config, custom and plugin tools, `question`) was available. Every
+  plugin agent's rules now start with `deny *` and allow back only `read`, `glob`, `grep`,
+  `skill`, the reader's shell allowlist, and `edit`/`write` (and the shell with
+  `SUBHARNESS_EDITOR_SHELL`) for the editor; specific denies follow. Cost: a new opencode tool is
+  unavailable until it is allowlisted.
+- **Reader confined to the project** (final review). `external_directory` is never allowed back
+  for the reader, `.env` files (every case spelling, any folder) are denied to the read and grep
+  tools, and shell arguments that are absolute, start with a dot or contain `/.` or `:.` are
+  refused (outside paths, `..`, dotfiles; a rule cannot name `*` or `?`, so `.e*` can only be
+  stopped by refusing every dot-word). Gaps: opencode's grep tool runs ripgrep with `--hidden`
+  and a directory as its resource, so a `.env` that no ignore file excludes can appear in its
+  results; a `.env` committed to git appears in `git diff/log/show`.
+- **Agent types.** v0.1 runs only the plugin's two agents (final review): `subharness-reader`
+  without isolation, `subharness-editor` with `isolation: "worktree"`. opencode's `build`,
+  `general`, `explore` and `plan` are refused, because their confinement would rest only on
+  session-level rules that were never shown to survive a server restart. This replaces the
+  "Agent types" decision above.
+- **The editor** (the only agent run with isolation) gets its rules again as session rules: nothing outside the
   worktree (`external_directory`), no `execute`, no web, no edit of `.git` or of opencode project
   config (`.opencode/`, `opencode.json(c)`) in any case spelling, and **no shell by default**,
   because opencode does not check paths inside shell arguments. `SUBHARNESS_EDITOR_SHELL=true`
@@ -329,7 +351,7 @@ Rulings made while building v0.1 (the build ledger has the reasons). They amend 
   pruned at startup and on each `list`. The private server stops on SIGINT, SIGTERM, SIGHUP and
   when stdin closes, and is started again if it dies.
 - **Version** comes from `plugin.config.json` at bundle time; `mcp/package.json` has none.
-- **Platforms.** Tested on Linux only; Windows is untested.
+- **Platforms.** Tested on Linux only; macOS and Windows are untested.
 - Live tests report a free-model 429 as skipped, not failed.
 
 ## Credits

@@ -38,13 +38,16 @@ Ask for a concise answer; you pay for long reports in your own context.
 ## Read-only or editing
 
 - Default: read-only (`subharness-reader`). It reads and searches with opencode's tools and runs
-  only a few read-only shell commands (ls, cat, head, wc, pwd, git status/log/diff/show). No web
-  access. Use it for questions and reviews.
-- Editing: set `isolation: "worktree"` (default type `subharness-editor`). The subagent works in a
+  only a few read-only shell commands (ls, cat, head, wc, pwd, git status/log/diff/show). It stays
+  inside the project directory (give paths relative to it), never reads `.env` files, and has no
+  web access. Use it for questions and reviews.
+- Editing: set `isolation: "worktree"` (type `subharness-editor`). The subagent works in a
   new git worktree on its own branch; your working tree is never touched. By default it has no
   shell, so it cannot run builds or tests. The project must be a git repository, and repos that
   track symlinks pointing outside the repo are refused.
-- Any other `subagent_type` (opencode's `build`, `general`, ...) also needs `isolation: "worktree"`.
+- Only these two types exist in this version: opencode's own agents (`build`, `general`, ...) are
+  refused. Both have only opencode's file tools (and the shell as above): tools from your opencode
+  MCP servers or plugins are not available to them.
 
 ## Choose a model
 
@@ -62,8 +65,9 @@ automatic fallback: pick another model and call `send_message` or start again. W
 - `send_message` continues a finished, stopped or interrupted task with its earlier context
   (and the same worktree). Use it for follow-up questions or "now fix what you found".
 - `stop` interrupts a task and returns what it produced so far.
-- `list` shows tasks with status and worktree paths, and the agent types available.
-- A task cut off by a restart shows `interrupted`; `send_message` resumes it.
+- `list` shows tasks with status and worktree paths, also those of other Claude Code windows.
+- A task cut off by a restart shows `interrupted`; `send_message` resumes it. A task another
+  window's server is running can only be continued or stopped from that window.
 
 ## Review and merge a worktree
 
