@@ -117,15 +117,38 @@ test("worktree isolation needs a git work tree; a read-only agent works in the s
   }
 });
 
-test("editing agent types without isolation are refused", async () => {
+test("the editor without isolation is refused", async () => {
   const t = await setup();
   try {
-    for (const type of ["subharness-editor", "build"]) {
-      const r = await t.call("agent", { prompt: "x", description: "x", subagent_type: type });
-      assert.equal(r.isError, true);
-      assert.match(r.text, /isolation/);
-    }
+    const r = await t.call("agent", { prompt: "x", description: "x", subagent_type: "subharness-editor" });
+    assert.equal(r.isError, true);
+    assert.match(r.text, /isolation/);
     assert.equal(t.backend.sessions.length, 0);
+  } finally {
+    await t.close();
+  }
+});
+
+test("v0.1 runs only the plugin agents: opencode's own types are refused with or without isolation, the reader without", async () => {
+  const t = await setup();
+  try {
+    const git = (...a: string[]) => execFileSync("git", ["-C", t.project, ...a], { stdio: "pipe" });
+    git("init", "-q");
+    writeFileSync(join(t.project, "a.txt"), "a\n");
+    git("add", ".");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
+    for (const type of ["build", "general", "explore", "plan", "my-agent"]) {
+      for (const isolation of [undefined, "worktree"]) {
+        const r = await t.call("agent", { prompt: "x", description: "x", subagent_type: type, cwd: t.project, ...(isolation ? { isolation } : {}) });
+        assert.equal(r.isError, true, `${type} ${isolation}`);
+        assert.match(r.text, /not available.*subharness-reader.*subharness-editor/s, r.text);
+      }
+    }
+    const r = await t.call("agent", { prompt: "x", description: "x", subagent_type: "subharness-reader", isolation: "worktree", cwd: t.project });
+    assert.equal(r.isError, true);
+    assert.match(r.text, /read-only/);
+    assert.equal(t.backend.sessions.length, 0);
+    assert.deepEqual(readdirSync(t.stateDir).filter((x) => x.startsWith("worktree")), [], "a worktree was made for a refused call");
   } finally {
     await t.close();
   }
@@ -398,7 +421,7 @@ test("isolated sessions are created with the rule that denies paths outside the 
     writeFileSync(join(t.project, "a.txt"), "a\n");
     git("add", ".");
     git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
-    await t.call("agent", { prompt: "edit", description: "edit", isolation: "worktree", subagent_type: "build", cwd: t.project });
+    await t.call("agent", { prompt: "edit", description: "edit", isolation: "worktree", cwd: t.project });
     await t.call("agent", { prompt: "read", description: "read", cwd: t.project });
     assert.deepEqual(t.backend.sessions[0].permissions, isolationRules(false));
     assert.deepEqual(t.backend.sessions[0].permissions?.[0], { action: "*", resource: "*", effect: "deny" });
@@ -410,18 +433,25 @@ test("isolated sessions are created with the rule that denies paths outside the 
   }
 });
 
-test("send_message refuses a stored non-reader task without a worktree", async () => {
+test("send_message refuses a stored editor task without a worktree, and any task of another agent type", async () => {
+  const stored = (id: string, agent: string, worktree?: object) => ({
+    id, description: "tampered", agent, cwd: tmpdir(), mode: "edit", status: "completed", createdAt: Date.now(),
+    counters: { steps: 0, edits: 0, compactions: 0, nudges: 0 }, ...(worktree ? { worktree } : {}),
+  });
   const t = await setup({}, (stateDir) => {
     mkdirSync(stateDir, { recursive: true });
-    writeFileSync(join(stateDir, "tasks.json"), JSON.stringify({ tasks: [{
-      id: "ses_bad", description: "tampered", agent: "build", cwd: tmpdir(), mode: "edit",
-      status: "completed", createdAt: Date.now(), counters: { steps: 0, edits: 0, compactions: 0, nudges: 0 },
-    }] }));
+    writeFileSync(join(stateDir, "tasks.json"), JSON.stringify({ tasks: [
+      stored("ses_bad", "subharness-editor"),
+      stored("ses_build", "build", { path: tmpdir(), branch: "subharness/x" }), // an isolated build task from before v0.1's rule
+    ] }));
   });
   try {
     const r = await t.call("send_message", { task_id: "ses_bad", message: "go" });
     assert.equal(r.isError, true);
     assert.match(r.text, /worktree/);
+    const b = await t.call("send_message", { task_id: "ses_build", message: "go" });
+    assert.equal(b.isError, true);
+    assert.match(b.text, /no longer runs/);
     assert.equal(t.backend.prompts.length, 0);
   } finally {
     await t.close();

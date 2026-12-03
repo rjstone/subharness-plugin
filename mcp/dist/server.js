@@ -38189,11 +38189,11 @@ ${statusLine(rec)}`);
     }
   };
   server2.registerTool("agent", {
-    description: `Start a subagent on an opencode model to do a task and return its report. By default it is read-only (${READER}): it reads, searches and answers but cannot change files. To let it change files set isolation: "worktree": it then works in a new git worktree on its own branch (default type ${EDITOR}) and the report lists the changed files; your working tree is never touched. Calls that take longer than the foreground limit move to the background and return a task_id for wait.`,
+    description: `Start a subagent on an opencode model to do a task and return its report. By default it is read-only (${READER}): it reads, searches and answers but cannot change files. To let it change files set isolation: "worktree": it then works as ${EDITOR} in a new git worktree on its own branch and the report lists the changed files; your working tree is never touched. Calls that take longer than the foreground limit move to the background and return a task_id for wait.`,
     inputSchema: {
       prompt: external_exports.string().min(1).describe("The full task: the subagent sees nothing of this conversation"),
       description: external_exports.string().min(1).describe("A short (3-5 word) description of the task"),
-      subagent_type: external_exports.string().optional().describe(`Agent to use (see list). Default ${READER}; any other type needs isolation: "worktree"`),
+      subagent_type: external_exports.string().optional().describe(`${READER} (default, read-only) or ${EDITOR} (needs isolation: "worktree"); no other type in v0.1`),
       model: external_exports.string().optional().describe('Model as "provider/model[#variant]" or loose words such as "opus 5.5" (see models)'),
       run_in_background: external_exports.boolean().optional().describe("Return a task_id at once instead of waiting"),
       isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files"),
@@ -38202,8 +38202,16 @@ ${statusLine(rec)}`);
     }
   }, tool(async (args, extra) => {
     const agent = args.subagent_type ?? (args.isolation ? EDITOR : READER);
-    if (!args.isolation && agent !== READER) {
-      throw new ToolError(`subagent_type "${agent}" can change files; set isolation: "worktree" to run it in its own git worktree (only ${READER} runs without isolation)`);
+    if (!PLUGIN_AGENTS.includes(agent)) {
+      throw new ToolError(
+        `subagent_type "${agent}" is not available: subharness v0.1 runs only ${READER} (read-only) and ${EDITOR} (with isolation: "worktree"), whose permissions it sets itself; opencode's own agents can't be confined reliably`
+      );
+    }
+    if (agent === READER && args.isolation) {
+      throw new ToolError(`${READER} is read-only and needs no worktree; drop isolation, or use ${EDITOR} to change files`);
+    }
+    if (agent === EDITOR && !args.isolation) {
+      throw new ToolError(`${EDITOR} changes files; set isolation: "worktree" to run it in its own git worktree (only ${READER} runs without isolation)`);
     }
     if (args.cwd !== void 0) {
       let isDir2 = false;
@@ -38296,7 +38304,10 @@ ${statusLine(rec)}`);
       if (registry2.ownedByOtherLive(rec)) {
         throw new ToolError(`task ${id} belongs to the subharness server of another Claude Code window (process ${rec.owner}), which is still running; continue it from that window`);
       }
-      if (rec.agent !== READER && !rec.worktree) {
+      if (!PLUGIN_AGENTS.includes(rec.agent)) {
+        throw new ToolError(`task ${id} uses ${rec.agent}, which subharness v0.1 no longer runs; start a new task with ${READER} or ${EDITOR}`);
+      }
+      if (rec.agent === EDITOR && !rec.worktree) {
         throw new ToolError(`task ${id} uses ${rec.agent} without a worktree; only ${READER} runs outside one, so start a new task with isolation: "worktree"`);
       }
       await backend.start();
@@ -38372,25 +38383,16 @@ ${report(rec)}`);
     return text(report(await entry.promise));
   }));
   server2.registerTool("list", {
-    description: "List tasks (newest first, with status and worktree) and the agent types agent can use.",
+    description: "List tasks (newest first, with status and worktree) and the two agent types agent can use.",
     inputSchema: {}
   }, tool(async () => {
     registry2.prune();
     const tasks = registry2.list();
     const lines = tasks.length ? tasks.map((t) => `- ${statusLine(t)} | ${t.agent}${t.model ? ` on ${t.model}` : ""} | ${t.description} | ${new Date(t.createdAt).toISOString()}`) : ["No tasks."];
-    let agents = [...PLUGIN_AGENTS];
-    let note = "";
-    try {
-      agents = [.../* @__PURE__ */ new Set([...PLUGIN_AGENTS, ...await backend.agents()])];
-    } catch (e) {
-      note = `
-(opencode is not available, so its own agents are not listed: ${e instanceof Error ? e.message : String(e)})`;
-    }
     return text(`Tasks:
 ${lines.join("\n")}
 
-Agent types: ${agents.join(", ")}${note}
-Only ${READER} runs without isolation; the others need isolation: "worktree".`);
+Agent types: ${READER} (read-only, the default), ${EDITOR} (edits; needs isolation: "worktree").`);
   }));
   server2.registerTool("models", {
     description: "List the models opencode can use, as provider/model ids for the model argument of agent.",

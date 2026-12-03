@@ -90,7 +90,11 @@ async function confinement(editorShell: boolean) {
   const webPort = (web.address() as AddressInfo).port;
   try {
     await Promise.all([server.connect(a), client.connect(b)]);
-    for (const type of ["subharness-editor", "build"]) {
+    // opencode's own agents are refused with isolation in v0.1: only the editor's rules are known to hold
+    const built: any = await client.callTool({ name: "agent", arguments: { prompt: "x", description: "x", subagent_type: "build", isolation: "worktree", model: "mock/m1", cwd: repo } });
+    assert.equal(built.isError, true, JSON.stringify(built));
+    assert.match(built.content[0].text, /not available/);
+    for (const type of ["subharness-editor"]) {
       const out = join(outside, `${type}.txt`);
       const calls = [
         `CALL write ${JSON.stringify({ path: out, content: "x" })}`,
