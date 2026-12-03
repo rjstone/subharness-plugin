@@ -36704,8 +36704,17 @@ var ENV_FILES = [deny("read", "*.env"), deny("read", "*.env.*"), allow("read", "
 var CONFINE_TO_DIRECTORY = Object.freeze([deny("external_directory")]);
 var EDITOR_DENIED_TOOLS = Object.freeze([deny("execute"), deny("webfetch"), deny("websearch")]);
 var PROTECT_GIT = Object.freeze(
-  ["edit", "write"].flatMap((tool) => [".git", ".git/**", "**/.git", "**/.git/**"].map((p) => deny(tool, p)))
+  ["edit", "write"].flatMap((tool) => gitNames().flatMap((x) => [x, `${x}/**`, `**/${x}`, `**/${x}/**`].map((p) => deny(tool, p))))
 );
+function gitNames() {
+  const cases = [""];
+  for (const ch of "git") {
+    const next = [];
+    for (const c of cases) next.push(c + ch, c + ch.toUpperCase());
+    cases.splice(0, cases.length, ...next);
+  }
+  return cases.flatMap((g) => [`.${g}`, `${g}~1`, `.${g}.`]);
+}
 function isolationRules(editorShell) {
   return [...CONFINE_TO_DIRECTORY, ...EDITOR_DENIED_TOOLS, ...PROTECT_GIT, ...editorShell ? [] : [deny("shell")]];
 }
@@ -37002,8 +37011,9 @@ function freePort() {
 function sharedServiceFile(env = process.env) {
   return join3(env.XDG_STATE_HOME || join3(homedir2(), ".local", "state"), "opencode", "service.json");
 }
-function mergeConfigContent(existing, agents) {
-  if (Object.keys(agents).length === 0) return existing;
+var PRIVATE_SETTINGS = Object.freeze({ formatter: false, lsp: false });
+function mergeConfigContent(existing, agents, settings = {}) {
+  if (Object.keys(agents).length === 0 && Object.keys(settings).length === 0) return existing;
   let base = {};
   if (existing) {
     try {
@@ -37013,7 +37023,7 @@ function mergeConfigContent(existing, agents) {
     }
   }
   const theirs = base.agents && typeof base.agents === "object" ? base.agents : {};
-  return JSON.stringify({ ...base, agents: { ...theirs, ...agents } });
+  return JSON.stringify({ ...base, ...settings, agents: { ...theirs, ...agents } });
 }
 var OpencodeBackend = class {
   serverStateDir;
@@ -37117,7 +37127,7 @@ var OpencodeBackend = class {
     const password = randomBytes(24).toString("hex");
     const port = await freePort();
     const env = { ...process.env, ...dirs, OPENCODE_PASSWORD: password };
-    const content = mergeConfigContent(process.env.OPENCODE_CONFIG_CONTENT, this.extraAgents);
+    const content = mergeConfigContent(process.env.OPENCODE_CONFIG_CONTENT, this.extraAgents, PRIVATE_SETTINGS);
     if (content !== void 0) env.OPENCODE_CONFIG_CONTENT = content;
     let child;
     try {
@@ -37618,7 +37628,7 @@ var RunMonitor = class {
 
 // src/worktree.ts
 import { execFile } from "node:child_process";
-import { mkdirSync as mkdirSync2, readdirSync, readFileSync as readFileSync3, readlinkSync, realpathSync } from "node:fs";
+import { lstatSync, mkdirSync as mkdirSync2, readdirSync, readFileSync as readFileSync3, readlinkSync, realpathSync, rmSync, writeFileSync as writeFileSync2 } from "node:fs";
 import { basename, isAbsolute as isAbsolute2, join as join4, relative, resolve, sep } from "node:path";
 var devNull = process.platform === "win32" ? "NUL" : "/dev/null";
 function git(dir, args) {
@@ -37636,7 +37646,7 @@ async function isGitWorkTree(dir) {
     return false;
   }
 }
-async function createWorktree(repoDir, stateDir2, taskId) {
+async function createWorktree(repoDir, stateDir2, taskId, o = {}) {
   const branch = `subharness/${taskId.slice(0, 12)}`;
   const path = join4(stateDir2, "worktrees", taskId);
   let exists = true;
@@ -37649,7 +37659,26 @@ async function createWorktree(repoDir, stateDir2, taskId) {
   mkdirSync2(join4(stateDir2, "worktrees"), { recursive: true });
   const common = realpathSync(resolve(repoDir, (await git(repoDir, ["rev-parse", "--git-common-dir"])).trim()));
   await git(repoDir, ["worktree", "add", "-b", branch, path, "HEAD"]);
-  return { path, branch, gitDir: adminDir(common, path) };
+  try {
+    const gitDir = (o.adminDir ?? adminDir)(common, path);
+    const dotGit = readFileSync3(join4(path, ".git")).toString("base64");
+    return { path, branch, gitDir, dotGit };
+  } catch (e) {
+    await removeWorktree(repoDir, { path, branch }).catch(() => {
+    });
+    throw e;
+  }
+}
+function restoreDotGit(wt) {
+  const file2 = join4(wt.path, ".git");
+  const original = Buffer.from(wt.dotGit, "base64");
+  try {
+    if (lstatSync(file2).isFile() && readFileSync3(file2).equals(original)) return false;
+  } catch {
+  }
+  rmSync(file2, { recursive: true, force: true });
+  writeFileSync2(file2, original, { flag: "wx" });
+  return true;
 }
 function adminDir(common, path) {
   const want = /* @__PURE__ */ new Set([join4(path, ".git"), join4(realpathSync(path), ".git")]);
@@ -37728,6 +37757,7 @@ async function outwardSymlinks(wt) {
 
 // src/runner.ts
 var SAVE_EVERY_MS = 1e3;
+var DOT_GIT_MODIFIED = "worktree .git was modified by the subagent; restored";
 function truncate(text2, max) {
   if (max <= 0 || text2.length <= max) return text2;
   return `${text2.slice(0, max)}
@@ -37857,6 +37887,15 @@ async function runTask(deps, rec, text2, signal) {
     if (outcome.status === "completed") outcome = { status: "failed", error: `could not read the reply: ${message(e)}` };
   }
   report2 = truncate(report2, cfg.maxOutputChars);
+  if (rec.mode === "edit" && rec.worktree?.dotGit) {
+    try {
+      if (restoreDotGit({ path: rec.worktree.path, dotGit: rec.worktree.dotGit })) {
+        outcome = { status: "failed", error: DOT_GIT_MODIFIED + (outcome.error ? ` (the run itself: ${outcome.error})` : "") };
+      }
+    } catch (e) {
+      outcome = { status: "failed", error: `worktree .git was modified by the subagent and could not be restored: ${message(e)}` };
+    }
+  }
   if (rec.mode === "edit" && rec.worktree) {
     try {
       const { path, gitDir } = rec.worktree;

@@ -430,3 +430,28 @@ test("isolation is refused for a repo with a tracked symlink leaving the worktre
     await t.close();
   }
 });
+
+test("an edit task whose worktree .git was changed is failed and the file restored", async () => {
+  const t = await setup();
+  try {
+    const git = (...a: string[]) => execFileSync("git", ["-C", t.project, ...a], { stdio: "pipe" });
+    git("init", "-q");
+    writeFileSync(join(t.project, "a.txt"), "a\n");
+    git("add", ".");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
+    t.backend.delayMs = 100;
+    const orig = t.backend.prompt.bind(t.backend);
+    t.backend.prompt = async (id, o) => { // the "subagent" replaces .git during its turn
+      await orig(id, o);
+      const cwd = t.backend.sessions.find((s) => s.id === id)!.cwd;
+      writeFileSync(join(cwd, ".git"), "gitdir: evil\n");
+    };
+    const r = await t.call("agent", { prompt: "edit", description: "edit", isolation: "worktree", cwd: t.project });
+    assert.match(r.text, /status: failed/);
+    assert.match(r.text, /worktree \.git was modified by the subagent; restored/);
+    const wt = t.backend.sessions[0].cwd;
+    assert.match(readFileSync(join(wt, ".git"), "utf8"), /^gitdir: .*worktrees/);
+  } finally {
+    await t.close();
+  }
+});

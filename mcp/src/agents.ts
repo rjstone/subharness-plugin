@@ -84,8 +84,22 @@ export const EDITOR_DENIED_TOOLS: readonly Rule[] = Object.freeze([deny("execute
  * (worktree.ts), and these rules keep the agent from changing it at all.
  */
 export const PROTECT_GIT: readonly Rule[] = Object.freeze(
-  ["edit", "write"].flatMap((tool) => [".git", ".git/**", "**/.git", "**/.git/**"].map((p) => deny(tool, p))),
+  ["edit", "write"].flatMap((tool) => gitNames().flatMap((x) => [x, `${x}/**`, `**/${x}`, `**/${x}/**`].map((p) => deny(tool, p)))),
 );
+
+/**
+ * Every spelling a case-insensitive file system (macOS, Windows) maps to `.git`: each letter case of `.git`,
+ * Windows' 8.3 short name `git~1` and the trailing-dot form `.git.` that Windows strips.
+ */
+function gitNames(): string[] {
+  const cases: string[] = [""];
+  for (const ch of "git") {
+    const next: string[] = [];
+    for (const c of cases) next.push(c + ch, c + ch.toUpperCase());
+    cases.splice(0, cases.length, ...next);
+  }
+  return cases.flatMap((g) => [`.${g}`, `${g}~1`, `.${g}.`]);
+}
 
 /**
  * Session rules for every isolated (worktree) session, applied on top of the agent's own rules, so they also

@@ -3,7 +3,7 @@ import type { Backend, BackendEvent } from "./backend.ts";
 import type { Config } from "./config.ts";
 import { RunMonitor } from "./guards.ts";
 import type { TaskRecord, TaskRegistry } from "./registry.ts";
-import { changedFiles } from "./worktree.ts";
+import { changedFiles, restoreDotGit } from "./worktree.ts";
 
 export interface RunDeps {
   cfg: Config;
@@ -15,6 +15,7 @@ export interface RunDeps {
 }
 
 const SAVE_EVERY_MS = 1000;
+const DOT_GIT_MODIFIED = "worktree .git was modified by the subagent; restored";
 
 export function truncate(text: string, max: number): string {
   if (max <= 0 || text.length <= max) return text;
@@ -146,6 +147,15 @@ export async function runTask(deps: RunDeps, rec: TaskRecord, text: string, sign
     if (outcome.status === "completed") outcome = { status: "failed", error: `could not read the reply: ${message(e)}` };
   }
   report = truncate(report, cfg.maxOutputChars);
+  if (rec.mode === "edit" && rec.worktree?.dotGit) {
+    try {
+      if (restoreDotGit({ path: rec.worktree.path, dotGit: rec.worktree.dotGit })) {
+        outcome = { status: "failed", error: DOT_GIT_MODIFIED + (outcome.error ? ` (the run itself: ${outcome.error})` : "") };
+      }
+    } catch (e) {
+      outcome = { status: "failed", error: `worktree .git was modified by the subagent and could not be restored: ${message(e)}` };
+    }
+  }
   if (rec.mode === "edit" && rec.worktree) {
     try {
       const { path, gitDir } = rec.worktree;

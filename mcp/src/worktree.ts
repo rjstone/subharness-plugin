@@ -1,6 +1,6 @@
 // Git worktrees for editing subagents: each task works on its own branch in <stateDir>/worktrees/<taskId>.
 import { execFile } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 const devNull = process.platform === "win32" ? "NUL" : "/dev/null";
@@ -28,9 +28,13 @@ export interface Worktree {
   branch: string;
   /** `<common git dir>/worktrees/<name>`, found when the worktree was made (never from its `.git` file). */
   gitDir: string;
+  /** The worktree's `.git` file as git wrote it (base64), to detect and undo changes by the agent. */
+  dotGit: string;
 }
 
-export async function createWorktree(repoDir: string, stateDir: string, taskId: string): Promise<Worktree> {
+export async function createWorktree(
+  repoDir: string, stateDir: string, taskId: string, o: { adminDir?: (common: string, path: string) => string } = {},
+): Promise<Worktree> {
   const branch = `subharness/${taskId.slice(0, 12)}`;
   const path = join(stateDir, "worktrees", taskId);
   let exists = true;
@@ -43,7 +47,29 @@ export async function createWorktree(repoDir: string, stateDir: string, taskId: 
   mkdirSync(join(stateDir, "worktrees"), { recursive: true });
   const common = realpathSync(resolve(repoDir, (await git(repoDir, ["rev-parse", "--git-common-dir"])).trim()));
   await git(repoDir, ["worktree", "add", "-b", branch, path, "HEAD"]);
-  return { path, branch, gitDir: adminDir(common, path) };
+  try {
+    const gitDir = (o.adminDir ?? adminDir)(common, path);
+    const dotGit = readFileSync(join(path, ".git")).toString("base64");
+    return { path, branch, gitDir, dotGit };
+  } catch (e) {
+    await removeWorktree(repoDir, { path, branch }).catch(() => {});
+    throw e;
+  }
+}
+
+/**
+ * Checks the worktree's `.git` is still the regular file git wrote (lstat: not a symlink or folder, same bytes).
+ * If not, replaces whatever is there with the original and returns true; returns false when it was intact.
+ */
+export function restoreDotGit(wt: { path: string; dotGit: string }): boolean {
+  const file = join(wt.path, ".git");
+  const original = Buffer.from(wt.dotGit, "base64");
+  try {
+    if (lstatSync(file).isFile() && readFileSync(file).equals(original)) return false;
+  } catch { /* missing or unreadable: restore */ }
+  rmSync(file, { recursive: true, force: true }); // a symlink is removed itself, never followed
+  writeFileSync(file, original, { flag: "wx" });
+  return true;
 }
 
 /** The admin dir under `<common>/worktrees/` whose `gitdir` file names `path`'s .git (read outside the worktree). */

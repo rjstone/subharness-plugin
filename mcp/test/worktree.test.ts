@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { changedFiles, createWorktree, isGitWorkTree, outwardSymlinks, removeWorktree } from "../src/worktree.ts";
+import { changedFiles, createWorktree, isGitWorkTree, outwardSymlinks, removeWorktree, restoreDotGit } from "../src/worktree.ts";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
 
@@ -115,4 +115,32 @@ test("removeWorktree removes the worktree folder and its branch", async (t) => {
   assert.equal(existsSync(wt.path), false);
   assert.equal(git(r, "branch", "--list", wt.branch), "");
   assert.doesNotMatch(git(r, "worktree", "list"), /to-remove/);
+});
+
+test("createWorktree records the .git file; restoreDotGit puts back a changed, replaced or removed one", async (t) => {
+  const r = repo(t), state = tmp(t), other = tmp(t);
+  const wt = await createWorktree(r, state, "dotgit");
+  const original = readFileSync(join(wt.path, ".git"));
+  assert.equal(Buffer.from(wt.dotGit, "base64").equals(original), true);
+  assert.equal(restoreDotGit(wt), false); // intact: nothing to do
+  for (const spoil of [
+    () => writeFileSync(join(wt.path, ".git"), "gitdir: /elsewhere\n"),
+    () => { rmSync(join(wt.path, ".git")); symlinkSync(other, join(wt.path, ".git")); },
+    () => { rmSync(join(wt.path, ".git")); mkdirSync(join(wt.path, ".git", "hooks"), { recursive: true }); },
+    () => rmSync(join(wt.path, ".git")),
+  ]) {
+    spoil();
+    assert.equal(restoreDotGit(wt), true);
+    assert.equal(lstatSync(join(wt.path, ".git")).isFile(), true);
+    assert.equal(readFileSync(join(wt.path, ".git")).equals(original), true);
+  }
+  assert.deepEqual(await changedFiles(wt), []);
+});
+
+test("createWorktree removes the worktree and branch when its git admin dir can't be found", async (t) => {
+  const r = repo(t), state = tmp(t);
+  await assert.rejects(createWorktree(r, state, "noadmin", { adminDir: () => { throw new Error("no admin dir"); } }), /no admin dir/);
+  assert.equal(existsSync(join(state, "worktrees", "noadmin")), false);
+  assert.equal(git(r, "branch", "--list", "subharness/*"), "");
+  assert.doesNotMatch(git(r, "worktree", "list"), /noadmin/);
 });

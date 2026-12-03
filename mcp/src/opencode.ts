@@ -90,9 +90,18 @@ export function sharedServiceFile(env: NodeJS.ProcessEnv = process.env): string 
   return join(env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "opencode", "service.json");
 }
 
-/** Our agents merged into any OPENCODE_CONFIG_CONTENT already set; ours win for our ids. */
-export function mergeConfigContent(existing: string | undefined, agents: Record<string, unknown>): string | undefined {
-  if (Object.keys(agents).length === 0) return existing;
+/**
+ * Top-level settings for the private server: no formatters (prettier and others run project config code after
+ * each edit) and no LSP servers (they run project tooling). opencode 2.4.4 accepts `false` for both keys.
+ */
+export const PRIVATE_SETTINGS: Readonly<Record<string, unknown>> = Object.freeze({ formatter: false, lsp: false });
+
+/**
+ * Any OPENCODE_CONFIG_CONTENT already set, with `settings` laid over its top-level keys and our agents merged
+ * into its agents (ours win for our ids).
+ */
+export function mergeConfigContent(existing: string | undefined, agents: Record<string, unknown>, settings: Readonly<Record<string, unknown>> = {}): string | undefined {
+  if (Object.keys(agents).length === 0 && Object.keys(settings).length === 0) return existing;
   let base: Record<string, unknown> = {};
   if (existing) {
     try {
@@ -101,7 +110,7 @@ export function mergeConfigContent(existing: string | undefined, agents: Record<
     } catch { /* not JSON: opencode could not use it either; replaced by ours */ }
   }
   const theirs = base.agents && typeof base.agents === "object" ? (base.agents as Record<string, unknown>) : {};
-  return JSON.stringify({ ...base, agents: { ...theirs, ...agents } });
+  return JSON.stringify({ ...base, ...settings, agents: { ...theirs, ...agents } });
 }
 
 export class OpencodeBackend implements Backend {
@@ -207,7 +216,7 @@ export class OpencodeBackend implements Backend {
     const password = randomBytes(24).toString("hex");
     const port = await freePort();
     const env: NodeJS.ProcessEnv = { ...process.env, ...dirs, OPENCODE_PASSWORD: password };
-    const content = mergeConfigContent(process.env.OPENCODE_CONFIG_CONTENT, this.extraAgents);
+    const content = mergeConfigContent(process.env.OPENCODE_CONFIG_CONTENT, this.extraAgents, PRIVATE_SETTINGS);
     if (content !== undefined) env.OPENCODE_CONFIG_CONTENT = content;
 
     let child: ChildProcess;

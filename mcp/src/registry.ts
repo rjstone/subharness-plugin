@@ -11,7 +11,7 @@ export interface TaskRecord {
   cwd: string;
   mode: "read" | "edit";
   /** gitDir: the worktree's git admin dir, found at creation; git never reads the worktree's own `.git`. */
-  worktree?: { path: string; branch: string; gitDir?: string };
+  worktree?: { path: string; branch: string; gitDir?: string; dotGit?: string };
   maxTurns?: number;
   status: TaskStatus;
   createdAt: number;

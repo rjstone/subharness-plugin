@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "../src/config.ts";
 import type { BackendEvent } from "../src/backend.ts";
-import { OpencodeBackend, BackendUnavailable, parseModel } from "../src/opencode.ts";
+import { OpencodeBackend, BackendUnavailable, mergeConfigContent, parseModel, PRIVATE_SETTINGS } from "../src/opencode.ts";
 import { startFake, scriptedTurn } from "./fake-opencode.ts";
 import type { Fake } from "./fake-opencode.ts";
 
@@ -218,9 +218,10 @@ test("private mode: two backends get their own port and state dir; env, agents a
     }
     // ours win for our ids; the user's other content is kept
     assert.deepEqual(JSON.parse(env1.OPENCODE_CONFIG_CONTENT), {
-      providers: { p: {} }, agents: { mine: { mode: "subagent" }, ...agents },
+      providers: { p: {} }, formatter: false, lsp: false, agents: { mine: { mode: "subagent" }, ...agents },
     });
-    assert.equal(env2.OPENCODE_CONFIG_CONTENT, process.env.OPENCODE_CONFIG_CONTENT);
+    // no agents to add: the user's content plus the private server's settings (no formatters, no LSP)
+    assert.deepEqual(JSON.parse(env2.OPENCODE_CONFIG_CONTENT), { ...JSON.parse(process.env.OPENCODE_CONFIG_CONTENT!), formatter: false, lsp: false });
     assert.equal(calls.length, 1);
     assert.deepEqual([calls[0].cmd, ...calls[0].args.slice(0, 4)], ["nice", "-n", "19", bin, "serve"]);
     assert.equal(calls[0].detached, true);
@@ -290,4 +291,12 @@ test("private mode: a server that dies is respawned on the next call; a failed r
     writeFileSync(bin, "#!/bin/sh\necho broken >&2\nexit 1\n");
     await assert.rejects(b.agents(), (e: unknown) => e instanceof BackendUnavailable && e.message.includes("SUBHARNESS_OPENCODE_BIN"));
   } finally { await b.stop(); }
+});
+
+test("the private server's injected config turns formatters and LSP servers off and keeps the user's other keys", () => {
+  assert.deepEqual(PRIVATE_SETTINGS, { formatter: false, lsp: false });
+  const out = JSON.parse(mergeConfigContent(JSON.stringify({ providers: { p: {} }, formatter: { prettier: {} }, agents: { mine: {} } }), { ours: { mode: "subagent" } }, PRIVATE_SETTINGS)!);
+  assert.deepEqual(out, { providers: { p: {} }, formatter: false, lsp: false, agents: { mine: {}, ours: { mode: "subagent" } } });
+  assert.deepEqual(JSON.parse(mergeConfigContent(undefined, {}, PRIVATE_SETTINGS)!), { formatter: false, lsp: false, agents: {} });
+  assert.equal(mergeConfigContent("x", {}), "x"); // nothing to add: left alone
 });

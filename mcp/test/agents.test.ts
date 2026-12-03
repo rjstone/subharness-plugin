@@ -148,7 +148,8 @@ test("isolation session rules: outside paths always denied, shell denied unless 
   const off = isolationRules(false), on = isolationRules(true);
   for (const rules of [off, on]) {
     for (const tool of ["edit", "write"]) {
-      for (const p of [".git", ".git/config", "/w/.git", "/w/.git/hooks/x", "sub/.git", "sub/.git/config"]) {
+      for (const p of [".git", ".git/config", "/w/.git", "/w/.git/hooks/x", "sub/.git", "sub/.git/config",
+        ".GIT", ".Git", "/w/.gIT/config", "sub/.GiT", "GIT~1", "/w/git~1/config", ".git.", "/w/.GIT./HEAD"]) {
         assert.equal(evaluate([{ action: tool, resource: "*", effect: "allow" }, ...rules], tool, p), "deny", `${tool} ${p}`);
       }
       for (const p of ["src/a.ts", ".gitignore", "x.git"]) assert.equal(evaluate([{ action: tool, resource: "*", effect: "allow" }, ...rules], tool, p), "allow", `${tool} ${p}`);
