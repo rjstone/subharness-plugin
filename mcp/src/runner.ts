@@ -148,7 +148,9 @@ export async function runTask(deps: RunDeps, rec: TaskRecord, text: string, sign
   report = truncate(report, cfg.maxOutputChars);
   if (rec.mode === "edit" && rec.worktree) {
     try {
-      const files = await changedFiles(rec.worktree.path);
+      const { path, gitDir } = rec.worktree;
+      if (!gitDir) throw new Error("this task's record has no stored git dir, and the worktree's own .git is not trusted");
+      const files = await changedFiles({ path, gitDir });
       report += files.length
         ? `\n\nChanged files in ${rec.worktree.path} (branch ${rec.worktree.branch}):\n${files.map((f) => `- ${f}`).join("\n")}`
         : `\n\nNo files changed in ${rec.worktree.path}.`;

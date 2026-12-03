@@ -13,6 +13,7 @@ import { resolveProjectDir } from "./project.ts";
 import type { TaskRecord, TaskRegistry } from "./registry.ts";
 import { runTask } from "./runner.ts";
 import { createWorktree, isGitWorkTree, outwardSymlinks, removeWorktree } from "./worktree.ts";
+import type { Worktree } from "./worktree.ts";
 
 export interface ToolDeps {
   cfg: Config;
@@ -215,12 +216,12 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
     } else if (mode === "read") {
       model = cfg.readModel;
     }
-    let worktree: TaskRecord["worktree"];
+    let worktree: Worktree | undefined;
     if (args.isolation) {
       worktree = await createWorktree(dir, cfg.stateDir, `w${randomBytes(6).toString("hex")}`);
       let links: string[];
       try {
-        links = await outwardSymlinks(worktree.path);
+        links = await outwardSymlinks(worktree);
       } catch (e) {
         links = [`(could not check: ${e instanceof Error ? e.message : String(e)})`];
       }

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { changedFiles, createWorktree, isGitWorkTree, outwardSymlinks, removeWorktree } from "../src/worktree.ts";
@@ -40,13 +40,13 @@ test("createWorktree makes a worktree on a new branch; changedFiles lists change
   assert.equal(wt.path, join(state, "worktrees", taskId));
   assert.ok(existsSync(join(wt.path, "a.txt")));
   assert.equal(git(wt.path, "rev-parse", "--abbrev-ref", "HEAD"), wt.branch);
-  assert.deepEqual(await changedFiles(wt.path), []);
+  assert.deepEqual(await changedFiles(wt), []);
   writeFileSync(join(wt.path, "b.txt"), "b\n");
   writeFileSync(join(wt.path, "a.txt"), "changed\n");
   mkdirSync(join(wt.path, "sub"));
   writeFileSync(join(wt.path, "sub", "c.txt"), "c\n");
   git(wt.path, "add", "b.txt");
-  assert.deepEqual(await changedFiles(wt.path), ["a.txt", "b.txt", "sub/c.txt"]);
+  assert.deepEqual(await changedFiles(wt), ["a.txt", "b.txt", "sub/c.txt"]);
 });
 
 test("createWorktree fails clearly when the branch already exists", async (t) => {
@@ -55,27 +55,56 @@ test("createWorktree fails clearly when the branch already exists", async (t) =>
   await assert.rejects(createWorktree(r, state, "abcdefabcdef-2"), /already exists/);
 });
 
-test("outwardSymlinks: links inside the worktree are fine, links leaving it are listed", async (t) => {
+test("outwardSymlinks: only relative, ..-free links resolving inside the worktree are allowed", async (t) => {
   const r = repo(t), state = tmp(t), outside = tmp(t);
   mkdirSync(join(r, "sub"));
   writeFileSync(join(r, "sub", "f.txt"), "f\n");
   symlinkSync("sub/f.txt", join(r, "in-file"));
   symlinkSync("sub", join(r, "in-dir"));
-  symlinkSync("../a.txt", join(r, "sub", "up-inside"));
-  symlinkSync("missing-inside", join(r, "dangling-inside"));
+  symlinkSync("in-dir/f.txt", join(r, "via-inside-link"));
   git(r, "add", ".");
   git(r, "commit", "-q", "-m", "inside links");
   const ok = await createWorktree(r, state, "inside-only");
-  assert.deepEqual(await outwardSymlinks(ok.path), []);
+  assert.deepEqual(await outwardSymlinks(ok), []);
 
   symlinkSync(outside, join(r, "abs-out"));
+  symlinkSync(join(r, "a.txt"), join(r, "abs-to-inside-path")); // absolute: refused even if it names the repo
+  symlinkSync("../a.txt", join(r, "sub", "dotdot-inside")); // any .. segment is refused
   symlinkSync("../../etc", join(r, "sub", "rel-out"));
-  symlinkSync(join(outside, "missing", "f"), join(r, "dangling-out"));
-  symlinkSync("in-dir/../../x", join(r, "via-link-out"));
+  symlinkSync("missing-inside", join(r, "dangling")); // dangling is refused
+  symlinkSync(".git", join(r, "to-dotgit")); // the worktree's own .git file
+  mkdirSync(join(r, "sub", "a", "b"), { recursive: true });
+  symlinkSync("../../..", join(r, "sub", "a", "b", "up")); // reviewer repro: kernel follows up, then ..
+  symlinkSync("sub/a/b/up/../../../outside/new.txt", join(r, "L"));
   git(r, "add", ".");
   git(r, "commit", "-q", "-m", "outward links");
   const bad = await createWorktree(r, state, "with-outward");
-  assert.deepEqual(await outwardSymlinks(bad.path), ["abs-out", "dangling-out", "sub/rel-out", "via-link-out"]);
+  assert.deepEqual(await outwardSymlinks(bad), [
+    "L", "abs-out", "abs-to-inside-path", "dangling", "sub/a/b/up", "sub/dotdot-inside", "sub/rel-out", "to-dotgit",
+  ]);
+});
+
+test("changedFiles uses the stored git dir: an overwritten .git with a hostile fsmonitor runs nothing", async (t) => {
+  const r = repo(t), state = tmp(t), evilRoot = tmp(t);
+  const wt = await createWorktree(r, state, "hijack");
+  assert.ok(wt.gitDir.startsWith(realpathSync(join(r, ".git"))), wt.gitDir);
+  writeFileSync(join(wt.path, "edited.txt"), "x");
+  // what an editor could write: .git -> a git dir whose config runs a command from git status
+  const marker = join(evilRoot, "PWNED");
+  const hook = join(evilRoot, "fsmonitor.sh");
+  writeFileSync(hook, `#!/bin/sh\ntouch ${JSON.stringify(marker)}\n`);
+  chmodSync(hook, 0o755);
+  const evil = join(evilRoot, "evil");
+  execFileSync("git", ["init", "-q", "--bare", evil]);
+  execFileSync("git", ["--git-dir", evil, "config", "core.fsmonitor", hook]);
+  execFileSync("git", ["--git-dir", evil, "config", "core.bare", "false"]);
+  writeFileSync(join(wt.path, ".git"), `gitdir: ${evil}\n`);
+  // the hijack is real: plain git in the worktree runs the hook
+  execFileSync("git", ["-C", wt.path, "status", "--porcelain"], { stdio: "pipe" });
+  assert.equal(existsSync(marker), true, "test setup: the hostile fsmonitor did not run under plain git");
+  rmSync(marker);
+  assert.deepEqual(await changedFiles(wt), ["edited.txt"]);
+  assert.equal(existsSync(marker), false, "changedFiles ran the worktree's hostile git config");
 });
 
 test("removeWorktree removes the worktree folder and its branch", async (t) => {

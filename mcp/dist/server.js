@@ -7256,7 +7256,7 @@ var require_dist = __commonJS({
 });
 
 // src/server.ts
-import { readFileSync as readFileSync3, realpathSync as realpathSync2 } from "node:fs";
+import { readFileSync as readFileSync4, realpathSync as realpathSync2 } from "node:fs";
 import { join as join5 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
@@ -36703,8 +36703,11 @@ var allow = (action, resource = "*") => ({ action, resource, effect: "allow" });
 var ENV_FILES = [deny("read", "*.env"), deny("read", "*.env.*"), allow("read", "*.env.example")];
 var CONFINE_TO_DIRECTORY = Object.freeze([deny("external_directory")]);
 var EDITOR_DENIED_TOOLS = Object.freeze([deny("execute"), deny("webfetch"), deny("websearch")]);
+var PROTECT_GIT = Object.freeze(
+  ["edit", "write"].flatMap((tool) => [".git", ".git/**", "**/.git", "**/.git/**"].map((p) => deny(tool, p)))
+);
 function isolationRules(editorShell) {
-  return [...CONFINE_TO_DIRECTORY, ...EDITOR_DENIED_TOOLS, ...editorShell ? [] : [deny("shell")]];
+  return [...CONFINE_TO_DIRECTORY, ...EDITOR_DENIED_TOOLS, ...PROTECT_GIT, ...editorShell ? [] : [deny("shell")]];
 }
 var READER_SYSTEM = [
   "You are a read-only research subagent. You cannot change anything: editing and writing files are",
@@ -36753,7 +36756,7 @@ function pluginAgents(o = {}) {
       description: "Editing subagent: changes files in an isolated worktree, never commits",
       mode: "subagent",
       system: editorSystem(shell),
-      permissions: [allow("edit"), allow("write"), shell ? allow("shell") : deny("shell"), ...ENV_FILES, ...CONFINE_TO_DIRECTORY, ...EDITOR_DENIED_TOOLS]
+      permissions: [allow("edit"), allow("write"), shell ? allow("shell") : deny("shell"), ...ENV_FILES, ...CONFINE_TO_DIRECTORY, ...EDITOR_DENIED_TOOLS, ...PROTECT_GIT]
     }
   };
 }
@@ -37615,8 +37618,9 @@ var RunMonitor = class {
 
 // src/worktree.ts
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync as mkdirSync2, readlinkSync, realpathSync } from "node:fs";
-import { dirname as dirname2, isAbsolute as isAbsolute2, join as join4, relative, resolve } from "node:path";
+import { mkdirSync as mkdirSync2, readdirSync, readFileSync as readFileSync3, readlinkSync, realpathSync } from "node:fs";
+import { basename, isAbsolute as isAbsolute2, join as join4, relative, resolve, sep } from "node:path";
+var devNull = process.platform === "win32" ? "NUL" : "/dev/null";
 function git(dir, args) {
   return new Promise((resolve2, reject) => {
     execFile("git", ["-C", dir, ...args], { maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
@@ -37643,11 +37647,48 @@ async function createWorktree(repoDir, stateDir2, taskId) {
   }
   if (exists) throw new Error(`branch ${branch} already exists in ${repoDir}; not overwriting it`);
   mkdirSync2(join4(stateDir2, "worktrees"), { recursive: true });
+  const common = realpathSync(resolve(repoDir, (await git(repoDir, ["rev-parse", "--git-common-dir"])).trim()));
   await git(repoDir, ["worktree", "add", "-b", branch, path, "HEAD"]);
-  return { path, branch };
+  return { path, branch, gitDir: adminDir(common, path) };
 }
-async function changedFiles(worktreePath) {
-  const out = await git(worktreePath, ["status", "--porcelain", "-z", "--untracked-files=all"]);
+function adminDir(common, path) {
+  const want = /* @__PURE__ */ new Set([join4(path, ".git"), join4(realpathSync(path), ".git")]);
+  const base = join4(common, "worktrees");
+  const names = readdirSync(base);
+  const guess = basename(path);
+  for (const name of [guess, ...names.filter((n) => n !== guess)]) {
+    try {
+      if (want.has(readFileSync3(join4(base, name, "gitdir"), "utf8").trim())) return join4(base, name);
+    } catch {
+    }
+  }
+  throw new Error(`could not find the git admin dir of worktree ${path} under ${base}`);
+}
+function worktreeGit(wt, args) {
+  const env = {};
+  for (const [k, v] of Object.entries(process.env)) if (!k.startsWith("GIT_")) env[k] = v;
+  env.GIT_CONFIG_NOSYSTEM = "1";
+  env.GIT_TERMINAL_PROMPT = "0";
+  const full = [
+    `--git-dir=${wt.gitDir}`,
+    `--work-tree=${wt.path}`,
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    `core.hooksPath=${devNull}`,
+    "-c",
+    "core.untrackedCache=false",
+    ...args
+  ];
+  return new Promise((ok, fail) => {
+    execFile("git", full, { cwd: wt.gitDir, env, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
+      if (err) fail(new Error(`git ${args[0]} failed: ${String(stderr).trim() || err.message}`));
+      else ok(stdout);
+    });
+  });
+}
+async function changedFiles(wt) {
+  const out = await worktreeGit(wt, ["status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=all"]);
   const files = /* @__PURE__ */ new Set();
   const parts = out.split("\0").filter(Boolean);
   for (let i = 0; i < parts.length; i++) {
@@ -37661,40 +37702,26 @@ async function removeWorktree(repoDir, wt) {
   await git(repoDir, ["worktree", "remove", "--force", wt.path]);
   await git(repoDir, ["branch", "-D", wt.branch]);
 }
-function realOrNearest(p) {
-  let head = p;
-  const rest = [];
-  while (!existsSync(head)) {
-    const up = dirname2(head);
-    if (up === head) break;
-    rest.unshift(head.slice(up.length).replace(/^[\\/]+/, ""));
-    head = up;
-  }
-  return join4(realpathSync(head), ...rest);
-}
-async function outwardSymlinks(worktreePath) {
-  const root = realpathSync(worktreePath);
-  const out = await git(worktreePath, ["ls-files", "-s", "-z"]);
+async function outwardSymlinks(wt) {
+  const root = realpathSync(wt.path);
+  const dotGit = join4(root, ".git");
+  const out = await worktreeGit(wt, ["ls-files", "-s", "-z"]);
   const bad = [];
   for (const entry of out.split("\0")) {
     const tab = entry.indexOf("	");
     if (tab < 0 || !entry.startsWith("120000 ")) continue;
     const rel = entry.slice(tab + 1);
     const link = join4(root, rel);
-    let target;
     try {
-      target = realpathSync(link);
-    } catch (e) {
-      try {
-        if (e.code !== "ENOENT") throw e;
-        target = realOrNearest(resolve(dirname2(link), readlinkSync(link)));
-      } catch {
-        bad.push(rel);
-        continue;
-      }
+      const target = readlinkSync(link);
+      if (isAbsolute2(target) || target.split(/[\\/]+/).includes("..")) throw new Error("absolute or ..");
+      const real = realpathSync(link);
+      const r = relative(root, real);
+      const inside = r !== "" && r !== ".." && !r.startsWith(`..${sep}`) && !isAbsolute2(r);
+      if (!inside || real === dotGit || real.startsWith(dotGit + sep)) throw new Error("outside");
+    } catch {
+      bad.push(rel);
     }
-    const r = relative(root, target);
-    if (r === ".." || r.startsWith(`..${"/"}`) || r.startsWith("..\\") || isAbsolute2(r)) bad.push(rel);
   }
   return bad.sort();
 }
@@ -37832,7 +37859,9 @@ async function runTask(deps, rec, text2, signal) {
   report2 = truncate(report2, cfg.maxOutputChars);
   if (rec.mode === "edit" && rec.worktree) {
     try {
-      const files = await changedFiles(rec.worktree.path);
+      const { path, gitDir } = rec.worktree;
+      if (!gitDir) throw new Error("this task's record has no stored git dir, and the worktree's own .git is not trusted");
+      const files = await changedFiles({ path, gitDir });
       report2 += files.length ? `
 
 Changed files in ${rec.worktree.path} (branch ${rec.worktree.branch}):
@@ -38023,7 +38052,7 @@ ${statusLine(rec)}`);
       worktree = await createWorktree(dir, cfg.stateDir, `w${randomBytes2(6).toString("hex")}`);
       let links;
       try {
-        links = await outwardSymlinks(worktree.path);
+        links = await outwardSymlinks(worktree);
       } catch (e) {
         links = [`(could not check: ${e instanceof Error ? e.message : String(e)})`];
       }
@@ -38188,7 +38217,7 @@ Only ${READER} runs without isolation; the others need isolation: "worktree".`);
 function serverVersion() {
   if (true) return "0.1.0";
   const url2 = new URL("../../plugin.config.json", import.meta.url);
-  return JSON.parse(readFileSync3(url2, "utf8")).version;
+  return JSON.parse(readFileSync4(url2, "utf8")).version;
 }
 function defaultBackend(cfg) {
   return new OpencodeBackend(cfg, cfg.server.kind === "private" ? pluginAgents({ editorShell: cfg.editorShell }) : {});

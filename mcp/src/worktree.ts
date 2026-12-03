@@ -1,7 +1,9 @@
 // Git worktrees for editing subagents: each task works on its own branch in <stateDir>/worktrees/<taskId>.
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readlinkSync, realpathSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+
+const devNull = process.platform === "win32" ? "NUL" : "/dev/null";
 
 function git(dir: string, args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -20,7 +22,15 @@ export async function isGitWorkTree(dir: string): Promise<boolean> {
   }
 }
 
-export async function createWorktree(repoDir: string, stateDir: string, taskId: string): Promise<{ path: string; branch: string }> {
+/** A worktree subharness made: its folder, branch and the git admin dir that git uses for it. */
+export interface Worktree {
+  path: string;
+  branch: string;
+  /** `<common git dir>/worktrees/<name>`, found when the worktree was made (never from its `.git` file). */
+  gitDir: string;
+}
+
+export async function createWorktree(repoDir: string, stateDir: string, taskId: string): Promise<Worktree> {
   const branch = `subharness/${taskId.slice(0, 12)}`;
   const path = join(stateDir, "worktrees", taskId);
   let exists = true;
@@ -31,13 +41,51 @@ export async function createWorktree(repoDir: string, stateDir: string, taskId: 
   }
   if (exists) throw new Error(`branch ${branch} already exists in ${repoDir}; not overwriting it`);
   mkdirSync(join(stateDir, "worktrees"), { recursive: true });
+  const common = realpathSync(resolve(repoDir, (await git(repoDir, ["rev-parse", "--git-common-dir"])).trim()));
   await git(repoDir, ["worktree", "add", "-b", branch, path, "HEAD"]);
-  return { path, branch };
+  return { path, branch, gitDir: adminDir(common, path) };
+}
+
+/** The admin dir under `<common>/worktrees/` whose `gitdir` file names `path`'s .git (read outside the worktree). */
+function adminDir(common: string, path: string): string {
+  const want = new Set([join(path, ".git"), join(realpathSync(path), ".git")]);
+  const base = join(common, "worktrees");
+  const names = readdirSync(base);
+  const guess = basename(path);
+  for (const name of [guess, ...names.filter((n) => n !== guess)]) {
+    try {
+      if (want.has(readFileSync(join(base, name, "gitdir"), "utf8").trim())) return join(base, name);
+    } catch { /* not this one */ }
+  }
+  throw new Error(`could not find the git admin dir of worktree ${path} under ${base}`);
+}
+
+/**
+ * Runs git on a worktree without trusting anything inside it: explicit --git-dir and --work-tree (its `.git`
+ * file is never read; an agent may have replaced it), no fsmonitor, hooks or untracked cache, no system config,
+ * no prompts, and no GIT_* variables inherited from our environment.
+ */
+function worktreeGit(wt: { path: string; gitDir: string }, args: string[]): Promise<string> {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(process.env)) if (!k.startsWith("GIT_")) env[k] = v;
+  env.GIT_CONFIG_NOSYSTEM = "1";
+  env.GIT_TERMINAL_PROMPT = "0";
+  const full = [
+    `--git-dir=${wt.gitDir}`, `--work-tree=${wt.path}`,
+    "-c", "core.fsmonitor=false", "-c", `core.hooksPath=${devNull}`, "-c", "core.untrackedCache=false",
+    ...args,
+  ];
+  return new Promise((ok, fail) => {
+    execFile("git", full, { cwd: wt.gitDir, env, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
+      if (err) fail(new Error(`git ${args[0]} failed: ${String(stderr).trim() || err.message}`));
+      else ok(stdout);
+    });
+  });
 }
 
 // Repo-relative paths of modified, added and untracked files, sorted and de-duplicated.
-export async function changedFiles(worktreePath: string): Promise<string[]> {
-  const out = await git(worktreePath, ["status", "--porcelain", "-z", "--untracked-files=all"]);
+export async function changedFiles(wt: { path: string; gitDir: string }): Promise<string[]> {
+  const out = await worktreeGit(wt, ["status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=all"]);
   const files = new Set<string>();
   const parts = out.split("\0").filter(Boolean);
   for (let i = 0; i < parts.length; i++) {
@@ -54,47 +102,33 @@ export async function removeWorktree(repoDir: string, wt: { path: string; branch
   await git(repoDir, ["branch", "-D", wt.branch]);
 }
 
-/** The real path `p` stands for: the nearest existing ancestor resolved, the missing rest appended. */
-function realOrNearest(p: string): string {
-  let head = p;
-  const rest: string[] = [];
-  while (!existsSync(head)) {
-    const up = dirname(head);
-    if (up === head) break;
-    rest.unshift(head.slice(up.length).replace(/^[\\/]+/, ""));
-    head = up;
-  }
-  return join(realpathSync(head), ...rest);
-}
-
 /**
- * Tracked symlinks (git mode 120000) of a worktree whose target lies outside it, or can't be resolved (a loop),
- * as repo-relative paths, sorted. opencode's outside-directory check does not follow symlinks, so a link like
- * this would let an isolated agent write outside its worktree.
+ * Tracked symlinks (git mode 120000) of a worktree that an agent could use to reach outside it, as sorted
+ * repo-relative paths. Allowed only: a relative target with no `..` segment that exists and whose real path is
+ * inside the worktree and not its `.git`. Everything else (absolute, any `..`, dangling, a loop, outside, into
+ * `.git`) is listed: opencode's outside-directory check does not follow symlinks, and the kernel applies a
+ * later `..` after following a link, so textual checks of dangling targets can't be trusted.
  */
-export async function outwardSymlinks(worktreePath: string): Promise<string[]> {
-  const root = realpathSync(worktreePath);
-  const out = await git(worktreePath, ["ls-files", "-s", "-z"]);
+export async function outwardSymlinks(wt: { path: string; gitDir: string }): Promise<string[]> {
+  const root = realpathSync(wt.path);
+  const dotGit = join(root, ".git");
+  const out = await worktreeGit(wt, ["ls-files", "-s", "-z"]);
   const bad: string[] = [];
   for (const entry of out.split("\0")) {
     const tab = entry.indexOf("\t");
     if (tab < 0 || !entry.startsWith("120000 ")) continue;
     const rel = entry.slice(tab + 1);
     const link = join(root, rel);
-    let target: string;
     try {
-      target = realpathSync(link); // the kernel's answer when the target exists
-    } catch (e) {
-      try {
-        if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-        target = realOrNearest(resolve(dirname(link), readlinkSync(link))); // dangling: where it would point
-      } catch {
-        bad.push(rel);
-        continue;
-      }
+      const target = readlinkSync(link);
+      if (isAbsolute(target) || target.split(/[\\/]+/).includes("..")) throw new Error("absolute or ..");
+      const real = realpathSync(link); // throws when dangling or a loop
+      const r = relative(root, real);
+      const inside = r !== "" && r !== ".." && !r.startsWith(`..${sep}`) && !isAbsolute(r);
+      if (!inside || real === dotGit || real.startsWith(dotGit + sep)) throw new Error("outside");
+    } catch {
+      bad.push(rel);
     }
-    const r = relative(root, target);
-    if (r === ".." || r.startsWith(`..${"/"}`) || r.startsWith("..\\") || isAbsolute(r)) bad.push(rel);
   }
   return bad.sort();
 }

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -10,6 +10,7 @@ import { createServer } from "../src/server.ts";
 import { loadConfig } from "../src/config.ts";
 import { BackendUnavailable } from "../src/opencode.ts";
 import { FakeBackend } from "./fake-backend.ts";
+import { isolationRules } from "../src/agents.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -145,6 +146,8 @@ test("worktree isolation in a git repo runs the editor in the worktree and lists
     assert.ok(wt.startsWith(join(t.stateDir, "worktrees")));
     assert.match(r.text, /worktree .* \(subharness\//);
     assert.match(r.text, /No files changed/);
+    const stored = JSON.parse(readFileSync(join(t.stateDir, "tasks.json"), "utf8")).tasks[0];
+    assert.ok(stored.worktree.gitDir.startsWith(realpathSync(join(t.project, ".git", "worktrees"))), stored.worktree.gitDir);
   } finally {
     await t.close();
   }
@@ -362,13 +365,8 @@ test("isolated sessions are created with the rule that denies paths outside the 
     git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
     await t.call("agent", { prompt: "edit", description: "edit", isolation: "worktree", subagent_type: "build", cwd: t.project });
     await t.call("agent", { prompt: "read", description: "read", cwd: t.project });
-    assert.deepEqual(t.backend.sessions[0].permissions, [
-      { action: "external_directory", resource: "*", effect: "deny" },
-      { action: "execute", resource: "*", effect: "deny" },
-      { action: "webfetch", resource: "*", effect: "deny" },
-      { action: "websearch", resource: "*", effect: "deny" },
-      { action: "shell", resource: "*", effect: "deny" },
-    ]);
+    assert.deepEqual(t.backend.sessions[0].permissions, isolationRules(false));
+    assert.deepEqual(t.backend.sessions[0].permissions?.at(-1), { action: "shell", resource: "*", effect: "deny" });
     assert.equal(t.backend.sessions[1].permissions, undefined);
   } finally {
     await t.close();
@@ -402,12 +400,8 @@ test("SUBHARNESS_EDITOR_SHELL=true keeps the shell for isolated sessions", async
     git("add", ".");
     git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
     await t.call("agent", { prompt: "edit", description: "edit", isolation: "worktree", cwd: t.project });
-    assert.deepEqual(t.backend.sessions[0].permissions, [
-      { action: "external_directory", resource: "*", effect: "deny" },
-      { action: "execute", resource: "*", effect: "deny" },
-      { action: "webfetch", resource: "*", effect: "deny" },
-      { action: "websearch", resource: "*", effect: "deny" },
-    ]);
+    assert.deepEqual(t.backend.sessions[0].permissions, isolationRules(true));
+    assert.ok(!t.backend.sessions[0].permissions?.some((r) => r.action === "shell"));
   } finally {
     await t.close();
   }

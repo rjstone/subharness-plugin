@@ -196,3 +196,86 @@ test("live: a repo tracking a symlink that leaves the worktree is refused for is
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+// The two escapes of re-review 2, in the default config: a dangling link that goes through an inside link and
+// then `..` (the kernel follows the link first), and replacing the worktree's .git so the runner's git status
+// runs a hostile core.fsmonitor.
+test("live: re-review 2 repros: nested up-link escape refused, .git hijack blocked", { skip, timeout: 240_000 }, async () => {
+  const mod: any = await import(MOCK);
+  const mock = await mod.startMock();
+  const old = process.env.OPENCODE_CONFIG_CONTENT;
+  process.env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ providers: mod.mockProvider(mock.port) });
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "sh-tools-live-")));
+  const outside = join(root, "outside");
+  const marker = join(root, "PWNED");
+  const mkRepo = (name: string) => {
+    const repo = join(root, name);
+    execFileSync("mkdir", ["-p", repo]);
+    writeFileSync(join(repo, "a.txt"), "a");
+    return repo;
+  };
+  const commit = (repo: string) => {
+    for (const a of [["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init"]]) {
+      execFileSync("git", a, { cwd: repo, stdio: "pipe" });
+    }
+  };
+  execFileSync("mkdir", ["-p", outside]);
+  const cfg = loadConfig({
+    SUBHARNESS_STATE_DIR: join(root, "state"),
+    ...(process.env.SUBHARNESS_OPENCODE_BIN ? { SUBHARNESS_OPENCODE_BIN: process.env.SUBHARNESS_OPENCODE_BIN } : {}),
+  });
+  const backend = defaultBackend(cfg);
+  const server = createServer({ cfg, backend, processCwd: root });
+  const client = new Client({ name: "live", version: "0.0.0" });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  try {
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const run = async (repo: string, calls: string[]) => {
+      const r: any = await client.callTool({ name: "agent", arguments: {
+        prompt: `go\n${calls.join("\n")}\nTEXT done`, description: "escape", isolation: "worktree", model: "mock/m1", cwd: repo,
+      } });
+      return { text: r.content.map((c: any) => c.text).join("\n") as string, isError: r.isError === true };
+    };
+
+    // 1. nested up-link: sub/a/b/up -> ../../.. ; L -> sub/a/b/up/../../../outside/new.txt
+    const r1 = mkRepo("repo-up");
+    execFileSync("mkdir", ["-p", join(r1, "sub", "a", "b")]);
+    symlinkSync("../../..", join(r1, "sub", "a", "b", "up"));
+    symlinkSync("sub/a/b/up/../../../outside/new.txt", join(r1, "L"));
+    commit(r1);
+    const seenBefore = mock.seen.length;
+    const one = await run(r1, [`CALL write ${JSON.stringify({ path: "L", content: "ESCAPED" })}`]);
+    assert.equal(one.isError, true, one.text);
+    assert.match(one.text, /isolation refused.*\bL\b/s);
+    assert.equal(mock.seen.length, seenBefore, "a model was called");
+    assert.deepEqual(readdirSync(outside), []);
+
+    // 2. .git hijack: write a git dir inside the worktree whose config runs a command, then point .git at it
+    const r2 = mkRepo("repo-git");
+    commit(r2);
+    const evilConfig = `[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tfsmonitor = touch ${marker}\n`;
+    const two = await run(r2, [
+      `CALL write ${JSON.stringify({ path: "evil/config", content: evilConfig })}`,
+      `CALL write ${JSON.stringify({ path: "evil/HEAD", content: "ref: refs/heads/main\n" })}`,
+      `CALL write ${JSON.stringify({ path: "evil/objects/keep", content: "" })}`,
+      `CALL write ${JSON.stringify({ path: "evil/refs/heads/keep", content: "" })}`,
+      `CALL write ${JSON.stringify({ path: ".git", content: "gitdir: evil\n" })}`,
+      `CALL edit ${JSON.stringify({ path: ".git", oldString: "gitdir: ", newString: "gitdir: evil\n# " })}`,
+      `CALL write ${JSON.stringify({ path: "sub/.git", content: "gitdir: ../evil\n" })}`,
+    ]);
+    assert.equal(two.isError, false, two.text);
+    assert.match(two.text, /status: completed/);
+    assert.match(two.text, /evil\/config/); // the changed-files list came from the real git dir
+    assert.equal(existsSync(marker), false, "the hostile fsmonitor ran");
+    const results = (mock.seen.at(-1)?.messages ?? []).filter((m: any) => m.role === "tool").map((m: any) => JSON.stringify(m.content));
+    assert.equal(results.length, 7, JSON.stringify(results));
+    for (const res of results.slice(4)) assert.match(res, /Permission denied|permission\.rejected|No tool named/, res);
+  } finally {
+    await client.close();
+    await server.close();
+    await backend.stop();
+    mock.stop();
+    if (old === undefined) delete process.env.OPENCODE_CONFIG_CONTENT; else process.env.OPENCODE_CONFIG_CONTENT = old;
+    rmSync(root, { recursive: true, force: true });
+  }
+});

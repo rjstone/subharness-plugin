@@ -147,6 +147,12 @@ test("editor with editorShell: edit, write and shell allowed", () => {
 test("isolation session rules: outside paths always denied, shell denied unless editorShell", () => {
   const off = isolationRules(false), on = isolationRules(true);
   for (const rules of [off, on]) {
+    for (const tool of ["edit", "write"]) {
+      for (const p of [".git", ".git/config", "/w/.git", "/w/.git/hooks/x", "sub/.git", "sub/.git/config"]) {
+        assert.equal(evaluate([{ action: tool, resource: "*", effect: "allow" }, ...rules], tool, p), "deny", `${tool} ${p}`);
+      }
+      for (const p of ["src/a.ts", ".gitignore", "x.git"]) assert.equal(evaluate([{ action: tool, resource: "*", effect: "allow" }, ...rules], tool, p), "allow", `${tool} ${p}`);
+    }
     assert.equal(evaluate(rules, "external_directory", "/x/*"), "deny");
     for (const tool of ["execute", "webfetch", "websearch"]) assert.equal(evaluate(rules, tool, "*"), "deny", tool);
   }
@@ -160,6 +166,11 @@ test("editor: paths outside its directory, execute and the web are denied, in bo
   const withShell = (pluginAgents({ editorShell: true }) as Record<string, AgentCfg>)["subharness-editor"];
   for (const ed of [editor, withShell]) {
     assert.equal(evaluate(ed.permissions, "external_directory", "/home/u/repo/*"), "deny");
+    for (const tool of ["edit", "write"]) {
+      assert.equal(evaluate(ed.permissions, tool, "/w/.git"), "deny", tool);
+      assert.equal(evaluate(ed.permissions, tool, ".git/config"), "deny", tool);
+      assert.equal(evaluate(ed.permissions, tool, "src/a.ts"), "allow", tool);
+    }
     for (const tool of ["execute", "webfetch", "websearch"]) assert.equal(evaluate(ed.permissions, tool, "*"), "deny", tool);
   }
 });
