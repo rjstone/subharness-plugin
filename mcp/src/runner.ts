@@ -1,4 +1,5 @@
 // Runs one turn of a task: prompt, watch the events through RunMonitor (nudge, stop), collect the report.
+import { existsSync } from "node:fs";
 import type { Backend, BackendEvent } from "./backend.ts";
 import type { Config } from "./config.ts";
 import { RunMonitor } from "./guards.ts";
@@ -15,7 +16,30 @@ export interface RunDeps {
 }
 
 const SAVE_EVERY_MS = 1000;
-const DOT_GIT_MODIFIED = "worktree .git was modified by the subagent; restored";
+export const DOT_GIT_MODIFIED = "worktree .git was modified by the subagent; restored";
+
+/**
+ * The `.git` check runTask does at the end of a run, for runs a server exit cut short: every interrupted edit
+ * task whose worktree still exists gets its `.git` checked and, if changed, restored; such a task is marked
+ * failed with the same message. Returns the ids marked failed.
+ */
+export function checkInterruptedWorktrees(registry: TaskRegistry, now: () => number = Date.now): string[] {
+  const failed: string[] = [];
+  for (const rec of registry.list()) {
+    const wt = rec.worktree;
+    if (rec.status !== "interrupted" || rec.mode !== "edit" || !wt?.dotGit || !existsSync(wt.path)) continue;
+    let error: string | undefined;
+    try {
+      if (restoreDotGit({ path: wt.path, dotGit: wt.dotGit })) error = DOT_GIT_MODIFIED;
+    } catch (e) {
+      error = `worktree .git was modified by the subagent and could not be restored: ${message(e)}`;
+    }
+    if (error === undefined) continue;
+    registry.upsert({ ...rec, status: "failed", error, finishedAt: rec.finishedAt ?? now() });
+    failed.push(rec.id);
+  }
+  return failed;
+}
 
 export function truncate(text: string, max: number): string {
   if (max <= 0 || text.length <= max) return text;

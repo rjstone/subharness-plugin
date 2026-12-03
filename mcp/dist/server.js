@@ -36706,17 +36706,22 @@ var EDITOR_DENIED_TOOLS = Object.freeze([deny("execute"), deny("webfetch"), deny
 var PROTECT_GIT = Object.freeze(
   ["edit", "write"].flatMap((tool) => gitNames().flatMap((x) => [x, `${x}/**`, `**/${x}`, `**/${x}/**`].map((p) => deny(tool, p))))
 );
-function gitNames() {
-  const cases = [""];
-  for (const ch of "git") {
-    const next = [];
-    for (const c of cases) next.push(c + ch, c + ch.toUpperCase());
-    cases.splice(0, cases.length, ...next);
+var PROTECT_OPENCODE = Object.freeze(
+  ["edit", "write"].flatMap((tool) => [".o?e?c?d?*", "o?e?c?d?.?s?n*", "o?e?c?~*"].flatMap(caseVariants).flatMap((x) => [x, `**/${x}`].map((p) => deny(tool, p))))
+);
+function caseVariants(s) {
+  let out = [""];
+  for (const ch of s) {
+    const both = ch.toLowerCase() === ch.toUpperCase() ? [ch] : [ch.toLowerCase(), ch.toUpperCase()];
+    out = out.flatMap((prefix) => both.map((c) => prefix + c));
   }
-  return cases.flatMap((g) => [`.${g}`, `${g}~1`, `.${g}.`]);
+  return out;
+}
+function gitNames() {
+  return caseVariants("git").flatMap((g) => [`.${g}`, `${g}~1`, `.${g}.`]);
 }
 function isolationRules(editorShell) {
-  return [...CONFINE_TO_DIRECTORY, ...EDITOR_DENIED_TOOLS, ...PROTECT_GIT, ...editorShell ? [] : [deny("shell")]];
+  return [...CONFINE_TO_DIRECTORY, ...EDITOR_DENIED_TOOLS, ...PROTECT_GIT, ...PROTECT_OPENCODE, ...editorShell ? [] : [deny("shell")]];
 }
 var READER_SYSTEM = [
   "You are a read-only research subagent. You cannot change anything: editing and writing files are",
@@ -36765,7 +36770,7 @@ function pluginAgents(o = {}) {
       description: "Editing subagent: changes files in an isolated worktree, never commits",
       mode: "subagent",
       system: editorSystem(shell),
-      permissions: [allow("edit"), allow("write"), shell ? allow("shell") : deny("shell"), ...ENV_FILES, ...CONFINE_TO_DIRECTORY, ...EDITOR_DENIED_TOOLS, ...PROTECT_GIT]
+      permissions: [allow("edit"), allow("write"), shell ? allow("shell") : deny("shell"), ...ENV_FILES, ...CONFINE_TO_DIRECTORY, ...EDITOR_DENIED_TOOLS, ...PROTECT_GIT, ...PROTECT_OPENCODE]
     }
   };
 }
@@ -37126,7 +37131,13 @@ var OpencodeBackend = class {
     for (const d of Object.values(dirs)) await mkdir(d, { recursive: true });
     const password = randomBytes(24).toString("hex");
     const port = await freePort();
-    const env = { ...process.env, ...dirs, OPENCODE_PASSWORD: password };
+    const env = {
+      ...process.env,
+      ...dirs,
+      OPENCODE_PASSWORD: password,
+      OPENCODE_DISABLE_PROJECT_CONFIG: "1",
+      OPENCODE_CONFIG_PROJECT_DISABLE: "1"
+    };
     const content = mergeConfigContent(process.env.OPENCODE_CONFIG_CONTENT, this.extraAgents, PRIVATE_SETTINGS);
     if (content !== void 0) env.OPENCODE_CONFIG_CONTENT = content;
     let child;
@@ -37480,72 +37491,8 @@ var TaskRegistry = class _TaskRegistry {
   }
 };
 
-// src/tools.ts
-import { randomBytes as randomBytes2 } from "node:crypto";
-import { statSync as statSync3 } from "node:fs";
-
-// src/models.ts
-function modelTokens(s) {
-  const out = [];
-  let prevVersion = false;
-  for (const t of s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)) {
-    const version2 = /^\d{1,5}$/.test(t);
-    if (version2 && prevVersion) out[out.length - 1] += "." + t;
-    else out.push(t);
-    prevVersion = version2;
-  }
-  return out;
-}
-var modelPart = (m) => m.id.slice(m.id.indexOf("/") + 1);
-var modelKey = (m) => modelPart(m).split("/").pop().toLowerCase();
-function resolveModel(query, models, preferred) {
-  const hash2 = query.indexOf("#");
-  const base = (hash2 >= 0 ? query.slice(0, hash2) : query).trim();
-  const suffix = hash2 >= 0 ? query.slice(hash2) : "";
-  const exact = models.find((m) => m.id === base);
-  if (exact) return { id: exact.id + suffix };
-  const want = modelTokens(base);
-  if (want.length === 0) return { none: true };
-  const matches = models.filter((m) => {
-    const have = /* @__PURE__ */ new Set([...modelTokens(m.id), ...modelTokens(m.name)]);
-    return want.every((t) => have.has(t));
-  });
-  if (matches.length === 0) return { none: true };
-  if (matches.length === 1) return { id: matches[0].id + suffix };
-  const candidates = () => ({ candidates: matches.map((m) => m.id + suffix) });
-  if (new Set(matches.map(modelKey)).size > 1) return candidates();
-  for (const p of preferred) {
-    const hit = matches.find((m) => m.provider === p);
-    if (hit) return { id: hit.id + suffix };
-  }
-  const owners = new Set(matches.map((m) => modelPart(m)).filter((p) => p.includes("/")).map((p) => p.split("/")[0]));
-  const makers = matches.filter((m) => owners.has(m.provider) || modelTokens(modelKey(m)).includes(m.provider.toLowerCase()));
-  if (makers.length === 1) return { id: makers[0].id + suffix };
-  return candidates();
-}
-
-// src/project.ts
-import { statSync as statSync2 } from "node:fs";
-import { fileURLToPath } from "node:url";
-function isDir(p) {
-  try {
-    return statSync2(p).isDirectory();
-  } catch {
-    return false;
-  }
-}
-function rootPath(uri) {
-  try {
-    const u = new URL(uri);
-    return u.protocol === "file:" ? fileURLToPath(u) : void 0;
-  } catch {
-    return void 0;
-  }
-}
-function resolveProjectDir(argCwd, roots, processCwd) {
-  const candidates = [argCwd, ...roots.map(rootPath), processCwd];
-  return candidates.find((p) => typeof p === "string" && p !== "" && isDir(p));
-}
+// src/runner.ts
+import { existsSync } from "node:fs";
 
 // src/guards.ts
 var OK2 = { kind: "ok" };
@@ -37758,6 +37705,23 @@ async function outwardSymlinks(wt) {
 // src/runner.ts
 var SAVE_EVERY_MS = 1e3;
 var DOT_GIT_MODIFIED = "worktree .git was modified by the subagent; restored";
+function checkInterruptedWorktrees(registry2, now = Date.now) {
+  const failed = [];
+  for (const rec of registry2.list()) {
+    const wt = rec.worktree;
+    if (rec.status !== "interrupted" || rec.mode !== "edit" || !wt?.dotGit || !existsSync(wt.path)) continue;
+    let error62;
+    try {
+      if (restoreDotGit({ path: wt.path, dotGit: wt.dotGit })) error62 = DOT_GIT_MODIFIED;
+    } catch (e) {
+      error62 = `worktree .git was modified by the subagent and could not be restored: ${message(e)}`;
+    }
+    if (error62 === void 0) continue;
+    registry2.upsert({ ...rec, status: "failed", error: error62, finishedAt: rec.finishedAt ?? now() });
+    failed.push(rec.id);
+  }
+  return failed;
+}
 function truncate(text2, max) {
   if (max <= 0 || text2.length <= max) return text2;
   return `${text2.slice(0, max)}
@@ -37915,6 +37879,73 @@ Could not list changed files: ${message(e)}`;
   }
   rec.result = report2;
   return finish(outcome.status, outcome.error);
+}
+
+// src/tools.ts
+import { randomBytes as randomBytes2 } from "node:crypto";
+import { statSync as statSync3 } from "node:fs";
+
+// src/models.ts
+function modelTokens(s) {
+  const out = [];
+  let prevVersion = false;
+  for (const t of s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)) {
+    const version2 = /^\d{1,5}$/.test(t);
+    if (version2 && prevVersion) out[out.length - 1] += "." + t;
+    else out.push(t);
+    prevVersion = version2;
+  }
+  return out;
+}
+var modelPart = (m) => m.id.slice(m.id.indexOf("/") + 1);
+var modelKey = (m) => modelPart(m).split("/").pop().toLowerCase();
+function resolveModel(query, models, preferred) {
+  const hash2 = query.indexOf("#");
+  const base = (hash2 >= 0 ? query.slice(0, hash2) : query).trim();
+  const suffix = hash2 >= 0 ? query.slice(hash2) : "";
+  const exact = models.find((m) => m.id === base);
+  if (exact) return { id: exact.id + suffix };
+  const want = modelTokens(base);
+  if (want.length === 0) return { none: true };
+  const matches = models.filter((m) => {
+    const have = /* @__PURE__ */ new Set([...modelTokens(m.id), ...modelTokens(m.name)]);
+    return want.every((t) => have.has(t));
+  });
+  if (matches.length === 0) return { none: true };
+  if (matches.length === 1) return { id: matches[0].id + suffix };
+  const candidates = () => ({ candidates: matches.map((m) => m.id + suffix) });
+  if (new Set(matches.map(modelKey)).size > 1) return candidates();
+  for (const p of preferred) {
+    const hit = matches.find((m) => m.provider === p);
+    if (hit) return { id: hit.id + suffix };
+  }
+  const owners = new Set(matches.map((m) => modelPart(m)).filter((p) => p.includes("/")).map((p) => p.split("/")[0]));
+  const makers = matches.filter((m) => owners.has(m.provider) || modelTokens(modelKey(m)).includes(m.provider.toLowerCase()));
+  if (makers.length === 1) return { id: makers[0].id + suffix };
+  return candidates();
+}
+
+// src/project.ts
+import { statSync as statSync2 } from "node:fs";
+import { fileURLToPath } from "node:url";
+function isDir(p) {
+  try {
+    return statSync2(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+function rootPath(uri) {
+  try {
+    const u = new URL(uri);
+    return u.protocol === "file:" ? fileURLToPath(u) : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function resolveProjectDir(argCwd, roots, processCwd) {
+  const candidates = [argCwd, ...roots.map(rootPath), processCwd];
+  return candidates.find((p) => typeof p === "string" && p !== "" && isDir(p));
 }
 
 // src/tools.ts
@@ -38265,6 +38296,7 @@ function createServer2(deps = {}) {
   const cfg = deps.cfg ?? loadConfig(process.env);
   const registry2 = deps.registry ?? TaskRegistry.load(join5(cfg.stateDir, "tasks.json"));
   registry2.markRunningInterrupted();
+  checkInterruptedWorktrees(registry2);
   registry2.prune();
   const server2 = new McpServer(
     { name: "subharness", version: serverVersion() },

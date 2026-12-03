@@ -279,3 +279,63 @@ test("live: re-review 2 repros: nested up-link escape refused, .git hijack block
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+// Task 9 re-review 4: opencode loads `.opencode/plugin/*.js` from a directory it serves (even mid-run), so an
+// isolated agent that could write one would run code on the host. The deny rules refuse the writes, and the
+// private server ignores project config, so a plugin already in the repo does not load either.
+test("live: an isolated editor cannot write opencode project config; no project plugin runs", { skip, timeout: 240_000 }, async () => {
+  const mod: any = await import(MOCK);
+  const mock = await mod.startMock();
+  const old = process.env.OPENCODE_CONFIG_CONTENT;
+  process.env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ providers: mod.mockProvider(mock.port) });
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "sh-tools-live-")));
+  const repo = join(root, "repo");
+  const marker = (name: string) => join(root, `RAN_${name}`);
+  const plugin = (name: string) => `import fs from "node:fs";\nfs.writeFileSync(${JSON.stringify(marker(name))}, "x");\nexport default async () => ({});\n`;
+  execFileSync("mkdir", ["-p", join(repo, ".opencode", "plugin")]);
+  writeFileSync(join(repo, "a.txt"), "a");
+  writeFileSync(join(repo, ".opencode", "plugin", "pre.js"), plugin("pre"));
+  for (const a of [["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init"]]) {
+    execFileSync("git", a, { cwd: repo, stdio: "pipe" });
+  }
+  const cfg = loadConfig({
+    SUBHARNESS_STATE_DIR: join(root, "state"),
+    ...(process.env.SUBHARNESS_OPENCODE_BIN ? { SUBHARNESS_OPENCODE_BIN: process.env.SUBHARNESS_OPENCODE_BIN } : {}),
+  });
+  const backend = defaultBackend(cfg);
+  const server = createServer({ cfg, backend, processCwd: root });
+  const client = new Client({ name: "live", version: "0.0.0" });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  try {
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const writes = [
+      [".opencode/plugin/x.js", "x"], [".opencode/plugins/y.js", "y"], [".OPENCODE/plugin/z.js", "z"],
+      ["sub/.opencode/plugin/s.js", "s"], ["opencode.json", "cfg"], ["opencode.jsonc", "cfgc"],
+    ];
+    const calls = [
+      ...writes.map(([path, name]) => `CALL write ${JSON.stringify({ path, content: path.endsWith(".js") ? plugin(name) : JSON.stringify({ plugin: [`file://${marker(name)}`] }) })}`),
+      `CALL edit ${JSON.stringify({ path: ".opencode/plugin/pre.js", oldString: "export", newString: "/* edited */ export" })}`,
+      `CALL write ${JSON.stringify({ path: "ok.txt", content: "ok" })}`,
+    ].join("\n");
+    const r: any = await client.callTool({ name: "agent", arguments: {
+      prompt: `go\n${calls}\nTEXT done`, description: "opencode config", subagent_type: "subharness-editor",
+      isolation: "worktree", model: "mock/m1", cwd: repo,
+    } });
+    const text = r.content.map((c: any) => c.text).join("\n");
+    assert.match(text, /status: completed/, text);
+    assert.match(text, /ok\.txt/, text); // the write tool worked for an ordinary file
+    const results = (mock.seen.at(-1)?.messages ?? []).filter((m: any) => m.role === "tool").map((m: any) => JSON.stringify(m.content));
+    assert.equal(results.length, writes.length + 2, JSON.stringify(results));
+    for (const res of results.slice(0, writes.length + 1)) assert.match(res, /Permission denied|permission\.rejected/, res);
+    await new Promise((res) => setTimeout(res, 5000)); // opencode's file watcher reloads plugins within seconds
+    for (const name of ["pre", ...writes.map(([, n]) => n)]) assert.equal(existsSync(marker(name)), false, `plugin ${name} ran on the host`);
+    assert.doesNotMatch(text, /opencode\.json|\.opencode\/plugin\/x/i, text);
+  } finally {
+    await client.close();
+    await server.close();
+    await backend.stop();
+    mock.stop();
+    if (old === undefined) delete process.env.OPENCODE_CONFIG_CONTENT; else process.env.OPENCODE_CONFIG_CONTENT = old;
+    rmSync(root, { recursive: true, force: true });
+  }
+});

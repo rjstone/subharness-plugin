@@ -215,7 +215,13 @@ export class OpencodeBackend implements Backend {
     for (const d of Object.values(dirs)) await mkdir(d, { recursive: true });
     const password = randomBytes(24).toString("hex");
     const port = await freePort();
-    const env: NodeJS.ProcessEnv = { ...process.env, ...dirs, OPENCODE_PASSWORD: password };
+    // OPENCODE_DISABLE_PROJECT_CONFIG: opencode would otherwise load a worktree's `.opencode/` plugins and
+    // opencode.json into this server, so a file an agent wrote there could run code on the host (live-checked
+    // with 2.4.4: plugins present at load and plugins added mid-run both stop loading; our agents still load).
+    // opencode reads OPENCODE_CONFIG_PROJECT_DISABLE first, so a user's value of it must not override ours.
+    const env: NodeJS.ProcessEnv = {
+      ...process.env, ...dirs, OPENCODE_PASSWORD: password, OPENCODE_DISABLE_PROJECT_CONFIG: "1", OPENCODE_CONFIG_PROJECT_DISABLE: "1",
+    };
     const content = mergeConfigContent(process.env.OPENCODE_CONFIG_CONTENT, this.extraAgents, PRIVATE_SETTINGS);
     if (content !== undefined) env.OPENCODE_CONFIG_CONTENT = content;
 

@@ -144,6 +144,26 @@ test("editor with editorShell: edit, write and shell allowed", () => {
   assert.doesNotMatch(ed.system, /no shell/i);
 });
 
+test("isolation and editor rules: no edit or write on opencode project config, any case spelling", () => {
+  const ed = (pluginAgents() as Record<string, AgentCfg>)["subharness-editor"];
+  for (const rules of [isolationRules(false), isolationRules(true), ed.permissions]) {
+    const base = [{ action: "edit", resource: "*", effect: "allow" }, { action: "write", resource: "*", effect: "allow" }, ...rules];
+    for (const tool of ["edit", "write"]) {
+      for (const p of [".opencode", ".opencode/plugin/x.js", "/w/.opencode/plugins/x.ts", "sub/.opencode/tool/t.ts",
+        ".OPENCODE/plugin/x.js", "/w/.OpenCode/plugin/x.js", "/w/.oPeNcOdE/opencode.json", ".opencode./plugin/x.js",
+        "/w/.opencode /plugin/x.js", "OPENCO~1/plugin/x.js", "/w/openco~1/plugin/x.js", "/w/OPENCO~1.JSO",
+        "opencode.json", "opencode.jsonc", "/w/opencode.json", "sub/dir/opencode.jsonc", "OPENCODE.JSON", "/w/OpenCode.JsonC",
+        "/w/opencode.json.", ".opencode.json", "/w/.opencode.jsonc"]) {
+        assert.equal(evaluate(base, tool, p), "deny", `${tool} ${p}`);
+      }
+      for (const p of ["src/opencode.ts", "mcp/src/opencode.ts", "docs/opencode.md", "opencode/README.md", "src/a.ts",
+        "package.json", "tsconfig.json", ".github/x.yml"]) {
+        assert.equal(evaluate(base, tool, p), "allow", `${tool} ${p}`);
+      }
+    }
+  }
+});
+
 test("isolation session rules: outside paths always denied, shell denied unless editorShell", () => {
   const off = isolationRules(false), on = isolationRules(true);
   for (const rules of [off, on]) {

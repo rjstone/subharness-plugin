@@ -214,6 +214,8 @@ test("private mode: two backends get their own port and state dir; env, agents a
       assert.equal(env.XDG_CACHE_HOME, join(dir, "cache"));
       assert.equal(env.XDG_CONFIG_HOME, process.env.XDG_CONFIG_HOME);
       assert.equal(env.hasPassword, true);
+      assert.equal(env.OPENCODE_DISABLE_PROJECT_CONFIG, "1"); // no project .opencode plugins or opencode.json
+      assert.equal(env.OPENCODE_CONFIG_PROJECT_DISABLE, "1");
       assert.deepEqual(env.args.slice(0, 3), ["serve", "--hostname", "127.0.0.1"]);
     }
     // ours win for our ids; the user's other content is kept

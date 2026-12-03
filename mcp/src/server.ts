@@ -10,6 +10,7 @@ import type { Config } from "./config.ts";
 import { Limiter } from "./limiter.ts";
 import { OpencodeBackend } from "./opencode.ts";
 import { TaskRegistry } from "./registry.ts";
+import { checkInterruptedWorktrees } from "./runner.ts";
 import { registerTools } from "./tools.ts";
 
 // Set by scripts/bundle.mjs from plugin.config.json; undefined when run unbundled.
@@ -38,12 +39,13 @@ export function defaultBackend(cfg: Config): Backend {
 
 /**
  * Builds the server. Missing deps come from the environment; the registry is `<stateDir>/tasks.json`, and
- * tasks a previous server left running are marked interrupted. The backend starts on first use.
+ * tasks a previous server left running are marked interrupted (failed if their worktree's `.git` was changed). The backend starts on first use.
  */
 export function createServer(deps: Partial<Deps> = {}): McpServer {
   const cfg = deps.cfg ?? loadConfig(process.env);
   const registry = deps.registry ?? TaskRegistry.load(join(cfg.stateDir, "tasks.json"));
   registry.markRunningInterrupted();
+  checkInterruptedWorktrees(registry); // a run cut short by the last server's exit skipped its .git check
   registry.prune();
   const server = new McpServer(
     { name: "subharness", version: serverVersion() },

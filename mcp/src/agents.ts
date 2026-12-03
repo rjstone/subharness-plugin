@@ -88,17 +88,37 @@ export const PROTECT_GIT: readonly Rule[] = Object.freeze(
 );
 
 /**
+ * No edit or write on opencode's project config in the worktree: a `.opencode` folder (plugins, tools, commands,
+ * its own opencode.json) and `opencode.json` / `opencode.jsonc` files. opencode loads a plugin placed there into
+ * the server process on the host, even mid-run (its file watcher reloads plugins), so writing one would run code
+ * outside every rule here. Every case spelling is covered (opencode matches paths case-sensitively, but macOS and
+ * Windows file systems do not): the letters o, e, c, d (and s, n of json) are enumerated in both cases and the
+ * other letters are `?` (one character, any case), since enumerating all 2^13 spellings of `opencode.jsonc` would
+ * make the rule list too long to pass to opencode. The trailing `*` also takes `.opencode.`, `opencode.jsonc`,
+ * Windows' trailing dots and spaces and everything below the folder; `o?e?c?~*` takes the 8.3 short names
+ * (`OPENCO~1`, `OPENCO~1.JSO`). A few unrelated names of the same shape (`.overcode`) are denied too.
+ */
+export const PROTECT_OPENCODE: readonly Rule[] = Object.freeze(
+  ["edit", "write"].flatMap((tool) =>
+    [".o?e?c?d?*", "o?e?c?d?.?s?n*", "o?e?c?~*"].flatMap(caseVariants).flatMap((x) => [x, `**/${x}`].map((p) => deny(tool, p)))),
+);
+
+/** Every spelling of `s` with each letter in either case (`?`, `.` and other characters stay as they are). */
+function caseVariants(s: string): string[] {
+  let out = [""];
+  for (const ch of s) {
+    const both = ch.toLowerCase() === ch.toUpperCase() ? [ch] : [ch.toLowerCase(), ch.toUpperCase()];
+    out = out.flatMap((prefix) => both.map((c) => prefix + c));
+  }
+  return out;
+}
+
+/**
  * Every spelling a case-insensitive file system (macOS, Windows) maps to `.git`: each letter case of `.git`,
  * Windows' 8.3 short name `git~1` and the trailing-dot form `.git.` that Windows strips.
  */
 function gitNames(): string[] {
-  const cases: string[] = [""];
-  for (const ch of "git") {
-    const next: string[] = [];
-    for (const c of cases) next.push(c + ch, c + ch.toUpperCase());
-    cases.splice(0, cases.length, ...next);
-  }
-  return cases.flatMap((g) => [`.${g}`, `${g}~1`, `.${g}.`]);
+  return caseVariants("git").flatMap((g) => [`.${g}`, `${g}~1`, `.${g}.`]);
 }
 
 /**
@@ -108,7 +128,7 @@ function gitNames(): string[] {
  * deny placed last removes the tool, spike Q6).
  */
 export function isolationRules(editorShell: boolean): Rule[] {
-  return [...CONFINE_TO_DIRECTORY, ...EDITOR_DENIED_TOOLS, ...PROTECT_GIT, ...(editorShell ? [] : [deny("shell")])];
+  return [...CONFINE_TO_DIRECTORY, ...EDITOR_DENIED_TOOLS, ...PROTECT_GIT, ...PROTECT_OPENCODE, ...(editorShell ? [] : [deny("shell")])];
 }
 
 const READER_SYSTEM = [
@@ -160,7 +180,7 @@ export function pluginAgents(o: { editorShell?: boolean } = {}): Record<"subharn
       description: "Editing subagent: changes files in an isolated worktree, never commits",
       mode: "subagent",
       system: editorSystem(shell),
-      permissions: [allow("edit"), allow("write"), shell ? allow("shell") : deny("shell"), ...ENV_FILES, ...CONFINE_TO_DIRECTORY, ...EDITOR_DENIED_TOOLS, ...PROTECT_GIT],
+      permissions: [allow("edit"), allow("write"), shell ? allow("shell") : deny("shell"), ...ENV_FILES, ...CONFINE_TO_DIRECTORY, ...EDITOR_DENIED_TOOLS, ...PROTECT_GIT, ...PROTECT_OPENCODE],
     },
   };
 }
