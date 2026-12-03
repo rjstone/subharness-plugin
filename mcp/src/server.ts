@@ -33,7 +33,7 @@ export interface Deps {
 
 /** The opencode backend for a config: our agents are injected only into a private server. */
 export function defaultBackend(cfg: Config): Backend {
-  return new OpencodeBackend(cfg, cfg.server.kind === "private" ? pluginAgents() : {});
+  return new OpencodeBackend(cfg, cfg.server.kind === "private" ? pluginAgents({ editorShell: cfg.editorShell }) : {});
 }
 
 /**

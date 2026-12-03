@@ -362,7 +362,10 @@ test("isolated sessions are created with the rule that denies paths outside the 
     git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
     await t.call("agent", { prompt: "edit", description: "edit", isolation: "worktree", subagent_type: "build", cwd: t.project });
     await t.call("agent", { prompt: "read", description: "read", cwd: t.project });
-    assert.deepEqual(t.backend.sessions[0].permissions, [{ action: "external_directory", resource: "*", effect: "deny" }]);
+    assert.deepEqual(t.backend.sessions[0].permissions, [
+      { action: "external_directory", resource: "*", effect: "deny" },
+      { action: "shell", resource: "*", effect: "deny" },
+    ]);
     assert.equal(t.backend.sessions[1].permissions, undefined);
   } finally {
     await t.close();
@@ -382,6 +385,21 @@ test("send_message refuses a stored non-reader task without a worktree", async (
     assert.equal(r.isError, true);
     assert.match(r.text, /worktree/);
     assert.equal(t.backend.prompts.length, 0);
+  } finally {
+    await t.close();
+  }
+});
+
+test("SUBHARNESS_EDITOR_SHELL=true keeps the shell for isolated sessions", async () => {
+  const t = await setup({ SUBHARNESS_EDITOR_SHELL: "true" });
+  try {
+    const git = (...a: string[]) => execFileSync("git", ["-C", t.project, ...a], { stdio: "pipe" });
+    git("init", "-q");
+    writeFileSync(join(t.project, "a.txt"), "a\n");
+    git("add", ".");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
+    await t.call("agent", { prompt: "edit", description: "edit", isolation: "worktree", cwd: t.project });
+    assert.deepEqual(t.backend.sessions[0].permissions, [{ action: "external_directory", resource: "*", effect: "deny" }]);
   } finally {
     await t.close();
   }

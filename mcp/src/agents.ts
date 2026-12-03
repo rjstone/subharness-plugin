@@ -72,6 +72,16 @@ const ENV_FILES: Rule[] = [deny("read", "*.env"), deny("read", "*.env.*"), allow
  */
 export const CONFINE_TO_DIRECTORY: readonly Rule[] = Object.freeze([deny("external_directory")]);
 
+/**
+ * Session rules for every isolated (worktree) session, applied on top of the agent's own rules, so they also
+ * bind opencode's built-in agents. external_directory does not cover paths inside a shell command's arguments
+ * or redirects (`touch /elsewhere/f` runs), so unless `editorShell` the shell is denied outright (a catch-all
+ * deny placed last removes the tool, spike Q6).
+ */
+export function isolationRules(editorShell: boolean): Rule[] {
+  return [...CONFINE_TO_DIRECTORY, ...(editorShell ? [] : [deny("shell")])];
+}
+
 const READER_SYSTEM = [
   "You are a read-only research subagent. You cannot change anything: editing and writing files are",
   "disabled, and the shell runs only these read-only commands: " + READ_ONLY_COMMANDS.map((c) => c.replace(/ \*$/, "")).join(", ") + ".",
@@ -82,16 +92,23 @@ const READER_SYSTEM = [
   "file paths and line numbers.",
 ].join("\n");
 
-const EDITOR_SYSTEM = [
-  "You are an editing subagent. You work in an isolated worktree that is your working directory.",
-  "Change only what the brief asks: no unrelated refactors, renames or formatting changes.",
-  "Never commit, push, create branches or otherwise change git history; leave your changes uncommitted.",
-  "Never create, change or delete files outside your working directory.",
-  "When done, reply with a short summary of what you changed and anything you could not do.",
-].join("\n");
+function editorSystem(shell: boolean): string {
+  return [
+    "You are an editing subagent. You work in an isolated worktree that is your working directory.",
+    "Change only what the brief asks: no unrelated refactors, renames or formatting changes.",
+    "Never commit, push, create branches or otherwise change git history; leave your changes uncommitted.",
+    "Never create, change or delete files outside your working directory.",
+    ...(shell ? [] : ["You have no shell: use the read, glob, grep, edit and write tools. You cannot run builds or tests; say so in your summary if the brief asked for them."]),
+    "When done, reply with a short summary of what you changed and anything you could not do.",
+  ].join("\n");
+}
 
-/** The plugin's agents, keyed by agent id, for OpencodeBackend's extraAgents. A fresh object each call. */
-export function pluginAgents(): Record<"subharness-reader" | "subharness-editor", unknown> {
+/**
+ * The plugin's agents, keyed by agent id, for OpencodeBackend's extraAgents. A fresh object each call.
+ * `editorShell` (SUBHARNESS_EDITOR_SHELL, default off) gives the editor a shell.
+ */
+export function pluginAgents(o: { editorShell?: boolean } = {}): Record<"subharness-reader" | "subharness-editor", unknown> {
+  const shell = o.editorShell === true;
   return {
     "subharness-reader": {
       description: "Read-only subagent: researches and answers questions, cannot change files",
@@ -113,8 +130,8 @@ export function pluginAgents(): Record<"subharness-reader" | "subharness-editor"
     "subharness-editor": {
       description: "Editing subagent: changes files in an isolated worktree, never commits",
       mode: "subagent",
-      system: EDITOR_SYSTEM,
-      permissions: [allow("edit"), allow("write"), allow("shell"), ...ENV_FILES, ...CONFINE_TO_DIRECTORY],
+      system: editorSystem(shell),
+      permissions: [allow("edit"), allow("write"), shell ? allow("shell") : deny("shell"), ...ENV_FILES, ...CONFINE_TO_DIRECTORY],
     },
   };
 }

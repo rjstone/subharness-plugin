@@ -17,6 +17,8 @@ export interface Config {
   maxNudges: number;
   maxTasks: number;
   lowPriority: boolean;
+  /** Give editing agents (run with isolation) a shell. Off: opencode can't keep shell commands in the worktree. */
+  editorShell: boolean;
   maxOutputChars: number;
   preferredProviders: string[];
   stateDir: string;
@@ -83,6 +85,7 @@ export function loadConfig(
     maxNudges: int(env, "SUBHARNESS_MAX_NUDGES", 4),
     maxTasks: int(env, "SUBHARNESS_MAX_TASKS", 4),
     lowPriority: bool(env, "SUBHARNESS_LOW_PRIORITY", true),
+    editorShell: bool(env, "SUBHARNESS_EDITOR_SHELL", false),
     maxOutputChars: int(env, "SUBHARNESS_MAX_OUTPUT", 40000),
     preferredProviders: (str(env, "SUBHARNESS_PREFERRED_PROVIDERS") ?? "")
       .split(",").map((s) => s.trim()).filter(Boolean),

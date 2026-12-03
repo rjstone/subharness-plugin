@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { READ_ONLY_COMMANDS, pluginAgents } from "../src/agents.ts";
+import { READ_ONLY_COMMANDS, isolationRules, pluginAgents } from "../src/agents.ts";
 
 interface Rule { action: string; resource: string; effect: string }
 interface AgentCfg { description: string; mode: string; system: string; permissions: Rule[] }
@@ -130,9 +130,27 @@ test("reader prompt: read-only, whole files once, answer when it can", () => {
   assert.match(reader.system, /answer/i);
 });
 
-test("editor: edit, write and shell allowed", () => {
+test("editor by default: edit and write allowed, no shell", () => {
   for (const tool of ["edit", "write"]) assert.equal(evaluate(editor.permissions, tool, "src/a.ts"), "allow", tool);
-  for (const cmd of ["npm test", "ls > f", "touch x"]) assert.equal(evaluate(editor.permissions, "shell", cmd), "allow", cmd);
+  for (const cmd of ["npm test", "ls", "touch x"]) assert.equal(evaluate(editor.permissions, "shell", cmd), "deny", cmd);
+  assert.match(editor.system, /no shell/i);
+});
+
+test("editor with editorShell: edit, write and shell allowed", () => {
+  const ed = (pluginAgents({ editorShell: true }) as Record<string, AgentCfg>)["subharness-editor"];
+  for (const tool of ["edit", "write"]) assert.equal(evaluate(ed.permissions, tool, "src/a.ts"), "allow", tool);
+  for (const cmd of ["npm test", "ls > f", "touch x"]) assert.equal(evaluate(ed.permissions, "shell", cmd), "allow", cmd);
+  assert.equal(evaluate(ed.permissions, "external_directory", "/x/*"), "deny");
+  assert.doesNotMatch(ed.system, /no shell/i);
+});
+
+test("isolation session rules: outside paths always denied, shell denied unless editorShell", () => {
+  const off = isolationRules(false), on = isolationRules(true);
+  for (const rules of [off, on]) assert.equal(evaluate(rules, "external_directory", "/x/*"), "deny");
+  assert.equal(evaluate(off, "shell", "npm test"), "deny");
+  assert.equal(evaluate(on, "shell", "npm test"), undefined);
+  // session rules come after the agent's own, so they win over build's default allows
+  assert.equal(evaluate([{ action: "shell", resource: "*", effect: "allow" }, ...off], "shell", "touch x"), "deny");
 });
 
 test("editor: paths outside its directory are denied", () => {

@@ -36702,6 +36702,9 @@ var deny = (action, resource = "*") => ({ action, resource, effect: "deny" });
 var allow = (action, resource = "*") => ({ action, resource, effect: "allow" });
 var ENV_FILES = [deny("read", "*.env"), deny("read", "*.env.*"), allow("read", "*.env.example")];
 var CONFINE_TO_DIRECTORY = Object.freeze([deny("external_directory")]);
+function isolationRules(editorShell) {
+  return [...CONFINE_TO_DIRECTORY, ...editorShell ? [] : [deny("shell")]];
+}
 var READER_SYSTEM = [
   "You are a read-only research subagent. You cannot change anything: editing and writing files are",
   "disabled, and the shell runs only these read-only commands: " + READ_ONLY_COMMANDS.map((c) => c.replace(/ \*$/, "")).join(", ") + ".",
@@ -36711,14 +36714,18 @@ var READER_SYSTEM = [
   "and do not read the same file again. Answer as soon as you can answer the brief, concisely, citing",
   "file paths and line numbers."
 ].join("\n");
-var EDITOR_SYSTEM = [
-  "You are an editing subagent. You work in an isolated worktree that is your working directory.",
-  "Change only what the brief asks: no unrelated refactors, renames or formatting changes.",
-  "Never commit, push, create branches or otherwise change git history; leave your changes uncommitted.",
-  "Never create, change or delete files outside your working directory.",
-  "When done, reply with a short summary of what you changed and anything you could not do."
-].join("\n");
-function pluginAgents() {
+function editorSystem(shell) {
+  return [
+    "You are an editing subagent. You work in an isolated worktree that is your working directory.",
+    "Change only what the brief asks: no unrelated refactors, renames or formatting changes.",
+    "Never commit, push, create branches or otherwise change git history; leave your changes uncommitted.",
+    "Never create, change or delete files outside your working directory.",
+    ...shell ? [] : ["You have no shell: use the read, glob, grep, edit and write tools. You cannot run builds or tests; say so in your summary if the brief asked for them."],
+    "When done, reply with a short summary of what you changed and anything you could not do."
+  ].join("\n");
+}
+function pluginAgents(o = {}) {
+  const shell = o.editorShell === true;
   return {
     "subharness-reader": {
       description: "Read-only subagent: researches and answers questions, cannot change files",
@@ -36744,8 +36751,8 @@ function pluginAgents() {
     "subharness-editor": {
       description: "Editing subagent: changes files in an isolated worktree, never commits",
       mode: "subagent",
-      system: EDITOR_SYSTEM,
-      permissions: [allow("edit"), allow("write"), allow("shell"), ...ENV_FILES, ...CONFINE_TO_DIRECTORY]
+      system: editorSystem(shell),
+      permissions: [allow("edit"), allow("write"), shell ? allow("shell") : deny("shell"), ...ENV_FILES, ...CONFINE_TO_DIRECTORY]
     }
   };
 }
@@ -36803,6 +36810,7 @@ function loadConfig(env, platform = process.platform, home = homedir()) {
     maxNudges: int2(env, "SUBHARNESS_MAX_NUDGES", 4),
     maxTasks: int2(env, "SUBHARNESS_MAX_TASKS", 4),
     lowPriority: bool(env, "SUBHARNESS_LOW_PRIORITY", true),
+    editorShell: bool(env, "SUBHARNESS_EDITOR_SHELL", false),
     maxOutputChars: int2(env, "SUBHARNESS_MAX_OUTPUT", 4e4),
     preferredProviders: (str(env, "SUBHARNESS_PREFERRED_PROVIDERS") ?? "").split(",").map((s) => s.trim()).filter(Boolean),
     stateDir: stateDir(env, platform, home)
@@ -37974,7 +37982,7 @@ ${statusLine(rec)}`);
     const id = await backend.createSession({
       cwd: sessionCwd,
       title: args.description,
-      ...worktree ? { permissions: [...CONFINE_TO_DIRECTORY] } : {}
+      ...worktree ? { permissions: isolationRules(cfg.editorShell) } : {}
     });
     if (!TASK_ID.test(id)) throw new ToolError(`opencode returned an unusable session id "${id}"`);
     const rec = {
@@ -38122,7 +38130,7 @@ function serverVersion() {
   return JSON.parse(readFileSync3(url2, "utf8")).version;
 }
 function defaultBackend(cfg) {
-  return new OpencodeBackend(cfg, cfg.server.kind === "private" ? pluginAgents() : {});
+  return new OpencodeBackend(cfg, cfg.server.kind === "private" ? pluginAgents({ editorShell: cfg.editorShell }) : {});
 }
 function createServer2(deps = {}) {
   const cfg = deps.cfg ?? loadConfig(process.env);

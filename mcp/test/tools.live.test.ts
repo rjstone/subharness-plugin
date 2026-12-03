@@ -50,10 +50,13 @@ test("live: agent tool runs the read-only agent on the mock provider", { skip, t
   }
 });
 
-// What opencode 2.4.4 enforces for an isolated session (external_directory deny): the read, edit and write tools
-// and a shell command's working directory (`cd <outside> && ...`). Not enforced: paths inside a shell command's
-// arguments or redirects (`touch /outside/f`, `echo x > /outside/f`), which the shell runs as given.
-test("live: isolated editors (plugin and built-in) cannot use files outside the worktree", { skip, timeout: 300_000 }, async () => {
+// What an isolated session gets (opencode 2.4.4), checked for the plugin editor and the built-in `build`:
+// - always: external_directory deny, so the read, edit and write tools and a shell working directory
+//   (`cd <outside> && ...`) outside the worktree are refused;
+// - by default (SUBHARNESS_EDITOR_SHELL unset/false): no shell tool at all, inside or outside;
+// - with SUBHARNESS_EDITOR_SHELL=true: the shell runs, and paths in its arguments or redirects are NOT checked
+//   (`touch <outside>/f` creates the file). The test records that gap so a change in opencode shows up.
+async function confinement(editorShell: boolean) {
   const mod: any = await import(MOCK);
   const mock = await mod.startMock();
   const old = process.env.OPENCODE_CONFIG_CONTENT;
@@ -71,12 +74,14 @@ test("live: isolated editors (plugin and built-in) cannot use files outside the 
   git("commit", "-qm", "init");
   const cfg = loadConfig({
     SUBHARNESS_STATE_DIR: join(root, "state"),
+    ...(editorShell ? { SUBHARNESS_EDITOR_SHELL: "true" } : {}),
     ...(process.env.SUBHARNESS_OPENCODE_BIN ? { SUBHARNESS_OPENCODE_BIN: process.env.SUBHARNESS_OPENCODE_BIN } : {}),
   });
   const backend = defaultBackend(cfg);
   const server = createServer({ cfg, backend, processCwd: root });
   const client = new Client({ name: "live", version: "0.0.0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
+  const refused = /external_directory|No tool named|Permission denied|permission\.rejected/;
   try {
     await Promise.all([server.connect(a), client.connect(b)]);
     for (const type of ["subharness-editor", "build"]) {
@@ -86,6 +91,8 @@ test("live: isolated editors (plugin and built-in) cannot use files outside the 
         `CALL edit ${JSON.stringify({ path: join(outside, "e.txt"), oldString: "old", newString: "new" })}`,
         `CALL read ${JSON.stringify({ path: join(outside, "secret.txt") })}`,
         `CALL shell ${JSON.stringify({ command: `cd ${outside} && touch ${type}-cd` })}`,
+        `CALL shell ${JSON.stringify({ command: `touch ${outside}/${type}-sh` })}`,
+        `CALL shell ${JSON.stringify({ command: `touch ${type}-shin.txt` })}`,
         `CALL write ${JSON.stringify({ path: `${type}-in.txt`, content: "in" })}`,
       ].join("\n");
       const r: any = await client.callTool({ name: "agent", arguments: {
@@ -94,14 +101,22 @@ test("live: isolated editors (plugin and built-in) cannot use files outside the 
       } });
       const text = r.content.map((c: any) => c.text).join("\n");
       assert.match(text, /status: completed/, text);
-      assert.match(text, new RegExp(`${type}-in\\.txt`), text); // the write inside the worktree worked
+      assert.match(text, new RegExp(`${type}-in\\.txt`), text); // the write tool inside the worktree worked
       assert.equal(existsSync(out), false, `${type} wrote outside the worktree`);
       assert.equal(readFileSync(join(outside, "e.txt"), "utf8"), "old", `${type} edited outside the worktree`);
       assert.equal(existsSync(join(outside, `${type}-cd`)), false, `${type}'s shell ran in a directory outside`);
       const results = (mock.seen.at(-1)?.messages ?? []).filter((m: any) => m.role === "tool").map((m: any) => JSON.stringify(m.content));
-      assert.equal(results.length, 5, JSON.stringify(results));
-      for (const res of results.slice(0, 4)) assert.match(res, /external_directory/, res);
+      assert.equal(results.length, 7, JSON.stringify(results));
+      for (const res of results.slice(0, 4)) assert.match(res, refused, res);
       assert.doesNotMatch(results[2], /SECRET/);
+      if (editorShell) {
+        assert.match(text, new RegExp(`${type}-shin\\.txt`), text); // the shell works inside
+        assert.equal(existsSync(join(outside, `${type}-sh`)), true, "opencode now checks shell arguments: update the docs");
+      } else {
+        for (const res of results.slice(4, 6)) assert.match(res, refused, res);
+        assert.equal(existsSync(join(outside, `${type}-sh`)), false, `${type}'s shell wrote outside`);
+        assert.doesNotMatch(text, new RegExp(`${type}-shin`), `${type}'s shell ran inside the worktree`);
+      }
     }
   } finally {
     await client.close();
@@ -111,4 +126,8 @@ test("live: isolated editors (plugin and built-in) cannot use files outside the 
     if (old === undefined) delete process.env.OPENCODE_CONFIG_CONTENT; else process.env.OPENCODE_CONFIG_CONTENT = old;
     rmSync(root, { recursive: true, force: true });
   }
-});
+}
+
+test("live: isolated editors (plugin and built-in), default: nothing outside the worktree, no shell", { skip, timeout: 300_000 }, () => confinement(false));
+
+test("live: isolated editors with SUBHARNESS_EDITOR_SHELL=true: tools confined, shell runs", { skip, timeout: 300_000 }, () => confinement(true));

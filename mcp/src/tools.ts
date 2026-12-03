@@ -6,7 +6,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Backend } from "./backend.ts";
 import type { Config } from "./config.ts";
 import type { Limiter } from "./limiter.ts";
-import { CONFINE_TO_DIRECTORY } from "./agents.ts";
+import { isolationRules } from "./agents.ts";
 import { resolveModel } from "./models.ts";
 import { BackendUnavailable } from "./opencode.ts";
 import { resolveProjectDir } from "./project.ts";
@@ -219,7 +219,7 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
     if (args.isolation) worktree = await createWorktree(dir, cfg.stateDir, `w${randomBytes(6).toString("hex")}`);
     const sessionCwd = worktree?.path ?? dir;
     const id = await backend.createSession({
-      cwd: sessionCwd, title: args.description, ...(worktree ? { permissions: [...CONFINE_TO_DIRECTORY] } : {}),
+      cwd: sessionCwd, title: args.description, ...(worktree ? { permissions: isolationRules(cfg.editorShell) } : {}),
     });
     if (!TASK_ID.test(id)) throw new ToolError(`opencode returned an unusable session id "${id}"`);
     const rec: TaskRecord = {

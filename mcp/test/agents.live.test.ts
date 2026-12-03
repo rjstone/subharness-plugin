@@ -44,7 +44,7 @@ test("live: the reader cannot write, run programs or fetch through any reviewed 
   const mock = await mod.startMock();
   const old = process.env.OPENCODE_CONFIG_CONTENT;
   process.env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ providers: mod.mockProvider(mock.port) });
-  const b = new OpencodeBackend(loadConfig({ SUBHARNESS_STATE_DIR: tmp(), ...binEnv() }), pluginAgents());
+  const b = new OpencodeBackend(loadConfig({ SUBHARNESS_STATE_DIR: tmp(), ...binEnv() }), pluginAgents({ editorShell: true }));
   try {
     const dir = tmp();
     writeFileSync(join(dir, "a.txt"), "hello");

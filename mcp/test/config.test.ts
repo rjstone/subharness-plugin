@@ -17,6 +17,7 @@ test("defaults with empty env", () => {
   assert.equal(c.maxNudges, 4);
   assert.equal(c.maxTasks, 4);
   assert.equal(c.lowPriority, true);
+  assert.equal(c.editorShell, false);
   assert.equal(c.maxOutputChars, 40000);
   assert.deepEqual(c.preferredProviders, []);
   assert.equal(c.stateDir, "/home/u/.local/state/subharness");
@@ -36,6 +37,10 @@ test("integers and booleans validated", () => {
   assert.equal(loadConfig({ SUBHARNESS_LOW_PRIORITY: "FALSE" }).lowPriority, false);
   assert.equal(loadConfig({ SUBHARNESS_LOW_PRIORITY: "0" }).lowPriority, false);
   assert.throws(() => loadConfig({ SUBHARNESS_LOW_PRIORITY: "maybe" }), /SUBHARNESS_LOW_PRIORITY/);
+  assert.equal(loadConfig({ SUBHARNESS_EDITOR_SHELL: "true" }).editorShell, true);
+  assert.equal(loadConfig({ SUBHARNESS_EDITOR_SHELL: "1" }).editorShell, true);
+  assert.equal(loadConfig({ SUBHARNESS_EDITOR_SHELL: "0" }).editorShell, false);
+  assert.throws(() => loadConfig({ SUBHARNESS_EDITOR_SHELL: "yes" }), /SUBHARNESS_EDITOR_SHELL/);
 });
 
 test("models, bin and providers", () => {
