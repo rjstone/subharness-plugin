@@ -8,6 +8,13 @@ export type BackendEvent =
   | { type: "idle" }
   | { type: "error"; message: string };
 
+/** An opencode permission rule: `action` is a tool name (or `external_directory`), `resource` a glob. */
+export interface PermissionRule {
+  action: string;
+  resource: string;
+  effect: "allow" | "deny";
+}
+
 export interface ModelInfo {
   id: string; // "provider/model"
   provider: string;
@@ -21,13 +28,16 @@ export interface Backend {
   start(): Promise<void>;
   /** Kills the private server's process group; resolves once it has exited. */
   stop(): Promise<void>;
-  createSession(o: { cwd: string; title: string }): Promise<string>;
+  /** `permissions` are session rules applied on top of the agent's own (last matching rule wins). */
+  createSession(o: { cwd: string; title: string; permissions?: PermissionRule[] }): Promise<string>;
   /** Queues a turn. `model` is "provider/model[#variant]"; agent and model are applied to the session first. */
   prompt(id: string, o: { text: string; agent: string; model?: string }): Promise<void>;
   /** Events of one session from the moment of the call until `signal` aborts. */
   events(id: string, signal: AbortSignal): AsyncIterable<BackendEvent>;
   lastReply(id: string): Promise<string>;
   interrupt(id: string): Promise<void>;
-  models(): Promise<ModelInfo[]>;
-  agents(): Promise<string[]>;
+  /** Models opencode lists for `cwd` (default: the server process's directory). */
+  models(cwd?: string): Promise<ModelInfo[]>;
+  /** Agent ids usable in `cwd` (default: the server process's directory). */
+  agents(cwd?: string): Promise<string[]>;
 }

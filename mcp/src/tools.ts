@@ -6,6 +6,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Backend } from "./backend.ts";
 import type { Config } from "./config.ts";
 import type { Limiter } from "./limiter.ts";
+import { CONFINE_TO_DIRECTORY } from "./agents.ts";
 import { resolveModel } from "./models.ts";
 import { BackendUnavailable } from "./opencode.ts";
 import { resolveProjectDir } from "./project.ts";
@@ -27,6 +28,7 @@ const READER = "subharness-reader";
 const EDITOR = "subharness-editor";
 const PLUGIN_AGENTS = [READER, EDITOR];
 const TASK_ID = /^[A-Za-z0-9_-]+$/;
+const MODEL_GRACE_MS = 3_000;
 const BACKGROUND_TEXT = "Moved to the background; call wait with this task_id.";
 
 class ToolError extends Error {}
@@ -72,13 +74,16 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
   const { cfg, backend, registry, limiter } = deps;
   const progressMs = deps.progressMs ?? 10_000;
   const running = new Map<string, { promise: Promise<TaskRecord>; ac: AbortController }>();
+  // Ids a send_message is preparing (awaiting the backend) before its run is registered in `running`.
+  const reserved = new Set<string>();
 
   const startRun = (rec: TaskRecord, prompt: string) => {
     const ac = new AbortController();
     rec.status = "queued";
     registry.upsert(rec);
     const promise = limiter
-      .run(() => runTask({ cfg, backend, registry }, rec, prompt, ac.signal))
+      // A run stopped while queued leaves the record alone: a later send_message may own it by then.
+      .run(() => (ac.signal.aborted ? Promise.resolve(rec) : runTask({ cfg, backend, registry }, rec, prompt, ac.signal)))
       .catch((e) => {
         rec.status = "failed";
         rec.error = e instanceof Error ? e.message : String(e);
@@ -134,9 +139,9 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
   };
 
   /** Shared and URL servers can't get our agents injected: they must already be defined there. */
-  const checkAgentAvailable = async (agent: string) => {
+  const checkAgentAvailable = async (agent: string, dir?: string) => {
     if (cfg.server.kind === "private" || !PLUGIN_AGENTS.includes(agent)) return;
-    const available = await backend.agents();
+    const available = await backend.agents(dir);
     if (available.includes(agent)) return;
     throw new ToolError(
       `the ${agent} agent is not defined on this opencode server (SUBHARNESS_SERVER=${cfg.server.kind === "url" ? cfg.server.url : "shared"}). ` +
@@ -194,11 +199,16 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
       throw new ToolError(`isolation: "worktree" needs a git work tree, and ${dir} is not inside one; run read-only (no isolation) or pick a git repository as cwd`);
     }
     await backend.start();
-    await checkAgentAvailable(agent);
+    await checkAgentAvailable(agent, dir);
     const mode: TaskRecord["mode"] = agent === READER ? "read" : "edit";
     let model: string | undefined;
     if (args.model !== undefined) {
-      const r = resolveModel(args.model, await backend.models(), cfg.preferredProviders);
+      let r = resolveModel(args.model, await backend.models(dir), cfg.preferredProviders);
+      // opencode loads a directory's providers lazily, some after others: give a missing model a moment.
+      for (const deadline = Date.now() + MODEL_GRACE_MS; "none" in r && Date.now() < deadline;) {
+        await new Promise((res) => setTimeout(res, 200));
+        r = resolveModel(args.model, await backend.models(dir), cfg.preferredProviders);
+      }
       if ("candidates" in r) throw new ToolError(`model "${args.model}" is ambiguous; pick one of: ${r.candidates.join(", ")}`);
       if ("none" in r) throw new ToolError(`no model matches "${args.model}"; list the available ones with the models tool`);
       model = r.id;
@@ -208,7 +218,9 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
     let worktree: TaskRecord["worktree"];
     if (args.isolation) worktree = await createWorktree(dir, cfg.stateDir, `w${randomBytes(6).toString("hex")}`);
     const sessionCwd = worktree?.path ?? dir;
-    const id = await backend.createSession({ cwd: sessionCwd, title: args.description });
+    const id = await backend.createSession({
+      cwd: sessionCwd, title: args.description, ...(worktree ? { permissions: [...CONFINE_TO_DIRECTORY] } : {}),
+    });
     if (!TASK_ID.test(id)) throw new ToolError(`opencode returned an unusable session id "${id}"`);
     const rec: TaskRecord = {
       id, description: args.description, agent, cwd: sessionCwd, mode, status: "queued", createdAt: Date.now(),
@@ -232,12 +244,23 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
     },
   }, tool(async (args: { task_id: string; message: string; run_in_background?: boolean }, extra) => {
     const id = checkId(args.task_id);
-    if (running.has(id)) throw new ToolError(`task ${id} is still ${registry.get(id)?.status ?? "running"}; wait for it or stop it first`);
-    const rec = registry.get(id) ?? adopt(id, "adopted opencode session");
-    await backend.start();
-    await checkAgentAvailable(rec.agent);
-    delete rec.result;
-    const promise = startRun(rec, args.message);
+    // Check and reserve with no await in between, so two concurrent calls can't both start a run.
+    if (running.has(id) || reserved.has(id)) throw new ToolError(`task ${id} is already running; wait for it or stop it first`);
+    reserved.add(id);
+    let promise: Promise<TaskRecord>;
+    let rec: TaskRecord;
+    try {
+      rec = registry.get(id) ?? adopt(id, "adopted opencode session");
+      if (rec.agent !== READER && !rec.worktree) {
+        throw new ToolError(`task ${id} uses ${rec.agent} without a worktree; only ${READER} runs outside one, so start a new task with isolation: "worktree"`);
+      }
+      await backend.start();
+      await checkAgentAvailable(rec.agent, rec.cwd);
+      delete rec.result;
+      promise = startRun(rec, args.message);
+    } finally {
+      reserved.delete(id);
+    }
     return foreground(rec, promise, args.run_in_background, extra);
   }));
 
@@ -292,6 +315,7 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
     if (rec.status === "queued") {
       // Not started: it would hold the caller until a slot frees, so mark it now; the runner skips it later.
       entry.ac.abort();
+      running.delete(id);
       rec.status = "stopped";
       rec.error = "stopped before it started";
       rec.finishedAt = Date.now();
@@ -306,6 +330,7 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
     description: "List tasks (newest first, with status and worktree) and the agent types agent can use.",
     inputSchema: {},
   }, tool(async () => {
+    registry.prune(); // finished results older than 7 days, also on a long-running server
     const tasks = registry.list();
     const lines = tasks.length
       ? tasks.map((t) => `- ${statusLine(t)} | ${t.agent}${t.model ? ` on ${t.model}` : ""} | ${t.description} | ${new Date(t.createdAt).toISOString()}`)

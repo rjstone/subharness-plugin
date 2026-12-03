@@ -1,5 +1,5 @@
 // A scripted Backend for the tool tests: each prompt finishes after `delayMs` with `steps` step events.
-import type { Backend, BackendEvent, ModelInfo } from "../src/backend.ts";
+import type { Backend, BackendEvent, ModelInfo, PermissionRule } from "../src/backend.ts";
 
 export class FakeBackend implements Backend {
   startError?: Error;
@@ -8,9 +8,11 @@ export class FakeBackend implements Backend {
   reply = "the report";
   partial = "partial answer";
   failWith?: string;
+  /** When set, a turn emits a step this often and never finishes on its own (until interrupted). */
+  stepEveryMs?: number;
   prompts: { id: string; text: string; agent: string; model?: string }[] = [];
   interrupts: string[] = [];
-  sessions: { id: string; cwd: string; title: string }[] = [];
+  sessions: { id: string; cwd: string; title: string; permissions?: PermissionRule[] }[] = [];
   agentList = ["build", "general", "explore", "plan", "subharness-reader", "subharness-editor"];
   modelList: ModelInfo[] = [
     { id: "anthropic/claude-opus-5-5", provider: "anthropic", name: "Claude Opus 5.5", free: false, variants: ["high"] },
@@ -20,6 +22,7 @@ export class FakeBackend implements Backend {
   #n = 0;
   #listeners = new Map<string, Set<(ev: BackendEvent) => void>>();
   #timers = new Map<string, NodeJS.Timeout>();
+  #intervals = new Map<string, NodeJS.Timeout>();
   #replies = new Map<string, string>();
 
   async start(): Promise<void> {
@@ -30,7 +33,7 @@ export class FakeBackend implements Backend {
     this.stopped++;
   }
 
-  async createSession(o: { cwd: string; title: string }): Promise<string> {
+  async createSession(o: { cwd: string; title: string; permissions?: PermissionRule[] }): Promise<string> {
     await this.start();
     const id = `ses_fake${++this.#n}`;
     this.sessions.push({ id, ...o });
@@ -40,6 +43,11 @@ export class FakeBackend implements Backend {
   async prompt(id: string, o: { text: string; agent: string; model?: string }): Promise<void> {
     await this.start();
     this.prompts.push({ id, ...o });
+    if (this.stepEveryMs !== undefined) {
+      const iv = setInterval(() => this.#emit(id, { type: "step" }), this.stepEveryMs);
+      this.#intervals.set(id, iv);
+      return;
+    }
     const t = setTimeout(() => {
       this.#timers.delete(id);
       for (let i = 0; i < this.steps; i++) this.#emit(id, { type: "step" });
@@ -78,6 +86,13 @@ export class FakeBackend implements Backend {
 
   async interrupt(id: string): Promise<void> {
     this.interrupts.push(id);
+    const iv = this.#intervals.get(id);
+    if (iv) {
+      clearInterval(iv);
+      this.#intervals.delete(id);
+      this.#replies.set(id, this.partial);
+      this.#emit(id, { type: "idle" });
+    }
     const t = this.#timers.get(id);
     if (t) {
       clearTimeout(t);

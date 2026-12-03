@@ -318,3 +318,71 @@ test("foreground calls send progress notifications when asked", async () => {
     await t.close();
   }
 });
+
+test("two concurrent send_message calls to one task: one runs, the other is refused", async () => {
+  const t = await setup();
+  try {
+    const first = await t.call("agent", { prompt: "x", description: "x" });
+    const id = taskId(first.text)!;
+    t.backend.delayMs = 300;
+    const [a, b] = await Promise.all([
+      t.call("send_message", { task_id: id, message: "one" }),
+      t.call("send_message", { task_id: id, message: "two" }),
+    ]);
+    const results = [a, b];
+    assert.equal(results.filter((r) => r.isError && /already running/.test(r.text)).length, 1, JSON.stringify(results));
+    assert.equal(results.filter((r) => !r.isError && /status: completed/.test(r.text)).length, 1, JSON.stringify(results));
+    assert.equal(t.backend.prompts.length, 2); // the agent call and one message
+  } finally {
+    await t.close();
+  }
+});
+
+test("the hard timeout stops a task whose events keep coming faster than the guard tick", async () => {
+  const t = await setup({ SUBHARNESS_TIMEOUT: "1", SUBHARNESS_READ_STEPS: "0" });
+  try {
+    t.backend.stepEveryMs = 100;
+    const started = Date.now();
+    const r = await t.call("agent", { prompt: "chatty", description: "chatty" });
+    assert.ok(Date.now() - started < 2500, `took ${Date.now() - started} ms`);
+    assert.match(r.text, /status: stopped/);
+    assert.match(r.text, /timeout/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("isolated sessions are created with the rule that denies paths outside the worktree", async () => {
+  const t = await setup();
+  try {
+    const git = (...a: string[]) => execFileSync("git", ["-C", t.project, ...a], { stdio: "pipe" });
+    git("init", "-q");
+    writeFileSync(join(t.project, "a.txt"), "a\n");
+    git("add", ".");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
+    await t.call("agent", { prompt: "edit", description: "edit", isolation: "worktree", subagent_type: "build", cwd: t.project });
+    await t.call("agent", { prompt: "read", description: "read", cwd: t.project });
+    assert.deepEqual(t.backend.sessions[0].permissions, [{ action: "external_directory", resource: "*", effect: "deny" }]);
+    assert.equal(t.backend.sessions[1].permissions, undefined);
+  } finally {
+    await t.close();
+  }
+});
+
+test("send_message refuses a stored non-reader task without a worktree", async () => {
+  const t = await setup({}, (stateDir) => {
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(join(stateDir, "tasks.json"), JSON.stringify({ tasks: [{
+      id: "ses_bad", description: "tampered", agent: "build", cwd: tmpdir(), mode: "edit",
+      status: "completed", createdAt: Date.now(), counters: { steps: 0, edits: 0, compactions: 0, nudges: 0 },
+    }] }));
+  });
+  try {
+    const r = await t.call("send_message", { task_id: "ses_bad", message: "go" });
+    assert.equal(r.isError, true);
+    assert.match(r.text, /worktree/);
+    assert.equal(t.backend.prompts.length, 0);
+  } finally {
+    await t.close();
+  }
+});

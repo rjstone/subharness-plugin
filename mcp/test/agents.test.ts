@@ -135,6 +135,10 @@ test("editor: edit, write and shell allowed", () => {
   for (const cmd of ["npm test", "ls > f", "touch x"]) assert.equal(evaluate(editor.permissions, "shell", cmd), "allow", cmd);
 });
 
+test("editor: paths outside its directory are denied", () => {
+  assert.equal(evaluate(editor.permissions, "external_directory", "/home/u/repo/*"), "deny");
+});
+
 test("editor prompt: isolated worktree, only the brief, never commits, stays in its directory", () => {
   assert.match(editor.system, /isolated worktree/i);
   assert.match(editor.system, /only what the brief asks/i);

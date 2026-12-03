@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ChildProcess } from "node:child_process";
 import type { Config } from "./config.ts";
-import type { Backend, BackendEvent, ModelInfo } from "./backend.ts";
+import type { Backend, BackendEvent, ModelInfo, PermissionRule } from "./backend.ts";
 import { exited, findExecutable, hasExited, killGroup, killGroupNow, spawnGroup } from "./process.ts";
 import type { SpawnFn } from "./process.ts";
 
@@ -50,6 +50,7 @@ const EVENT_TYPES = [
 const EDIT_TOOLS = new Set(["edit", "write"]);
 const READY_TIMEOUT_MS = 30_000;
 const CATALOG_TIMEOUT_MS = 10_000;
+const MODEL_GRACE_MS = 3_000; // providers appear 0.3 to 3 s after a location first loads (spike)
 const POLL_MS = 200;
 const STDERR_TAIL = 4000;
 
@@ -310,10 +311,10 @@ export class OpencodeBackend implements Backend {
     return p;
   }
 
-  async createSession(o: { cwd: string; title: string }): Promise<string> {
+  async createSession(o: { cwd: string; title: string; permissions?: PermissionRule[] }): Promise<string> {
     await this.ensureLocation(o.cwd);
     const r = await this.api<{ data: { id: string; agent?: string } }>("POST", "/api/session", {
-      title: o.title, location: { directory: o.cwd },
+      title: o.title, location: { directory: o.cwd }, ...(o.permissions?.length ? { permissions: o.permissions } : {}),
     });
     this.sessions.set(r.data.id, { cwd: o.cwd });
     return r.data.id;
@@ -340,7 +341,13 @@ export class OpencodeBackend implements Backend {
     const agents = await this.agentIds(dir);
     if (!agents.includes(agent)) throw new Error(`unknown agent "${agent}"; available: ${agents.join(", ")}`);
     if (!ref) return;
-    const m = (await this.rawModels(dir)).find((x) => x.providerID === ref.providerID && x.id === ref.id);
+    // The catalog loads lazily and may list some providers before others: give a missing model a moment.
+    const find = async () => (await this.rawModels(dir)).find((x) => x.providerID === ref.providerID && x.id === ref.id);
+    let m = await find();
+    for (const deadline = Date.now() + MODEL_GRACE_MS; !m && Date.now() < deadline;) {
+      await sleep(POLL_MS);
+      m = await find();
+    }
     if (!m) throw new Error(`unknown model "${ref.providerID}/${ref.id}"; list the models opencode can use with the models tool`);
     const variants = (m.variants ?? []).map((v) => v.id);
     if (ref.variant && !variants.includes(ref.variant)) {

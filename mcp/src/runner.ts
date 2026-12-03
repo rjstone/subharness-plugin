@@ -74,22 +74,23 @@ export async function runTask(deps: RunDeps, rec: TaskRecord, text: string, sign
   let providerError: string | undefined;
   let pendingNudge: string | undefined;
 
+  // One timer for the whole run wakes the loop when no event comes; the time guards are checked on every
+  // pass, so a stream of events that never pauses cannot starve them.
+  let wake!: (v: "tick") => void;
+  let tick = new Promise<"tick">((resolve) => { wake = resolve; });
+  const interval = setInterval(() => wake("tick"), tickMs);
+  interval.unref();
   try {
     await backend.prompt(rec.id, { text, agent: rec.agent, model: rec.model });
     while (!outcome) {
-      let timer: NodeJS.Timeout | undefined;
-      const tick = new Promise<"tick">((resolve) => { timer = setTimeout(() => resolve("tick"), tickMs); timer.unref(); });
       const r = await Promise.race([next, tick, aborted]);
-      clearTimeout(timer);
       if (r === "abort") {
         await interrupt();
         outcome = { status: "stopped", error: "stopped by the caller" };
-      } else if (r === "tick") {
-        const v = monitor.checkTime(now());
-        if (v.kind === "stop") {
-          await interrupt();
-          outcome = { status: "stopped", error: `stopped by the run guard: ${v.reason}` };
-        }
+        break;
+      }
+      if (r === "tick") {
+        tick = new Promise<"tick">((resolve) => { wake = resolve; });
       } else if (r.done) {
         outcome = { status: "failed", error: "the opencode event stream ended before the task finished" };
       } else {
@@ -122,10 +123,18 @@ export async function runTask(deps: RunDeps, rec: TaskRecord, text: string, sign
           saveSoon();
         }
       }
+      if (!outcome) {
+        const t = monitor.checkTime(now());
+        if (t.kind === "stop") {
+          await interrupt();
+          outcome = { status: "stopped", error: `stopped by the run guard: ${t.reason}` };
+        }
+      }
     }
   } catch (e) {
     outcome = { status: "failed", error: message(e) };
   } finally {
+    clearInterval(interval);
     ac.abort();
   }
 

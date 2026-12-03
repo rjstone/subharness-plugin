@@ -36701,6 +36701,7 @@ var READER_SHELL_DENY = [
 var deny = (action, resource = "*") => ({ action, resource, effect: "deny" });
 var allow = (action, resource = "*") => ({ action, resource, effect: "allow" });
 var ENV_FILES = [deny("read", "*.env"), deny("read", "*.env.*"), allow("read", "*.env.example")];
+var CONFINE_TO_DIRECTORY = Object.freeze([deny("external_directory")]);
 var READER_SYSTEM = [
   "You are a read-only research subagent. You cannot change anything: editing and writing files are",
   "disabled, and the shell runs only these read-only commands: " + READ_ONLY_COMMANDS.map((c) => c.replace(/ \*$/, "")).join(", ") + ".",
@@ -36744,7 +36745,7 @@ function pluginAgents() {
       description: "Editing subagent: changes files in an isolated worktree, never commits",
       mode: "subagent",
       system: EDITOR_SYSTEM,
-      permissions: [allow("edit"), allow("write"), allow("shell"), ...ENV_FILES]
+      permissions: [allow("edit"), allow("write"), allow("shell"), ...ENV_FILES, ...CONFINE_TO_DIRECTORY]
     }
   };
 }
@@ -36959,6 +36960,7 @@ var EVENT_TYPES = [
 var EDIT_TOOLS = /* @__PURE__ */ new Set(["edit", "write"]);
 var READY_TIMEOUT_MS = 3e4;
 var CATALOG_TIMEOUT_MS = 1e4;
+var MODEL_GRACE_MS = 3e3;
 var POLL_MS = 200;
 var STDERR_TAIL = 4e3;
 var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -37216,7 +37218,8 @@ var OpencodeBackend = class {
     await this.ensureLocation(o.cwd);
     const r = await this.api("POST", "/api/session", {
       title: o.title,
-      location: { directory: o.cwd }
+      location: { directory: o.cwd },
+      ...o.permissions?.length ? { permissions: o.permissions } : {}
     });
     this.sessions.set(r.data.id, { cwd: o.cwd });
     return r.data.id;
@@ -37240,7 +37243,12 @@ var OpencodeBackend = class {
     const agents = await this.agentIds(dir);
     if (!agents.includes(agent)) throw new Error(`unknown agent "${agent}"; available: ${agents.join(", ")}`);
     if (!ref) return;
-    const m = (await this.rawModels(dir)).find((x) => x.providerID === ref.providerID && x.id === ref.id);
+    const find = async () => (await this.rawModels(dir)).find((x) => x.providerID === ref.providerID && x.id === ref.id);
+    let m = await find();
+    for (const deadline = Date.now() + MODEL_GRACE_MS; !m && Date.now() < deadline; ) {
+      await sleep(POLL_MS);
+      m = await find();
+    }
     if (!m) throw new Error(`unknown model "${ref.providerID}/${ref.id}"; list the models opencode can use with the models tool`);
     const variants = (m.variants ?? []).map((v) => v.id);
     if (ref.variant && !variants.includes(ref.variant)) {
@@ -37699,25 +37707,25 @@ async function runTask(deps, rec, text2, signal) {
   let outcome;
   let providerError;
   let pendingNudge;
+  let wake;
+  let tick = new Promise((resolve) => {
+    wake = resolve;
+  });
+  const interval = setInterval(() => wake("tick"), tickMs);
+  interval.unref();
   try {
     await backend.prompt(rec.id, { text: text2, agent: rec.agent, model: rec.model });
     while (!outcome) {
-      let timer;
-      const tick = new Promise((resolve) => {
-        timer = setTimeout(() => resolve("tick"), tickMs);
-        timer.unref();
-      });
       const r = await Promise.race([next, tick, aborted2]);
-      clearTimeout(timer);
       if (r === "abort") {
         await interrupt();
         outcome = { status: "stopped", error: "stopped by the caller" };
-      } else if (r === "tick") {
-        const v = monitor.checkTime(now());
-        if (v.kind === "stop") {
-          await interrupt();
-          outcome = { status: "stopped", error: `stopped by the run guard: ${v.reason}` };
-        }
+        break;
+      }
+      if (r === "tick") {
+        tick = new Promise((resolve) => {
+          wake = resolve;
+        });
       } else if (r.done) {
         outcome = { status: "failed", error: "the opencode event stream ended before the task finished" };
       } else {
@@ -37750,10 +37758,18 @@ async function runTask(deps, rec, text2, signal) {
           saveSoon();
         }
       }
+      if (!outcome) {
+        const t = monitor.checkTime(now());
+        if (t.kind === "stop") {
+          await interrupt();
+          outcome = { status: "stopped", error: `stopped by the run guard: ${t.reason}` };
+        }
+      }
     }
   } catch (e) {
     outcome = { status: "failed", error: message(e) };
   } finally {
+    clearInterval(interval);
     ac.abort();
   }
   sync();
@@ -37788,6 +37804,7 @@ var READER = "subharness-reader";
 var EDITOR = "subharness-editor";
 var PLUGIN_AGENTS = [READER, EDITOR];
 var TASK_ID = /^[A-Za-z0-9_-]+$/;
+var MODEL_GRACE_MS2 = 3e3;
 var BACKGROUND_TEXT = "Moved to the background; call wait with this task_id.";
 var ToolError = class extends Error {
 };
@@ -37820,11 +37837,12 @@ function registerTools(server2, deps) {
   const { cfg, backend, registry: registry2, limiter } = deps;
   const progressMs = deps.progressMs ?? 1e4;
   const running = /* @__PURE__ */ new Map();
+  const reserved = /* @__PURE__ */ new Set();
   const startRun = (rec, prompt) => {
     const ac = new AbortController();
     rec.status = "queued";
     registry2.upsert(rec);
-    const promise2 = limiter.run(() => runTask({ cfg, backend, registry: registry2 }, rec, prompt, ac.signal)).catch((e) => {
+    const promise2 = limiter.run(() => ac.signal.aborted ? Promise.resolve(rec) : runTask({ cfg, backend, registry: registry2 }, rec, prompt, ac.signal)).catch((e) => {
       rec.status = "failed";
       rec.error = e instanceof Error ? e.message : String(e);
       rec.finishedAt = Date.now();
@@ -37879,9 +37897,9 @@ ${statusLine(rec)}`);
       return [];
     }
   };
-  const checkAgentAvailable = async (agent) => {
+  const checkAgentAvailable = async (agent, dir) => {
     if (cfg.server.kind === "private" || !PLUGIN_AGENTS.includes(agent)) return;
-    const available = await backend.agents();
+    const available = await backend.agents(dir);
     if (available.includes(agent)) return;
     throw new ToolError(
       `the ${agent} agent is not defined on this opencode server (SUBHARNESS_SERVER=${cfg.server.kind === "url" ? cfg.server.url : "shared"}). Read-only enforcement needs it: use private mode (SUBHARNESS_SERVER=private), or define ${PLUGIN_AGENTS.join(" and ")} in your opencode config.`
@@ -37935,11 +37953,15 @@ ${statusLine(rec)}`);
       throw new ToolError(`isolation: "worktree" needs a git work tree, and ${dir} is not inside one; run read-only (no isolation) or pick a git repository as cwd`);
     }
     await backend.start();
-    await checkAgentAvailable(agent);
+    await checkAgentAvailable(agent, dir);
     const mode = agent === READER ? "read" : "edit";
     let model;
     if (args.model !== void 0) {
-      const r = resolveModel(args.model, await backend.models(), cfg.preferredProviders);
+      let r = resolveModel(args.model, await backend.models(dir), cfg.preferredProviders);
+      for (const deadline = Date.now() + MODEL_GRACE_MS2; "none" in r && Date.now() < deadline; ) {
+        await new Promise((res) => setTimeout(res, 200));
+        r = resolveModel(args.model, await backend.models(dir), cfg.preferredProviders);
+      }
       if ("candidates" in r) throw new ToolError(`model "${args.model}" is ambiguous; pick one of: ${r.candidates.join(", ")}`);
       if ("none" in r) throw new ToolError(`no model matches "${args.model}"; list the available ones with the models tool`);
       model = r.id;
@@ -37949,7 +37971,11 @@ ${statusLine(rec)}`);
     let worktree;
     if (args.isolation) worktree = await createWorktree(dir, cfg.stateDir, `w${randomBytes2(6).toString("hex")}`);
     const sessionCwd = worktree?.path ?? dir;
-    const id = await backend.createSession({ cwd: sessionCwd, title: args.description });
+    const id = await backend.createSession({
+      cwd: sessionCwd,
+      title: args.description,
+      ...worktree ? { permissions: [...CONFINE_TO_DIRECTORY] } : {}
+    });
     if (!TASK_ID.test(id)) throw new ToolError(`opencode returned an unusable session id "${id}"`);
     const rec = {
       id,
@@ -37976,12 +38002,22 @@ ${statusLine(rec)}`);
     }
   }, tool(async (args, extra) => {
     const id = checkId(args.task_id);
-    if (running.has(id)) throw new ToolError(`task ${id} is still ${registry2.get(id)?.status ?? "running"}; wait for it or stop it first`);
-    const rec = registry2.get(id) ?? adopt(id, "adopted opencode session");
-    await backend.start();
-    await checkAgentAvailable(rec.agent);
-    delete rec.result;
-    const promise2 = startRun(rec, args.message);
+    if (running.has(id) || reserved.has(id)) throw new ToolError(`task ${id} is already running; wait for it or stop it first`);
+    reserved.add(id);
+    let promise2;
+    let rec;
+    try {
+      rec = registry2.get(id) ?? adopt(id, "adopted opencode session");
+      if (rec.agent !== READER && !rec.worktree) {
+        throw new ToolError(`task ${id} uses ${rec.agent} without a worktree; only ${READER} runs outside one, so start a new task with isolation: "worktree"`);
+      }
+      await backend.start();
+      await checkAgentAvailable(rec.agent, rec.cwd);
+      delete rec.result;
+      promise2 = startRun(rec, args.message);
+    } finally {
+      reserved.delete(id);
+    }
     return foreground(rec, promise2, args.run_in_background, extra);
   }));
   server2.registerTool("wait", {
@@ -38034,6 +38070,7 @@ ${report(rec)}`);
     }
     if (rec.status === "queued") {
       entry.ac.abort();
+      running.delete(id);
       rec.status = "stopped";
       rec.error = "stopped before it started";
       rec.finishedAt = Date.now();
@@ -38047,6 +38084,7 @@ ${report(rec)}`);
     description: "List tasks (newest first, with status and worktree) and the agent types agent can use.",
     inputSchema: {}
   }, tool(async () => {
+    registry2.prune();
     const tasks = registry2.list();
     const lines = tasks.length ? tasks.map((t) => `- ${statusLine(t)} | ${t.agent}${t.model ? ` on ${t.model}` : ""} | ${t.description} | ${new Date(t.createdAt).toISOString()}`) : ["No tasks."];
     let agents = [...PLUGIN_AGENTS];

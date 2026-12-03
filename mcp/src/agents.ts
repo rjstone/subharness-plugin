@@ -65,6 +65,13 @@ const allow = (action: string, resource = "*"): Rule => ({ action, resource, eff
  */
 const ENV_FILES: Rule[] = [deny("read", "*.env"), deny("read", "*.env.*"), allow("read", "*.env.example")];
 
+/**
+ * Keeps an agent inside its session directory (the worktree): opencode 2.4.4 checks the `external_directory`
+ * permission before a tool touches a path outside the session's directory (read, edit, write, glob, grep, and
+ * the directories a shell command names). Denied outright, since nobody can answer an `ask`.
+ */
+export const CONFINE_TO_DIRECTORY: readonly Rule[] = Object.freeze([deny("external_directory")]);
+
 const READER_SYSTEM = [
   "You are a read-only research subagent. You cannot change anything: editing and writing files are",
   "disabled, and the shell runs only these read-only commands: " + READ_ONLY_COMMANDS.map((c) => c.replace(/ \*$/, "")).join(", ") + ".",
@@ -107,7 +114,7 @@ export function pluginAgents(): Record<"subharness-reader" | "subharness-editor"
       description: "Editing subagent: changes files in an isolated worktree, never commits",
       mode: "subagent",
       system: EDITOR_SYSTEM,
-      permissions: [allow("edit"), allow("write"), allow("shell"), ...ENV_FILES],
+      permissions: [allow("edit"), allow("write"), allow("shell"), ...ENV_FILES, ...CONFINE_TO_DIRECTORY],
     },
   };
 }
