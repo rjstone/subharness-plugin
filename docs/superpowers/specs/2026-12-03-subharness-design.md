@@ -33,7 +33,14 @@ sub-harnesses can be added, but adds none in v1.
   deliver completion notices to the model.
 - Read-only by default; editing opt-in, isolated in a git worktree.
 - Any model opencode lists, including free ones, chosen per call or by default.
-- Installs into every harness the template supports, from one repo.
+- Installs into every harness the template supports, from one repo, eventually. v1 targets
+  **Claude Code only** (the user, 2026-12-03): every other harness is switched off in
+  `plugin.config.json` until it has been tested. The order in which to turn them on comes from
+  the harness research (see "Later").
+
+v1 is done when the plugin, installed in Claude Code, can start read-only and worktree
+subagents on an opencode model (including a free one), run them in the foreground and the
+background, resume, wait for and stop them, and the checks in `scripts/ci.sh` pass.
 
 ## Non-goals (v1)
 
@@ -158,8 +165,11 @@ returns the task id, so a host timeout never loses work.
 ### Permissions
 
 - **Read-only (default):** the subagent runs a plugin-supplied opencode agent whose opencode
-  permissions deny edits, writes and shell commands that change things. Enforcement is by
-  opencode, not by prompt text.
+  permissions deny edits and writes, and allow the shell only for an **allowlist** of
+  read-only commands (e.g. `grep`, `rg`, `ls`, `cat`, `head`, `find`, `git log/diff/show/status`);
+  every other command is denied (the user, 2026-12-03). Enforcement is by opencode, not by
+  prompt text. A test confirms that a denied command (e.g. a write via the shell) is actually
+  blocked. The exact list is the builder's call; when in doubt, leave a command out.
 - **Editing (opt-in):** only with `isolation: "worktree"`. The server creates a git worktree
   from the project's current HEAD, runs a plugin-supplied editing agent there, and keeps the
   worktree for the host to review, merge or discard. The result reports the worktree path,
@@ -202,6 +212,12 @@ a per-user state folder (XDG state dir on Linux and macOS, `%LOCALAPPDATA%` on W
 code, not in `servers.json`.]
 
 ### Packaging and release
+
+**v0.1 launches the local bundle** (`node {root}/mcp/dist/server.js`) (the user,
+2026-12-03): there is no npm account yet and the package name isn't final (`subharness-mcp`
+is the favourite if it is free). Switching the default to `npx` is a later step, once the
+package is published. Everything below about npm describes that target state; the builder
+should keep the package layout ready for it but not build the publish job in v0.1.
 
 - Server source in `mcp/`, with its own `package.json` (name `subharness-mcp`, or a scoped
   name if taken), a `bin` entry with a Node shebang, bundled to `mcp/dist/server.js` with all
