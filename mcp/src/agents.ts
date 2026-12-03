@@ -6,58 +6,74 @@
 interface Rule { action: string; resource: string; effect: "allow" | "deny" }
 
 /**
- * Shell commands the read-only agent may run. A trailing " *" also matches the bare command. A trailing
- * `*` alone lets redirects through (spike Q6), so READER_SHELL_DENY is placed after these allows.
+ * Shell commands the read-only agent may run, with or without arguments (a trailing " *" also matches the
+ * bare command). None of them writes or runs a program unless an option says so; READER_SHELL_DENY, placed
+ * after these allows (last match wins), denies those options and every way to spell them indirectly.
+ * Searching goes through opencode's own glob and grep tools, not find/grep/rg.
  */
 export const READ_ONLY_COMMANDS: readonly string[] = Object.freeze([
-  "grep *",
-  "rg *",
   "ls *",
   "cat *",
   "head *",
   "tail *",
   "wc *",
-  "find *",
+  "pwd *",
+  "git status *",
   "git log *",
   "git diff *",
   "git show *",
-  "git status *",
 ]);
 
-/** Shell metacharacters that write (redirects) or chain/substitute commands. */
-const SHELL_METACHARACTERS = [">", "<", ";", "&", "|", "$(", "`", "\n"];
-
-/** Options of allowed commands that write files or run other programs. */
-const DANGEROUS_OPTIONS = [
-  "find *-exec*", // -exec and -execdir
-  "find *-delete*",
-  "find *-fprint*", // -fprint, -fprint0, -fprintf
-  "find *-fls*",
-  "find *-ok*", // -ok and -okdir
-  "git -c*", // git -c key=value <cmd> (e.g. core.pager)
-  "git * -c*",
-  "git *--output*",
-  "git * -o*",
-  "git *--ext-diff*", // runs diff.external from the repo config
-  "rg *--pre*", // rg --pre <program> runs it on every file
+/**
+ * opencode 2.4.4 matches a rule against the raw text of each command part, before the shell removes quotes
+ * or expands anything (spike Q6, task-6 review), with this glob: both texts have every `\` replaced by `/`
+ * first; `*` = any characters, `?` = one character, no escape for either; a trailing " *" is optional.
+ * So characters that let a word be spelled indirectly are denied outright, except three that no rule can
+ * name: `\` (seen as `/`; handled below), and `*` and `?` (only glob-expand to names that already exist,
+ * see the comment on GIT_OPTION_PREFIXES).
+ */
+const DENIED_CHARACTERS = [
+  ">", "<", ";", "&", "|", "\n", // redirect, chain
+  "'", "\"", "$", "`", "{", "}", "[", "~", "=", // quoting, expansion, substitution, brace/tilde expansion, option values
 ];
 
-const READER_SHELL_DENY: readonly string[] = [...SHELL_METACHARACTERS.map((m) => `*${m}*`), ...DANGEROUS_OPTIONS];
+/**
+ * git options that write files (--output), run programs (--ext-diff, --textconv, -c core.pager=..., --exec-path,
+ * --paginate), read outside the repo (--no-index, -C) or take an order file (-O). git accepts any unambiguous
+ * prefix of a long option, so deny by prefix. A word whose dashes are escaped with `\` shows up with a `/`
+ * (`-\-output` is `-/-output`), so words starting `/-`, `-/` or `--/` are denied too.
+ * Not covered, on purpose: a repo whose own config runs programs (core.fsmonitor, diff.external) or that ships
+ * files named like options for `*` to expand into: reading a hostile repo is a trust decision, like opening it.
+ */
+const GIT_OPTION_PREFIXES = ["--o", "--e", "--no-i", "--n/", "--no/", "--no-/", "--t", "--p", "-c", "-C", "-O", "/-", "-/", "--/"];
+
+/** Options of other allowed commands that never return (tail follows the file until the turn times out). */
+const OTHER_OPTION_PREFIXES: [string, string][] = [["tail", "-f"], ["tail", "-F"], ["tail", "--f"]];
+
+/** `<cmd> <prefix>...` as the first argument or any later one. */
+const argument = (cmd: string, prefix: string) => [`${cmd} ${prefix}*`, `${cmd} * ${prefix}*`];
+
+const READER_SHELL_DENY: readonly string[] = [
+  ...DENIED_CHARACTERS.map((c) => `*${c}*`),
+  ...GIT_OPTION_PREFIXES.flatMap((p) => argument("git", p)),
+  ...OTHER_OPTION_PREFIXES.flatMap(([c, p]) => argument(c, p)),
+];
 
 const deny = (action: string, resource = "*"): Rule => ({ action, resource, effect: "deny" });
 const allow = (action: string, resource = "*"): Rule => ({ action, resource, effect: "allow" });
 
 /**
- * opencode's defaults `ask` before reading .env files; nobody answers a subagent's question, so decide
- * here: secrets stay unread, the example file is fine.
+ * opencode's defaults `ask` before the read tool opens a .env file; nobody answers a subagent's question, so
+ * decide here. This only keeps the read tool from hanging: the reader's `cat .env` still works.
  */
 const ENV_FILES: Rule[] = [deny("read", "*.env"), deny("read", "*.env.*"), allow("read", "*.env.example")];
 
 const READER_SYSTEM = [
   "You are a read-only research subagent. You cannot change anything: editing and writing files are",
   "disabled, and the shell runs only these read-only commands: " + READ_ONLY_COMMANDS.map((c) => c.replace(/ \*$/, "")).join(", ") + ".",
-  "Redirects, pipes into other programs, command chaining and anything else are refused.",
-  "Prefer the read, glob and grep tools. Read each relevant whole file once instead of in small pieces,",
+  "Use plain words as arguments: quotes, backslashes, `$`, `=`, `~`, braces, brackets, redirects and",
+  "command chaining are refused, and so are git options that write files or run programs.",
+  "Use the read, glob and grep tools to find and read files. Read each relevant whole file once instead of in small pieces,",
   "and do not read the same file again. Answer as soon as you can answer the brief, concisely, citing",
   "file paths and line numbers.",
 ].join("\n");
@@ -85,6 +101,8 @@ export function pluginAgents(): Record<"subharness-reader" | "subharness-editor"
         deny("write"),
         deny("execute"), // JS sandbox that can call other tools
         deny("subagent"), // another agent could have write access
+        deny("webfetch"), // no sending what it read anywhere
+        deny("websearch"),
         ...ENV_FILES,
       ],
     },

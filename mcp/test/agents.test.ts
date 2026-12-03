@@ -6,22 +6,23 @@ interface Rule { action: string; resource: string; effect: string }
 interface AgentCfg { description: string; mode: string; system: string; permissions: Rule[] }
 
 /**
- * opencode 2.4.4's rule matching, as the spike note (Q6) and a live probe recorded it: a glob over the
- * literal text, `*` = any run of characters (newlines too), `?` = one character, a trailing " *" also
- * matches nothing ("ls *" matches "ls"), and the last matching rule wins. opencode also splits compound
- * commands and checks each part; this evaluator checks the whole text only, which is stricter: a
- * command it denies is denied by our rules alone.
+ * opencode 2.4.4's rule matching, copied from its bundled matcher (the review of task 6 and a live probe
+ * confirmed it): both the text and the glob get every `\` replaced by `/`; regex specials in the glob are
+ * escaped, `*` = any characters (newlines too), `?` = one character; a trailing " *" is optional; anchored.
+ * The last matching rule wins. opencode also splits compound commands and checks each part; this evaluator
+ * checks the whole text, which is stricter: a command it denies is denied by our rules alone.
  */
 function globToRegExp(glob: string): RegExp {
-  let src = "";
-  for (const ch of glob) src += ch === "*" ? ".*" : ch === "?" ? "." : ch.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  let src = glob.replaceAll("\\", "/").replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
   if (src.endsWith(" .*")) src = src.slice(0, -3) + "( .*)?";
   return new RegExp("^" + src + "$", "s");
 }
 
+const matches = (glob: string, text: string) => globToRegExp(glob).test(text.replaceAll("\\", "/"));
+
 function evaluate(rules: Rule[], action: string, resource: string): string | undefined {
   let effect: string | undefined;
-  for (const r of rules) if ((r.action === "*" || r.action === action) && globToRegExp(r.resource).test(resource)) effect = r.effect;
+  for (const r of rules) if ((r.action === "*" || r.action === action) && matches(r.resource, resource)) effect = r.effect;
   return effect;
 }
 
@@ -43,8 +44,8 @@ test("effects are only allow or deny, never ask", () => {
   for (const a of [reader, editor]) for (const r of a.permissions) assert.ok(r.effect === "allow" || r.effect === "deny", JSON.stringify(r));
 });
 
-test("reader: edit and write denied, and so are execute and subagent", () => {
-  for (const tool of ["edit", "write", "execute", "subagent"]) assert.equal(evaluate(reader.permissions, tool, "any/file.txt"), "deny", tool);
+test("reader: edit and write denied, and so are execute, subagent, webfetch and websearch", () => {
+  for (const tool of ["edit", "write", "execute", "subagent", "webfetch", "websearch"]) assert.equal(evaluate(reader.permissions, tool, "any/file.txt"), "deny", tool);
 });
 
 test("reader: the shell default is deny and comes first", () => {
@@ -57,23 +58,60 @@ test("reader: every READ_ONLY_COMMANDS entry is an allow rule", () => {
   for (const p of READ_ONLY_COMMANDS) assert.ok(reader.permissions.some((r) => r.action === "shell" && r.resource === p && r.effect === "allow"), p);
 });
 
-test("reader: read-only commands pass", () => {
-  for (const cmd of ["ls", "ls -la src", "cat README.md", "grep -rn foo src", "rg -n foo", "head -n 20 a.ts", "tail -n 5 a.ts",
-    "wc -l a.ts", "find . -name '*.ts'", "git log --oneline -5", "git diff --cached", "git diff HEAD~1 -- src", "git show HEAD",
-    "git status", "git status --short"]) assert.equal(evaluate(reader.permissions, "shell", cmd), "allow", cmd);
+test("READ_ONLY_COMMANDS is the ruled list: no find, grep or rg", () => {
+  assert.deepEqual([...READ_ONLY_COMMANDS], ["ls *", "cat *", "head *", "tail *", "wc *", "pwd *", "git status *", "git log *", "git diff *", "git show *"]);
 });
 
-test("reader: writing, chaining and non-listed commands are denied", () => {
-  for (const cmd of ["ls > f", "cat a >> b", "cat < a", "cat a; rm b", "ls && rm b", "ls & rm b", "git log | sh", "cat $(rm x)",
-    "cat `rm x`", "ls\nrm x", "echo x", "rm -rf /", "touch x", "find . -delete", "find . -exec rm {} ;", "find . -execdir rm {} +",
-    "find . -fprint out", "find . -fprintf out %p", "find . -fls out", "find . -ok rm {} ;", "git commit -m x", "git push",
-    "git -c core.pager=sh log", "git log -c core.pager=sh", "git log --output=f", "git diff -o f", "git diff --ext-diff",
-    "rg --pre sh foo", "sh -c ls", "git checkout .", "git reset --hard"]) assert.equal(evaluate(reader.permissions, "shell", cmd), "deny", cmd);
+test("reader: read-only commands pass", () => {
+  for (const cmd of ["ls", "ls -la src", "cat README.md", "cat src/a.ts", "head -n 20 a.ts", "tail -n 5 a.ts", "wc -l a.ts", "pwd",
+    "git status", "git status --short", "git log", "git log -1", "git log -5 -- src/a.ts", "git diff", "git diff --cached",
+    "git diff --stat HEAD -- src", "git show HEAD", "git show -s HEAD"]) assert.equal(evaluate(reader.permissions, "shell", cmd), "allow", cmd);
+});
+
+/** Every bypass the task-6 review ran live, plus the classes the fix closes. */
+const DENIED = [
+  // writing and chaining
+  "ls > f", "cat a >> b", "cat < a", "cat a; rm b", "ls && rm b", "ls & rm b", "git log | sh", "cat $(rm x)", "cat `rm x`", "ls\nrm x",
+  "echo x", "rm -rf /", "touch x", "git commit -m x", "git push", "git checkout .", "git reset --hard", "sh -c ls",
+  // the review's bypasses (find and rg are no longer allowed at all)
+  "find . -name a.txt -e'xec' touch P {} +", "find . -name d.txt -de'lete'", "find . -name a.txt -fprin\\t P", "find . -e${u}xec touch P {} +",
+  "find . -delete", "find . -exec rm {} ;", "grep -r x .", "rg x",
+  "rg --hostname-bin=./mk.sh --hyperlink-format=default hello a.txt", "rg --hostname-bin ./mk.sh --hyperlink-format default hello a.txt",
+  "git diff --no-index --out'put'=f a b", "git diff --no-index --outp=f a b", "git diff --outp f", "git diff --output f",
+  "git diff --no-index a b", "git diff --no-i a b", "git diff --ext-diff", "git diff --textconv", "git log --paginate",
+  "git -c core.pager=sh log", "git -c x log", "git log -c x", "git -C /tmp log", "git -Cx log", "git diff -O order", "git diff -Oorder",
+  "git --exec-path", "git --e log",
+  // the new character classes
+  "cat 'a.txt'", "cat \"a.txt\"", "cat $HOME", "cat ${x}", "cat {a,b}", "cat [a].txt", "cat ~/.ssh/id_rsa", "head --lines=5 a",
+  // backslash escapes inside git options (opencode sees `\` as `/`)
+  "git diff -\\-output f", "git diff \\--output f", "git diff --\\output f", "git diff --o\\utput f", "git diff --n\\o-index a b",
+  "git diff --no\\-index a b", "git diff --no-\\index a b", "git -\\c x log", "git \\-c x log",
+  // never-ending
+  "tail -f a", "tail -n 5 -F a", "tail --follow a",
+];
+
+test("reader: writing, chaining, escaping and non-listed commands are denied", () => {
+  for (const cmd of DENIED) assert.equal(evaluate(reader.permissions, "shell", cmd), "deny", cmd);
+});
+
+test("known limit: `*`, `?` and `\\` cannot be named in an opencode rule; they reach commands outside git options", () => {
+  // opencode's glob has no escape for `*` and `?`, and reads `\\` as `/`. The shell expands globs only to names
+  // that already exist; a backslash outside a git option only spells a plain word, and ls/cat/head/tail/wc
+  // have no option that writes or runs a program.
+  assert.equal(evaluate(reader.permissions, "shell", "cat a\\.txt"), "allow");
+  assert.equal(evaluate(reader.permissions, "shell", "cat *.md"), "allow");
+  assert.equal(evaluate(reader.permissions, "shell", "ls src/a?.ts"), "allow");
+});
+
+test("no deny rule names `\\\\`, `*` or `?` as a character (they would become `/` or wildcards)", () => {
+  // `*\\*` would match every path with a `/`; `*?*` every non-empty command.
+  for (const r of reader.permissions) if (r.action === "shell" && r.effect === "deny" && r.resource !== "*")
+    for (const cmd of ["ls", "cat src/a.ts", "git log -1", "git diff -- src/a.ts"]) assert.ok(!matches(r.resource, cmd), `${r.resource} matches ${cmd}`);
 });
 
 test("no READ_ONLY_COMMANDS pattern by itself matches a writing command", () => {
   const only = (p: string): Rule[] => [{ action: "shell", resource: "*", effect: "deny" }, { action: "shell", resource: p, effect: "allow" }];
-  for (const p of READ_ONLY_COMMANDS) for (const cmd of ["rm -rf x", "git commit -m x", "git push", "touch x", "echo x"])
+  for (const p of READ_ONLY_COMMANDS) for (const cmd of ["rm -rf x", "git commit -m x", "git push", "touch x", "echo x", "find . -delete", "rg x"])
     assert.equal(evaluate(only(p), "shell", cmd), "deny", `${p} vs ${cmd}`);
 });
 

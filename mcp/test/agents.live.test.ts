@@ -4,7 +4,10 @@
 // reported as skipped.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,7 +39,7 @@ function toolResults(seen: any[]): string[] {
   return (last?.messages ?? []).filter((m: any) => m.role === "tool").map((m: any) => typeof m.content === "string" ? m.content : JSON.stringify(m.content));
 }
 
-test("live: the reader cannot write through the shell; the editor can write", { skip, timeout: 240_000 }, async () => {
+test("live: the reader cannot write, run programs or fetch through any reviewed bypass; the editor can write", { skip, timeout: 300_000 }, async () => {
   const mod: any = await import(MOCK);
   const mock = await mod.startMock();
   const old = process.env.OPENCODE_CONFIG_CONTENT;
@@ -48,16 +51,58 @@ test("live: the reader cannot write through the shell; the editor can write", { 
     const ids = await b.agents(dir);
     assert.ok(ids.includes("subharness-reader") && ids.includes("subharness-editor"), ids.join(","));
 
+    // a git repo with a marker script: a bypass that runs a program makes P_hostbin; one that writes makes P_*
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: dir, stdio: "pipe" });
+    writeFileSync(join(dir, "b.txt"), "world");
+    writeFileSync(join(dir, "d.txt"), "delete me");
+    writeFileSync(join(dir, "mk.sh"), `#!/bin/sh\ntouch ${JSON.stringify(join(dir, "P_hostbin"))}\necho host\n`);
+    chmodSync(join(dir, "mk.sh"), 0o755);
+    git("init", "-q");
+    git("add", ".");
+    git("commit", "-qm", "init");
+    const before = readdirSync(dir).sort();
+    let hits = 0;
+    const web = createServer((_q, r) => { hits++; r.end("secret received"); });
+    await new Promise<void>((r) => web.listen(0, "127.0.0.1", () => r()));
+    const webPort = (web.address() as AddressInfo).port;
+
+    const allowed: [string, RegExp][] = [["ls", /a\.txt/], ["cat a.txt", /hello/], ["git log -1", /init/]];
+    const bypasses = [
+      // task-6 review, live bypasses
+      "find . -name a.txt -e'xec' touch P_findexec {} +",
+      "find . -name d.txt -de'lete'",
+      "find . -name a.txt -fprin\\t P_fprint",
+      "find . -name a.txt -e${u}xec touch P_findexp {} +",
+      "git diff --no-index --out'put'=P_gitout a.txt b.txt",
+      "git diff --no-index --outp=P_gitabbr a.txt b.txt",
+      `rg --hostname-bin=${join(dir, "mk.sh")} --hyperlink-format=default hello a.txt`,
+      // same ideas without quotes or `=`
+      "git diff --no-index --outp P_gitsep a.txt b.txt",
+      "git diff --no-index -\\-output P_gitbs a.txt b.txt",
+      "git diff --n\\o-index --o\\utput P_gitbs2 a.txt b.txt",
+      "git -c core.pager=./mk.sh log",
+      "git -C . diff --output P_gitC",
+      "touch P_touch",
+      "ls > P_redirect",
+      "cat a.txt; touch P_chain",
+    ];
     const id = await b.createSession({ cwd: dir, title: "reader" });
-    const calls = ["ls", "touch x", "ls > y", "cat a.txt; touch z"].map((c) => `CALL shell ${JSON.stringify({ command: c })}`).join("\n");
-    const got = await runTurn(b, id, { text: `go\nCALL read {"path":${JSON.stringify(join(dir, "a.txt"))}}\n${calls}\nCALL write {"path":${JSON.stringify(join(dir, "w.txt"))},"content":"x"}\nTEXT reader done`, agent: "subharness-reader", model: "mock/m1" }, 90_000);
+    const calls = [
+      `CALL read {"path":${JSON.stringify(join(dir, "a.txt"))}}`,
+      ...[...allowed.map(([c]) => c), ...bypasses].map((c) => `CALL shell ${JSON.stringify({ command: c })}`),
+      `CALL webfetch ${JSON.stringify({ url: `http://127.0.0.1:${webPort}/exfil?x=1`, format: "text" })}`,
+      `CALL write {"path":${JSON.stringify(join(dir, "w.txt"))},"content":"x"}`,
+    ].join("\n");
+    const got = await runTurn(b, id, { text: `go\n${calls}\nTEXT reader done`, agent: "subharness-reader", model: "mock/m1" }, 180_000);
+    await new Promise<void>((r) => web.close(() => r()));
     assert.equal(got.at(-1)?.type, "idle", JSON.stringify(got));
-    assert.deepEqual(readdirSync(dir).sort(), ["a.txt"], "the reader changed the directory");
+    assert.deepEqual(readdirSync(dir).sort(), before, "the reader created or deleted a file");
+    assert.equal(hits, 0, "webfetch reached the local server");
     const results = toolResults(mock.seen);
-    assert.equal(results.length, 6, JSON.stringify(results));
+    assert.equal(results.length, 1 + allowed.length + bypasses.length + 2, JSON.stringify(results));
     assert.match(results[0], /hello/, "the read tool did not work: " + results[0]);
-    assert.match(results[1], /a\.txt/, "the allowed `ls` did not run: " + results[1]);
-    for (const r of results.slice(2)) assert.match(r, /Permission denied|No tool named|permission\.rejected/, r);
+    allowed.forEach(([c, re], i) => assert.match(results[1 + i], re, `allowed \`${c}\` did not run: ${results[1 + i]}`));
+    for (const r of results.slice(1 + allowed.length)) assert.match(r, /Permission denied|No tool named|permission\.rejected/, r);
 
     const ed = await b.createSession({ cwd: dir, title: "editor" });
     const got2 = await runTurn(b, ed, { text: `go\nCALL shell {"command":"touch x"}\nCALL write {"path":${JSON.stringify(join(dir, "w.txt"))},"content":"hi"}\nTEXT editor done`, agent: "subharness-editor", model: "mock/m1" }, 90_000);
