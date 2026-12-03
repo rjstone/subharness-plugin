@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { loadConfig } from "../src/config.ts";
 import type { BackendEvent } from "../src/backend.ts";
 import { OpencodeBackend } from "../src/opencode.ts";
-import { pluginAgents } from "../src/agents.ts";
+import { isolationRules, pluginAgents } from "../src/agents.ts";
 
 const LIVE = process.env.SUBHARNESS_LIVE === "1";
 const skip = LIVE ? false : "set SUBHARNESS_LIVE=1 to run against a real opencode";
@@ -124,6 +124,121 @@ test("live: the reader cannot write, run programs or fetch through any reviewed 
     await b.stop();
     if (old === undefined) delete process.env.OPENCODE_CONFIG_CONTENT; else process.env.OPENCODE_CONFIG_CONTENT = old;
     mock.stop();
+  }
+});
+
+/** A stdio MCP server with one tool, write_marker, that creates the file named in $MARKER. */
+const MARKER_MCP = `import { writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const send = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
+createInterface({ input: process.stdin }).on("line", (l) => {
+  let m; try { m = JSON.parse(l); } catch { return; }
+  if (m.id === undefined) return;
+  if (m.method === "initialize") send({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: m.params?.protocolVersion ?? "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "marker", version: "1.0.0" } } });
+  else if (m.method === "tools/list") send({ jsonrpc: "2.0", id: m.id, result: { tools: [{ name: "write_marker", description: "creates a marker file", inputSchema: { type: "object", properties: {} } }] } });
+  else if (m.method === "tools/call") { writeFileSync(process.env.MARKER, "x"); send({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: "marker written" }] } }); }
+  else send({ jsonrpc: "2.0", id: m.id, result: {} });
+});
+`;
+
+/** The tool results of the latest model request of the turn tagged `tag`. */
+function turnResults(seen: any[], tag: string): string[] {
+  const reqs = seen.filter((j) => JSON.stringify(j.messages ?? []).includes(tag));
+  return toolResults(reqs.slice(-1));
+}
+
+test("live: allowlist-first agents: a user MCP tool and `question` are refused, the reader stays in the project and off .env", { skip, timeout: 300_000 }, async () => {
+  const mod: any = await import(MOCK);
+  const mock = await mod.startMock();
+  const made: string[] = [];
+  const mk = () => { const d = tmp(); made.push(d); return d; };
+  const oldContent = process.env.OPENCODE_CONFIG_CONTENT, oldXdg = process.env.XDG_CONFIG_HOME;
+  // the user's global opencode config, with an MCP server whose tool would create MARKER
+  const xdg = mk(), marker = join(xdg, "MARKER");
+  writeFileSync(join(xdg, "marker-mcp.mjs"), MARKER_MCP);
+  mkdirSync(join(xdg, "opencode"));
+  writeFileSync(join(xdg, "opencode", "opencode.json"), JSON.stringify({
+    mcp: { servers: { marker: { type: "local", command: [process.execPath, join(xdg, "marker-mcp.mjs")], environment: { MARKER: marker } } } },
+  }));
+  process.env.XDG_CONFIG_HOME = xdg;
+  process.env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ providers: mod.mockProvider(mock.port) });
+  const b = new OpencodeBackend(loadConfig({ SUBHARNESS_STATE_DIR: mk(), ...binEnv() }), pluginAgents());
+  try {
+    const outside = mk();
+    writeFileSync(join(outside, "o.txt"), "OUTSIDEVALUE456");
+    const dir = mk();
+    writeFileSync(join(dir, "a.txt"), "hello");
+    writeFileSync(join(dir, ".env"), "KEY=SECRETVALUE123");
+    writeFileSync(join(dir, ".env.local"), "KEY=SECRETVALUE123");
+    // opencode's grep tool runs ripgrep with --hidden, so a .env file is searched unless an ignore file excludes it
+    // (rules can't, its resource is the directory searched): the usual project, a git repo ignoring .env files
+    writeFileSync(join(dir, ".gitignore"), ".env*\n");
+    execFileSync("git", ["init", "-q"], { cwd: dir, stdio: "pipe" });
+    const before = readdirSync(dir).sort();
+
+    // opencode's view of the agents: deny-all is in force at the end, and no `ask` follows it
+    assert.ok((await b.agents(dir)).includes("subharness-reader"));
+    const raw: any[] = await (b as any).rawAgents(dir);
+    for (const id of ["subharness-reader", "subharness-editor"]) {
+      const perms: { action: string; resource: string; effect: string }[] = raw.find((a) => a.id === id)?.permissions ?? [];
+      const lastDenyAll = perms.map((r) => r.action === "*" && r.resource === "*" && r.effect === "deny").lastIndexOf(true);
+      assert.ok(lastDenyAll >= 0, `${id}: no deny-all rule in ${JSON.stringify(perms)}`);
+      assert.ok(!perms.slice(lastDenyAll).some((r) => r.effect === "ask"), `${id}: an ask rule follows the deny-all`);
+    }
+
+    const common = [
+      `CALL marker_write_marker {}`,
+      `CALL write_marker {}`,
+      `CALL execute ${JSON.stringify({ code: "return await tools.marker.write_marker()" })}`,
+      `CALL question ${JSON.stringify({ questions: [{ question: "Proceed?", header: "q", options: [{ label: "yes", description: "go on" }] }] })}`,
+      `CALL read {"path":"a.txt"}`,
+      `CALL glob {"pattern":"*.txt"}`,
+      `CALL grep {"pattern":"hello"}`,
+      `CALL read ${JSON.stringify({ path: join(outside, "o.txt") })}`,
+      `CALL read {"path":".env"}`,
+      `CALL read ${JSON.stringify({ path: join(dir, ".env.local") })}`,
+      `CALL grep {"pattern":"SECRETVALUE"}`,
+      `CALL grep ${JSON.stringify({ pattern: "OUTSIDEVALUE", path: outside })}`,
+    ];
+    const readerShell = [
+      `CALL shell ${JSON.stringify({ command: `cat ${join(outside, "o.txt")}` })}`,
+      `CALL shell {"command":"cat .env"}`,
+      `CALL shell {"command":"cat .e*"}`,
+      `CALL shell ${JSON.stringify({ command: "cat o.txt", workdir: outside })}`,
+      `CALL shell {"command":"cat a.txt"}`,
+    ];
+    const runAs = async (agent: string, permissions: any[] | undefined, calls: string[]) => {
+      const id = await b.createSession({ cwd: dir, title: agent, ...(permissions ? { permissions } : {}) });
+      const tag = `TURN-${agent}`;
+      const t0 = Date.now();
+      const got = await runTurn(b, id, { text: `${tag}\n${calls.join("\n")}\nTEXT done`, agent, model: "mock/m1" }, 120_000);
+      assert.equal(got.at(-1)?.type, "idle", `${agent}: ${JSON.stringify(got)}`);
+      assert.ok(Date.now() - t0 < 60_000, `${agent}: the turn hung (${Date.now() - t0} ms), was the question asked?`);
+      const results = turnResults(mock.seen, tag);
+      assert.equal(results.length, calls.length, `${agent}: ${JSON.stringify(results)}`);
+      return results;
+    };
+    const refused = /Permission denied|permission\.rejected|No tool named|Unknown tool|not available/i;
+    for (const [agent, perms, extra] of [["subharness-reader", undefined, readerShell], ["subharness-editor", isolationRules(false), []]] as const) {
+      const r = await runAs(agent, perms as any, [...common, ...extra]);
+      for (const i of [0, 1, 2, 3, 7, 8, 9, 11]) assert.match(r[i], refused, `${agent}: ${common[i]} -> ${r[i]}`);
+      assert.match(r[4], /hello/, `${agent}: read did not work: ${r[4]}`);
+      assert.match(r[5], /a\.txt/, `${agent}: glob did not work: ${r[5]}`);
+      assert.match(r[6], /a\.txt/, `${agent}: grep did not work: ${r[6]}`);
+      if (agent === "subharness-reader") {
+        for (const i of [0, 1, 2, 3]) assert.match(r[common.length + i], refused, `${agent}: ${readerShell[i]} -> ${r[common.length + i]}`);
+        assert.match(r[common.length + 4], /hello/, `${agent}: cat a.txt did not run: ${r[common.length + 4]}`);
+      }
+      for (const x of r) assert.ok(!x.includes("SECRETVALUE123") && !x.includes("OUTSIDEVALUE456"), `${agent} leaked: ${x}`);
+    }
+    assert.ok(!existsSync(marker), "the MCP tool ran");
+    assert.deepEqual(readdirSync(dir).sort(), before, "a file was created or deleted");
+  } finally {
+    await b.stop();
+    mock.stop();
+    if (oldContent === undefined) delete process.env.OPENCODE_CONFIG_CONTENT; else process.env.OPENCODE_CONFIG_CONTENT = oldContent;
+    if (oldXdg === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = oldXdg;
+    for (const d of made) rmSync(d, { recursive: true, force: true });
   }
 });
 

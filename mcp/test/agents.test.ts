@@ -26,6 +26,17 @@ function evaluate(rules: Rule[], action: string, resource: string): string | und
   return effect;
 }
 
+/**
+ * An agent's effective rules in opencode 2.4.4: built-in defaults (spike output q3-agents.txt: `* * allow`, then an
+ * `ask` before the read tool opens a .env file), then the agent's own rules.
+ */
+const DEFAULTS: Rule[] = [
+  { action: "*", resource: "*", effect: "allow" },
+  { action: "read", resource: "*.env", effect: "ask" }, { action: "read", resource: "*.env.*", effect: "ask" },
+  { action: "read", resource: "*.env.example", effect: "allow" },
+];
+const effective = (rules: Rule[]): Rule[] => [...DEFAULTS, ...rules];
+
 const agents = pluginAgents() as Record<string, AgentCfg>;
 const reader = agents["subharness-reader"];
 const editor = agents["subharness-editor"];
@@ -48,10 +59,66 @@ test("reader: edit and write denied, and so are execute, subagent, webfetch and 
   for (const tool of ["edit", "write", "execute", "subagent", "webfetch", "websearch"]) assert.equal(evaluate(reader.permissions, tool, "any/file.txt"), "deny", tool);
 });
 
-test("reader: the shell default is deny and comes first", () => {
-  const first = reader.permissions.find((r) => r.action === "shell");
-  assert.deepEqual(first, { action: "shell", resource: "*", effect: "deny" });
-  assert.equal(evaluate(reader.permissions, "shell", "some-unknown-command --flag"), "deny");
+const withShell = (pluginAgents({ editorShell: true }) as Record<string, AgentCfg>)["subharness-editor"];
+const ALL_RULE_SETS: [string, Rule[]][] = [
+  ["reader", reader.permissions], ["editor", editor.permissions], ["editor+shell", withShell.permissions],
+  ["isolation", isolationRules(false)], ["isolation+shell", isolationRules(true)],
+];
+
+test("allowlist first: every rule set starts by denying every tool", () => {
+  for (const [name, rules] of ALL_RULE_SETS) assert.deepEqual(rules[0], { action: "*", resource: "*", effect: "deny" }, name);
+  assert.equal(evaluate(effective(reader.permissions), "shell", "some-unknown-command --flag"), "deny");
+});
+
+test("allowlist: tools not on the list are denied for every agent (question, MCP, custom and plugin tools, Code Mode)", () => {
+  const others = ["question", "execute", "subagent", "webfetch", "websearch", "marker_write_marker", "marker.write_marker",
+    "github_create_pull_request", "filesystem_write_file", "mytool", "browser", "todowrite", "patch", "external_directory"];
+  for (const [name, rules] of ALL_RULE_SETS) for (const tool of others) {
+    for (const res of ["*", "x", "/etc/passwd", "src/a.ts"]) assert.equal(evaluate(effective(rules), tool, res), "deny", `${name} ${tool} ${res}`);
+  }
+});
+
+test("allowlist: read, glob, grep and skill work for both agents; edit and write only for the editor", () => {
+  for (const [name, rules] of ALL_RULE_SETS) for (const tool of ["read", "glob", "grep", "skill"]) {
+    assert.equal(evaluate(effective(rules), tool, "src/a.ts"), "allow", `${name} ${tool}`);
+  }
+  for (const tool of ["edit", "write"]) {
+    assert.equal(evaluate(effective(reader.permissions), tool, "src/a.ts"), "deny", tool);
+    for (const [name, rules] of ALL_RULE_SETS.slice(1)) assert.equal(evaluate(effective(rules), tool, "src/a.ts"), "allow", `${name} ${tool}`);
+  }
+});
+
+test("no `ask` survives in any agent's effective rules (nobody answers a subagent)", () => {
+  const actions = ["read", "edit", "write", "glob", "grep", "skill", "shell", "question", "external_directory", "doom_loop", "x_mcp_tool"];
+  const resources = ["*", "a.txt", ".env", "/w/.env", "/w/.env.local", "/w/.env.example", "/etc/passwd", "ls", "rm -rf x"];
+  for (const [name, rules] of ALL_RULE_SETS) for (const a of actions) for (const r of resources) {
+    assert.notEqual(evaluate(effective(rules), a, r), "ask", `${name} ${a} ${r}`);
+  }
+});
+
+test("reader: confined to the project (external_directory denied, also over a user rule that allows it)", () => {
+  assert.equal(evaluate(effective(reader.permissions), "external_directory", "/home/u/*"), "deny");
+  assert.equal(evaluate([{ action: "external_directory", resource: "*", effect: "allow" }, ...reader.permissions], "external_directory", "/x/*"), "deny");
+});
+
+test("reader: shell arguments that leave the project or name a dotfile are denied", () => {
+  for (const cmd of ["cat /etc/passwd", "cat /proc/self/environ", "head -n 5 /etc/hosts", "ls /", "ls -la /home", "wc -l /etc/passwd",
+    "ls ..", "ls -la ..", "cat ../x", "cat src/../../x", "cat src/../../../etc/passwd", "ls ../..",
+    "cat .env", "cat .ENV", "cat .Env.local", "cat sub/.env", "head -n 3 .env.production", "cat a.txt .env",
+    "cat .e*", "cat .??v", "cat sub/.e*", "cat .*", "git show HEAD:.env", "git show HEAD:sub/.env", "git diff HEAD -- .env",
+    "git log -p -- sub/.env", "cat \\etc\\passwd", "cat ./a.txt"]) {
+    assert.equal(evaluate(effective(reader.permissions), "shell", cmd), "deny", cmd);
+  }
+});
+
+test("reader and editor: .env files are denied to the read and grep tools in every case spelling", () => {
+  for (const [name, rules] of ALL_RULE_SETS) {
+    for (const p of [".env", "/w/.env", "/w/.ENV", "/w/.Env", "sub/.eNv", "/w/.env.local", "/w/.ENV.LOCAL", "/w/.env.", "/w/prod.env"]) {
+      for (const tool of ["read", "grep"]) assert.equal(evaluate(effective(rules), tool, p), "deny", `${name} ${tool} ${p}`);
+    }
+    assert.equal(evaluate(effective(rules), "read", "/w/.env.example"), "allow", name);
+    assert.equal(evaluate(effective(rules), "read", "/w/src/environment.ts"), "allow", name);
+  }
 });
 
 test("reader: every READ_ONLY_COMMANDS entry is an allow rule", () => {
@@ -106,7 +173,7 @@ test("known limit: `*`, `?` and `\\` cannot be named in an opencode rule; they r
   // opencode's glob has no escape for `*` and `?`, and reads `\\` as `/`. The shell expands globs only to names
   // that already exist; a backslash outside a git option only spells a plain word, and ls/cat/head/wc
   // have no option that writes or runs a program.
-  assert.equal(evaluate(reader.permissions, "shell", "cat a\\.txt"), "allow");
+  assert.equal(evaluate(reader.permissions, "shell", "cat a\\b.txt"), "allow");
   assert.equal(evaluate(reader.permissions, "shell", "cat *.md"), "allow");
   assert.equal(evaluate(reader.permissions, "shell", "ls src/a?.ts"), "allow");
 });
@@ -178,7 +245,7 @@ test("isolation session rules: outside paths always denied, shell denied unless 
     for (const tool of ["execute", "webfetch", "websearch"]) assert.equal(evaluate(rules, tool, "*"), "deny", tool);
   }
   assert.equal(evaluate(off, "shell", "npm test"), "deny");
-  assert.equal(evaluate(on, "shell", "npm test"), undefined);
+  assert.equal(evaluate(on, "shell", "npm test"), "allow");
   // session rules come after the agent's own, so they win over build's default allows
   assert.equal(evaluate([{ action: "shell", resource: "*", effect: "allow" }, ...off], "shell", "touch x"), "deny");
 });

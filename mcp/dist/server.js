@@ -36693,14 +36693,20 @@ var DENIED_CHARACTERS = [
   // quoting, expansion, substitution, brace/tilde expansion, option values
 ];
 var GIT_OPTION_PREFIXES = ["--o", "--e", "--no-i", "--n/", "--no/", "--no-/", "--t", "--p", "--sh", "-c", "-C", "-O", "/-", "-/", "--/"];
+var deny = (action, resource = "*") => ({ action, resource, effect: "deny" });
+var allow = (action, resource = "*") => ({ action, resource, effect: "allow" });
+var ENV_FILES = [
+  ...["read", "grep"].flatMap((tool) => caseVariants(".env").flatMap((e) => [deny(tool, `*${e}`), deny(tool, `*${e}.*`)])),
+  allow("read", "*.env.example")
+];
+var READ_TOOLS = Object.freeze(["read", "glob", "grep", "skill"]);
+var SHELL_PATH_DENY = ["* /*", "* .*", "*/.*", "*:.*"];
 var argument = (cmd, prefix) => [`${cmd} ${prefix}*`, `${cmd} * ${prefix}*`];
 var READER_SHELL_DENY = [
   ...DENIED_CHARACTERS.map((c) => `*${c}*`),
+  ...SHELL_PATH_DENY,
   ...GIT_OPTION_PREFIXES.flatMap((p) => argument("git", p))
 ];
-var deny = (action, resource = "*") => ({ action, resource, effect: "deny" });
-var allow = (action, resource = "*") => ({ action, resource, effect: "allow" });
-var ENV_FILES = [deny("read", "*.env"), deny("read", "*.env.*"), allow("read", "*.env.example")];
 var CONFINE_TO_DIRECTORY = Object.freeze([deny("external_directory")]);
 var EDITOR_DENIED_TOOLS = Object.freeze([deny("execute"), deny("webfetch"), deny("websearch")]);
 var PROTECT_GIT = Object.freeze(
@@ -36720,14 +36726,30 @@ function caseVariants(s) {
 function gitNames() {
   return caseVariants("git").flatMap((g) => [`.${g}`, `${g}~1`, `.${g}.`]);
 }
+function editorRules(editorShell) {
+  return [
+    deny("*"),
+    ...READ_TOOLS.map((t) => allow(t)),
+    allow("edit"),
+    allow("write"),
+    ...editorShell ? [allow("shell")] : [],
+    ...ENV_FILES,
+    ...CONFINE_TO_DIRECTORY,
+    ...EDITOR_DENIED_TOOLS,
+    ...PROTECT_GIT,
+    ...PROTECT_OPENCODE
+  ];
+}
 function isolationRules(editorShell) {
-  return [...CONFINE_TO_DIRECTORY, ...EDITOR_DENIED_TOOLS, ...PROTECT_GIT, ...PROTECT_OPENCODE, ...editorShell ? [] : [deny("shell")]];
+  return editorRules(editorShell);
 }
 var READER_SYSTEM = [
   "You are a read-only research subagent. You cannot change anything: editing and writing files are",
   "disabled, and the shell runs only these read-only commands: " + READ_ONLY_COMMANDS.map((c) => c.replace(/ \*$/, "")).join(", ") + ".",
   "Use plain words as arguments: quotes, backslashes, `$`, `=`, `~`, braces, brackets, redirects and",
   "command chaining are refused, and so are git options that write files or run programs.",
+  "You can read only inside the project directory: shell arguments that are absolute paths or start with a dot",
+  "(`..`, `./x`, `.github`) are refused, and `.env` files are never readable; give paths relative to the project.",
   "Use the read, glob and grep tools to find and read files. Read each relevant whole file once instead of in small pieces,",
   "and do not read the same file again. Answer as soon as you can answer the brief, concisely, citing",
   "file paths and line numbers."
@@ -36750,27 +36772,21 @@ function pluginAgents(o = {}) {
       mode: "subagent",
       system: READER_SYSTEM,
       permissions: [
-        deny("shell"),
-        // default first: a catch-all deny placed last removes the shell tool (spike Q6)
+        deny("*"),
+        // allowlist first: every tool not allowed below stays denied (MCP, custom and plugin tools, question)
+        ...READ_TOOLS.map((t) => allow(t)),
         ...READ_ONLY_COMMANDS.map((c) => allow("shell", c)),
         ...READER_SHELL_DENY.map((c) => deny("shell", c)),
-        deny("edit"),
-        deny("write"),
-        deny("execute"),
-        // JS sandbox that can call other tools
-        deny("subagent"),
-        // another agent could have write access
-        deny("webfetch"),
-        // no sending what it read anywhere
-        deny("websearch"),
-        ...ENV_FILES
+        ...ENV_FILES,
+        ...CONFINE_TO_DIRECTORY
+        // never allowed back: the reader stays in the project
       ]
     },
     "subharness-editor": {
       description: "Editing subagent: changes files in an isolated worktree, never commits",
       mode: "subagent",
       system: editorSystem(shell),
-      permissions: [allow("edit"), allow("write"), shell ? allow("shell") : deny("shell"), ...ENV_FILES, ...CONFINE_TO_DIRECTORY, ...EDITOR_DENIED_TOOLS, ...PROTECT_GIT, ...PROTECT_OPENCODE]
+      permissions: editorRules(shell)
     }
   };
 }

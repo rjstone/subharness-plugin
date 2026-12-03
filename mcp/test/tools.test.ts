@@ -366,7 +366,9 @@ test("isolated sessions are created with the rule that denies paths outside the 
     await t.call("agent", { prompt: "edit", description: "edit", isolation: "worktree", subagent_type: "build", cwd: t.project });
     await t.call("agent", { prompt: "read", description: "read", cwd: t.project });
     assert.deepEqual(t.backend.sessions[0].permissions, isolationRules(false));
-    assert.deepEqual(t.backend.sessions[0].permissions?.at(-1), { action: "shell", resource: "*", effect: "deny" });
+    assert.deepEqual(t.backend.sessions[0].permissions?.[0], { action: "*", resource: "*", effect: "deny" });
+    assert.ok(!t.backend.sessions[0].permissions?.some((r) => r.action === "shell" && r.effect === "allow"));
+    assert.ok(t.backend.sessions[0].permissions?.some((r) => r.action === "external_directory" && r.effect === "deny"));
     assert.equal(t.backend.sessions[1].permissions, undefined);
   } finally {
     await t.close();
@@ -401,7 +403,7 @@ test("SUBHARNESS_EDITOR_SHELL=true keeps the shell for isolated sessions", async
     git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
     await t.call("agent", { prompt: "edit", description: "edit", isolation: "worktree", cwd: t.project });
     assert.deepEqual(t.backend.sessions[0].permissions, isolationRules(true));
-    assert.ok(!t.backend.sessions[0].permissions?.some((r) => r.action === "shell"));
+    assert.ok(t.backend.sessions[0].permissions?.some((r) => r.action === "shell" && r.resource === "*" && r.effect === "allow"));
   } finally {
     await t.close();
   }

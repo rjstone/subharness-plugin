@@ -48,22 +48,46 @@ const DENIED_CHARACTERS = [
 const GIT_OPTION_PREFIXES = ["--o", "--e", "--no-i", "--n/", "--no/", "--no-/", "--t", "--p", "--sh", "-c", "-C", "-O", "/-", "-/", "--/"];
 
 
+const deny = (action: string, resource = "*"): Rule => ({ action, resource, effect: "deny" });
+const allow = (action: string, resource = "*"): Rule => ({ action, resource, effect: "allow" });
+
+/**
+ * `.env` files hold keys, which must not reach a third-party model. opencode's defaults `ask` before the read tool
+ * opens one, and nobody answers a subagent's question, so deny instead: every case spelling (a case-insensitive
+ * file system maps `.ENV` to `.env`), for the read and grep tools, any path. `.env.example` stays readable. The
+ * reader's shell is kept off them by SHELL_PATH_DENY.
+ */
+const ENV_FILES: Rule[] = [
+  ...["read", "grep"].flatMap((tool) => caseVariants(".env").flatMap((e) => [deny(tool, `*${e}`), deny(tool, `*${e}.*`)])),
+  allow("read", "*.env.example"),
+];
+
+/**
+ * Tools every subharness agent may use, after a deny of every tool (allowlist first: any tool opencode, an MCP
+ * server, a custom tool or a plugin adds stays denied, and so does `question`, which nobody would answer).
+ * opencode 2.4.4's tools (spike Q6): read, glob, grep and skill read; edit and write change files; shell runs
+ * commands; question, subagent, webfetch, websearch and execute (Code Mode: MCP and opencode's own tools) are
+ * never allowed. A tool removed by `deny *` is not offered to the model at all (`No tool named ...`).
+ */
+const READ_TOOLS: readonly string[] = Object.freeze(["read", "glob", "grep", "skill"]);
+
+/**
+ * Shell arguments that name a path outside the project, or a dotfile such as `.env`: a word starting with `/`
+ * (absolute; `\` also reads as `/`), with `.` (dotfiles, `./x`, `..`), or containing `/.` or `:.` (`a/../..`,
+ * `sub/.env`, `git show HEAD:.env`). opencode's external_directory check does not look inside shell arguments, and
+ * a rule cannot name `*` or `?` (bash expands `.e*` to `.env`), so every dot-word is refused; the read, glob and
+ * grep tools reach dotfiles in the project. `~` and `$` are already refused by DENIED_CHARACTERS.
+ */
+const SHELL_PATH_DENY: readonly string[] = ["* /*", "* .*", "*/.*", "*:.*"];
+
 /** `<cmd> <prefix>...` as the first argument or any later one. */
 const argument = (cmd: string, prefix: string) => [`${cmd} ${prefix}*`, `${cmd} * ${prefix}*`];
 
 const READER_SHELL_DENY: readonly string[] = [
   ...DENIED_CHARACTERS.map((c) => `*${c}*`),
+  ...SHELL_PATH_DENY,
   ...GIT_OPTION_PREFIXES.flatMap((p) => argument("git", p)),
 ];
-
-const deny = (action: string, resource = "*"): Rule => ({ action, resource, effect: "deny" });
-const allow = (action: string, resource = "*"): Rule => ({ action, resource, effect: "allow" });
-
-/**
- * opencode's defaults `ask` before the read tool opens a .env file; nobody answers a subagent's question, so
- * decide here. This only keeps the read tool from hanging: the reader's `cat .env` still works.
- */
-const ENV_FILES: Rule[] = [deny("read", "*.env"), deny("read", "*.env.*"), allow("read", "*.env.example")];
 
 /**
  * Keeps an agent inside its session directory (the worktree): opencode 2.4.4 checks the `external_directory`
@@ -122,13 +146,29 @@ function gitNames(): string[] {
 }
 
 /**
- * Session rules for every isolated (worktree) session, applied on top of the agent's own rules, so they also
- * bind opencode's built-in agents. external_directory does not cover paths inside a shell command's arguments
- * or redirects (`touch /elsewhere/f` runs), so unless `editorShell` the shell is denied outright (a catch-all
- * deny placed last removes the tool, spike Q6).
+ * The editor's rules: every tool denied, then read tools, edit and write (and the shell only with `editorShell`:
+ * external_directory does not cover paths inside a shell command's arguments or redirects, so `touch /elsewhere/f`
+ * would run). The specific denies come after the allows (last match wins): .env reads, outside paths, `.git` and
+ * opencode project config.
+ */
+function editorRules(editorShell: boolean): Rule[] {
+  return [
+    deny("*"),
+    ...READ_TOOLS.map((t) => allow(t)),
+    allow("edit"),
+    allow("write"),
+    ...(editorShell ? [allow("shell")] : []),
+    ...ENV_FILES, ...CONFINE_TO_DIRECTORY, ...EDITOR_DENIED_TOOLS, ...PROTECT_GIT, ...PROTECT_OPENCODE,
+  ];
+}
+
+/**
+ * Session rules for every isolated (worktree) session: the editor's own rules again, applied on top of the agent's
+ * rules (only `subharness-editor` runs with isolation, so they change nothing for it; they are a second copy in case
+ * the session outlives a change to the agent's definition).
  */
 export function isolationRules(editorShell: boolean): Rule[] {
-  return [...CONFINE_TO_DIRECTORY, ...EDITOR_DENIED_TOOLS, ...PROTECT_GIT, ...PROTECT_OPENCODE, ...(editorShell ? [] : [deny("shell")])];
+  return editorRules(editorShell);
 }
 
 const READER_SYSTEM = [
@@ -136,6 +176,8 @@ const READER_SYSTEM = [
   "disabled, and the shell runs only these read-only commands: " + READ_ONLY_COMMANDS.map((c) => c.replace(/ \*$/, "")).join(", ") + ".",
   "Use plain words as arguments: quotes, backslashes, `$`, `=`, `~`, braces, brackets, redirects and",
   "command chaining are refused, and so are git options that write files or run programs.",
+  "You can read only inside the project directory: shell arguments that are absolute paths or start with a dot",
+  "(`..`, `./x`, `.github`) are refused, and `.env` files are never readable; give paths relative to the project.",
   "Use the read, glob and grep tools to find and read files. Read each relevant whole file once instead of in small pieces,",
   "and do not read the same file again. Answer as soon as you can answer the brief, concisely, citing",
   "file paths and line numbers.",
@@ -164,23 +206,19 @@ export function pluginAgents(o: { editorShell?: boolean } = {}): Record<"subharn
       mode: "subagent",
       system: READER_SYSTEM,
       permissions: [
-        deny("shell"), // default first: a catch-all deny placed last removes the shell tool (spike Q6)
+        deny("*"), // allowlist first: every tool not allowed below stays denied (MCP, custom and plugin tools, question)
+        ...READ_TOOLS.map((t) => allow(t)),
         ...READ_ONLY_COMMANDS.map((c) => allow("shell", c)),
         ...READER_SHELL_DENY.map((c) => deny("shell", c)),
-        deny("edit"),
-        deny("write"),
-        deny("execute"), // JS sandbox that can call other tools
-        deny("subagent"), // another agent could have write access
-        deny("webfetch"), // no sending what it read anywhere
-        deny("websearch"),
         ...ENV_FILES,
+        ...CONFINE_TO_DIRECTORY, // never allowed back: the reader stays in the project
       ],
     },
     "subharness-editor": {
       description: "Editing subagent: changes files in an isolated worktree, never commits",
       mode: "subagent",
       system: editorSystem(shell),
-      permissions: [allow("edit"), allow("write"), shell ? allow("shell") : deny("shell"), ...ENV_FILES, ...CONFINE_TO_DIRECTORY, ...EDITOR_DENIED_TOOLS, ...PROTECT_GIT, ...PROTECT_OPENCODE],
+      permissions: editorRules(shell),
     },
   };
 }
