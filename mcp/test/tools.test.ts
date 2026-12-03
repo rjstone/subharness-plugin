@@ -243,6 +243,26 @@ test("another window's live server owns its tasks: startup leaves them running; 
   }
 });
 
+test("a session that can't be created removes the worktree and branch made for it", async () => {
+  const t = await setup();
+  try {
+    const git = (...a: string[]) => execFileSync("git", ["-C", t.project, ...a], { stdio: "pipe" }).toString();
+    git("init", "-q");
+    writeFileSync(join(t.project, "a.txt"), "a\n");
+    git("add", ".");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
+    t.backend.createError = new Error("session refused");
+    const r = await t.call("agent", { prompt: "x", description: "x", isolation: "worktree", cwd: t.project });
+    assert.equal(r.isError, true);
+    assert.match(r.text, /session refused/);
+    assert.deepEqual(existsSync(join(t.stateDir, "worktrees")) ? readdirSync(join(t.stateDir, "worktrees")) : [], []);
+    assert.doesNotMatch(git("branch", "--list", "subharness/*"), /subharness\//);
+    assert.doesNotMatch(git("worktree", "list"), /worktrees/);
+  } finally {
+    await t.close();
+  }
+});
+
 test("invalid task ids are refused", async () => {
   const t = await setup();
   try {

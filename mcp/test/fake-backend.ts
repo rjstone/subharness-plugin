@@ -8,6 +8,8 @@ export class FakeBackend implements Backend {
   reply = "the report";
   partial = "partial answer";
   failWith?: string;
+  /** When set, createSession throws this. */
+  createError?: Error;
   /** When set, a turn emits a step this often and never finishes on its own (until interrupted). */
   stepEveryMs?: number;
   prompts: { id: string; text: string; agent: string; model?: string }[] = [];
@@ -35,6 +37,7 @@ export class FakeBackend implements Backend {
 
   async createSession(o: { cwd: string; title: string; permissions?: PermissionRule[] }): Promise<string> {
     await this.start();
+    if (this.createError) throw this.createError;
     const id = `ses_fake${++this.#n}`;
     this.sessions.push({ id, ...o });
     return id;

@@ -38264,12 +38264,25 @@ ${statusLine(rec)}`);
       }
     }
     const sessionCwd = worktree?.path ?? dir;
-    const id = await backend.createSession({
-      cwd: sessionCwd,
-      title: args.description,
-      ...worktree ? { permissions: isolationRules(cfg.editorShell) } : {}
-    });
-    if (!TASK_ID.test(id)) throw new ToolError(`opencode returned an unusable session id "${id}"`);
+    let id;
+    try {
+      id = await backend.createSession({
+        cwd: sessionCwd,
+        title: args.description,
+        ...worktree ? { permissions: isolationRules(cfg.editorShell) } : {}
+      });
+      if (!TASK_ID.test(id)) throw new ToolError(`opencode returned an unusable session id "${id}"`);
+    } catch (e) {
+      if (worktree) {
+        try {
+          await removeWorktree(dir, worktree);
+        } catch (r) {
+          const why = r instanceof Error ? r.message : String(r);
+          throw new ToolError(`${e instanceof Error ? e.message : String(e)}. The worktree could not be removed (${why}): remove ${worktree.path} and branch ${worktree.branch} by hand.`);
+        }
+      }
+      throw e;
+    }
     const rec = {
       id,
       description: args.description,
