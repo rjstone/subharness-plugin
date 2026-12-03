@@ -15,7 +15,6 @@ export const READ_ONLY_COMMANDS: readonly string[] = Object.freeze([
   "ls *",
   "cat *",
   "head *",
-  "tail *",
   "wc *",
   "pwd *",
   "git status *",
@@ -48,8 +47,6 @@ const DENIED_CHARACTERS = [
  */
 const GIT_OPTION_PREFIXES = ["--o", "--e", "--no-i", "--n/", "--no/", "--no-/", "--t", "--p", "--sh", "-c", "-C", "-O", "/-", "-/", "--/"];
 
-/** Options of other allowed commands that never return (tail follows the file until the turn times out). */
-const OTHER_OPTION_PREFIXES: [string, string][] = [["tail", "-f"], ["tail", "-F"], ["tail", "--f"]];
 
 /** `<cmd> <prefix>...` as the first argument or any later one. */
 const argument = (cmd: string, prefix: string) => [`${cmd} ${prefix}*`, `${cmd} * ${prefix}*`];
@@ -57,7 +54,6 @@ const argument = (cmd: string, prefix: string) => [`${cmd} ${prefix}*`, `${cmd} 
 const READER_SHELL_DENY: readonly string[] = [
   ...DENIED_CHARACTERS.map((c) => `*${c}*`),
   ...GIT_OPTION_PREFIXES.flatMap((p) => argument("git", p)),
-  ...OTHER_OPTION_PREFIXES.flatMap(([c, p]) => argument(c, p)),
 ];
 
 const deny = (action: string, resource = "*"): Rule => ({ action, resource, effect: "deny" });

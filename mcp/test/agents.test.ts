@@ -59,11 +59,11 @@ test("reader: every READ_ONLY_COMMANDS entry is an allow rule", () => {
 });
 
 test("READ_ONLY_COMMANDS is the ruled list: no find, grep or rg", () => {
-  assert.deepEqual([...READ_ONLY_COMMANDS], ["ls *", "cat *", "head *", "tail *", "wc *", "pwd *", "git status *", "git log *", "git diff *", "git show *"]);
+  assert.deepEqual([...READ_ONLY_COMMANDS], ["ls *", "cat *", "head *", "wc *", "pwd *", "git status *", "git log *", "git diff *", "git show *"]);
 });
 
 test("reader: read-only commands pass", () => {
-  for (const cmd of ["ls", "ls -la src", "cat README.md", "cat src/a.ts", "head -n 20 a.ts", "tail -n 5 a.ts", "wc -l a.ts", "pwd",
+  for (const cmd of ["ls", "ls -la src", "cat README.md", "cat src/a.ts", "head -n 20 a.ts", "wc -l a.ts", "pwd",
     "git status", "git status -s", "git log", "git log -1", "git log -5 -- src/a.ts", "git diff", "git diff --cached",
     "git diff --stat HEAD -- src", "git show HEAD", "git show -s HEAD"]) assert.equal(evaluate(reader.permissions, "shell", cmd), "allow", cmd);
 });
@@ -87,7 +87,9 @@ const DENIED = [
   "git diff -\\-output f", "git diff \\--output f", "git diff --\\output f", "git diff --o\\utput f", "git diff --n\\o-index a b",
   "git diff --no\\-index a b", "git diff --no-\\index a b", "git -\\c x log", "git \\-c x log",
   // never-ending
-  "tail -f a", "tail -n 5 -F a", "tail --follow a",
+  // tail is not allowed at all: grouped short options (-qf, -1f) follow forever (re-review 2)
+  "tail a", "tail -n 5 a.ts", "tail -f a", "tail -n 5 -F a", "tail --follow a", "tail -qf a.txt", "tail -1f a.txt",
+  "tail -vf a.txt", "tail -zf a.txt", "tail -n1 -qf a.txt",
   // tab and carriage return separate words for bash, hiding options from rules that expect a space (re-review 1)
   "git diff HEAD\t--output\tP", "git log -1\t--output\tP", "git diff HEAD \t--output P",
   "git diff --stat\t--no-index\t--output\tP\ta.txt\tb.txt", "git diff\t--ext-diff", "git diff\t--textconv", "git diff\t-Oorder",
@@ -102,7 +104,7 @@ test("reader: writing, chaining, escaping and non-listed commands are denied", (
 
 test("known limit: `*`, `?` and `\\` cannot be named in an opencode rule; they reach commands outside git options", () => {
   // opencode's glob has no escape for `*` and `?`, and reads `\\` as `/`. The shell expands globs only to names
-  // that already exist; a backslash outside a git option only spells a plain word, and ls/cat/head/tail/wc
+  // that already exist; a backslash outside a git option only spells a plain word, and ls/cat/head/wc
   // have no option that writes or runs a program.
   assert.equal(evaluate(reader.permissions, "shell", "cat a\\.txt"), "allow");
   assert.equal(evaluate(reader.permissions, "shell", "cat *.md"), "allow");

@@ -88,6 +88,9 @@ test("live: the reader cannot write, run programs or fetch through any reviewed 
       "git diff HEAD \t--output P_tab3",
       "git diff --stat\t--no-index\t--output\tP_tab4\ta.txt\tb.txt",
       "tail -n 1\t-f a.txt",
+      // re-review 2: tail is not allowed (grouped short options follow forever)
+      "tail -qf a.txt",
+      "tail -1f a.txt",
       "touch P_touch",
       "ls > P_redirect",
       "cat a.txt; touch P_chain",
