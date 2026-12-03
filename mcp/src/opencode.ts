@@ -121,7 +121,8 @@ export class OpencodeBackend implements Backend {
     this.cfg = cfg;
     this.extraAgents = extraAgents;
     this.spawnImpl = spawnImpl;
-    if (cfg.server.kind === "private") this.serverStateDir = join(cfg.stateDir, `opencode-${process.pid}`);
+    // Stable across restarts, so a new server sees earlier sessions (resume); two servers may share it.
+    if (cfg.server.kind === "private") this.serverStateDir = join(cfg.stateDir, "opencode");
   }
 
   get baseUrl(): string | undefined { return this.url; }

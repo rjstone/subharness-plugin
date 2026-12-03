@@ -200,8 +200,8 @@ test("private mode: two backends get their own port and state dir; env, agents a
   const b1 = new OpencodeBackend(loadConfig({ SUBHARNESS_OPENCODE_BIN: bin, SUBHARNESS_STATE_DIR: s1 }), agents, spawnImpl);
   const b2 = new OpencodeBackend(loadConfig({ SUBHARNESS_OPENCODE_BIN: bin, SUBHARNESS_STATE_DIR: s2, SUBHARNESS_LOW_PRIORITY: "false" }), {});
   try {
-    assert.equal(b1.serverStateDir, join(s1, `opencode-${process.pid}`));
-    assert.equal(b2.serverStateDir, join(s2, `opencode-${process.pid}`));
+    assert.equal(b1.serverStateDir, join(s1, "opencode"));
+    assert.equal(b2.serverStateDir, join(s2, "opencode"));
     await Promise.all([b1.start(), b1.start(), b2.start()]); // start is idempotent
     assert.ok(b1.baseUrl && b2.baseUrl);
     assert.notEqual(new URL(b1.baseUrl).port, new URL(b2.baseUrl).port);
@@ -244,4 +244,28 @@ test("private mode: two backends get their own port and state dir; env, agents a
     await b1.stop();
     await b2.stop();
   }
+});
+
+test("private mode: backends on the same stateDir share the state dir, get their own ports, and see earlier sessions after a restart", async () => {
+  const bin = fakeBin();
+  const state = tmp();
+  const cfg = loadConfig({ SUBHARNESS_OPENCODE_BIN: bin, SUBHARNESS_STATE_DIR: state, SUBHARNESS_LOW_PRIORITY: "false" });
+  const a = new OpencodeBackend(cfg, {});
+  const b = new OpencodeBackend(cfg, {});
+  const c = new OpencodeBackend(cfg, {});
+  try {
+    assert.equal(a.serverStateDir, join(state, "opencode"));
+    assert.equal(b.serverStateDir, a.serverStateDir);
+    await Promise.all([a.start(), b.start()]);
+    assert.notEqual(new URL(a.baseUrl!).port, new URL(b.baseUrl!).port);
+    await b.stop();
+
+    const id = await a.createSession({ cwd: "/w", title: "survives" });
+    assert.equal((await fetch(`${a.baseUrl}/fake/reply?session=${id}&text=before%20restart`)).status, 204);
+    assert.equal(await a.lastReply(id), "before restart");
+    await a.stop();
+
+    await c.start(); // a new server (as after an MCP server restart) on the same state dir
+    assert.equal(await c.lastReply(id), "before restart");
+  } finally { await a.stop(); await b.stop(); await c.stop(); }
 });

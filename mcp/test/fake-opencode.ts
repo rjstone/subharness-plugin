@@ -4,6 +4,8 @@
 import http from "node:http";
 import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 export interface Req { method: string; path: string; query: URLSearchParams; body: any }
 export interface FakeModel {
@@ -21,6 +23,8 @@ export interface FakeOptions {
   /** Called after POST /api/session/{id}/prompt has answered. */
   onPrompt?: (fake: Fake, sessionID: string, text: string) => void;
   extraRoutes?: (req: Req, res: http.ServerResponse) => boolean;
+  /** JSON file that keeps sessions and messages across restarts (like opencode.db). */
+  persistFile?: string;
 }
 export interface Fake {
   port: number;
@@ -28,6 +32,7 @@ export interface Fake {
   requests: Req[];
   messages: Map<string, any[]>; // newest first, as GET /api/session/{id}/message
   emit(type: string, data: Record<string, unknown>): void;
+  persistNow(): void;
   stop(): Promise<void>;
 }
 
@@ -45,14 +50,18 @@ export const DEFAULT_AGENTS = [
 export function startFake(opts: FakeOptions = {}): Promise<Fake> {
   const requests: Req[] = [];
   const messages = new Map<string, any[]>();
+  if (opts.persistFile && existsSync(opts.persistFile)) {
+    for (const [k, v] of Object.entries(JSON.parse(readFileSync(opts.persistFile, "utf8")))) messages.set(k, v as any[]);
+  }
+  const persist = () => { if (opts.persistFile) writeFileSync(opts.persistFile, JSON.stringify(Object.fromEntries(messages))); };
   const seen = new Map<string, number>();
   const clients = new Set<{ res: http.ServerResponse; types: string[] }>();
-  let n = 0;
+  let n = Date.now(); // ids stay unique across restarts
   const auth = opts.password === undefined ? undefined
     : "Basic " + Buffer.from(`opencode:${opts.password}`).toString("base64");
 
   const fake: Fake = {
-    port: 0, url: "", requests, messages,
+    port: 0, url: "", requests, messages, persistNow: () => persist(),
     emit(type, data) {
       const line = `data: ${JSON.stringify({ id: `evt_${++n}`, created: Date.now(), type, data })}\n\n`;
       for (const c of clients) if (c.types.length === 0 || c.types.includes(type)) c.res.write(line);
@@ -99,12 +108,14 @@ export function startFake(opts: FakeOptions = {}): Promise<Fake> {
       if (req.method === "POST" && u.pathname === "/api/session") {
         const id = `ses_${++n}`;
         messages.set(id, []);
+        persist();
         return send(res, 200, { data: { id, agent: body?.agent ?? "build", location: body?.location, title: body?.title } });
       }
       if (req.method === "POST" && (g = m(/^\/api\/session\/([^/]+)\/prompt$/))) {
         const id = g[1];
         const msg = { id: `msg_${++n}`, sessionID: id, type: "user", payload: { text: body?.text } };
         messages.get(id)?.unshift(msg);
+        persist();
         send(res, 200, { data: msg });
         setImmediate(() => opts.onPrompt?.(fake, id, body?.text));
         return;
@@ -172,12 +183,20 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   // Like opencode, list the agents injected through OPENCODE_CONFIG_CONTENT.
   let injected: string[] = [];
   try { injected = Object.keys(JSON.parse(process.env.OPENCODE_CONFIG_CONTENT ?? "{}").agents ?? {}); } catch { /* ignore */ }
-  await startFake({
+  let fakeRef: Fake | undefined;
+  fakeRef = await startFake({
     password: process.env.OPENCODE_PASSWORD,
     agents: [...DEFAULT_AGENTS, ...injected.map((id) => ({ id, mode: "subagent", hidden: false }))],
     host: arg("--hostname"),
     port: Number(arg("--port")),
+    persistFile: process.env.XDG_DATA_HOME ? join(process.env.XDG_DATA_HOME, "fake-sessions.json") : undefined,
     extraRoutes(req, res) {
+      if (req.path === "/fake/reply") { // test hook: store an assistant reply for a session
+        fakeRef?.messages.get(String(req.query.get("session")))?.unshift({ type: "assistant", content: [{ type: "text", text: req.query.get("text") }] });
+        fakeRef?.persistNow();
+        res.writeHead(204).end();
+        return true;
+      }
       if (req.path !== "/fake/env") return false;
       res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(env));
       return true;
