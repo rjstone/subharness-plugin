@@ -37435,75 +37435,175 @@ function mapEvent(type, d, tools) {
 }
 
 // src/registry.ts
-import { mkdirSync, readFileSync as readFileSync2, renameSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync as readFileSync2, renameSync, statSync as statSync2, unlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 var DEFAULT_MAX_AGE_MS = 7 * 24 * 3600 * 1e3;
 var FINISHED = ["completed", "failed", "interrupted", "stopped"];
+var STATUSES = ["queued", "running", ...FINISHED];
+var COUNTERS = ["steps", "edits", "compactions", "nudges"];
+function processAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+}
+function validRecord(t) {
+  if (!t || typeof t !== "object") return false;
+  const r = t;
+  const c = r.counters;
+  return typeof r.id === "string" && typeof r.description === "string" && typeof r.agent === "string" && typeof r.cwd === "string" && (r.mode === "read" || r.mode === "edit") && STATUSES.includes(r.status) && typeof r.createdAt === "number" && !!c && typeof c === "object" && COUNTERS.every((k) => typeof c[k] === "number") && (r.worktree === void 0 || typeof r.worktree === "object" && r.worktree !== null && typeof r.worktree.path === "string" && typeof r.worktree.branch === "string");
+}
+var sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 var TaskRegistry = class _TaskRegistry {
   #file;
   #now;
+  #pid;
+  #isAlive;
+  #staleLockMs;
   #tasks = /* @__PURE__ */ new Map();
-  constructor(file2, now) {
+  constructor(file2, o) {
     this.#file = file2;
-    this.#now = now;
+    this.#now = o.now ?? Date.now;
+    this.#pid = o.pid ?? process.pid;
+    this.#isAlive = o.isAlive ?? processAlive;
+    this.#staleLockMs = o.staleLockMs ?? 5e3;
   }
-  // A missing, unreadable or corrupt file loads as empty; it is left alone until the next save.
-  static load(file2, now = Date.now) {
-    const reg = new _TaskRegistry(file2, now);
-    try {
-      const data = JSON.parse(readFileSync2(file2, "utf8"));
-      const list = data?.tasks;
-      if (Array.isArray(list)) {
-        for (const t of list) {
-          if (t && typeof t === "object" && typeof t.id === "string") {
-            reg.#tasks.set(t.id, t);
-          }
+  /** A missing, unreadable or corrupt file loads as empty; it is left alone until the next write. */
+  static load(file2, o = {}) {
+    const reg = new _TaskRegistry(file2, typeof o === "function" ? { now: o } : o);
+    reg.#tasks = reg.#read();
+    return reg;
+  }
+  get pid() {
+    return this.#pid;
+  }
+  get(id) {
+    this.#refresh();
+    return this.#tasks.get(id);
+  }
+  list() {
+    this.#refresh();
+    return this.#sorted();
+  }
+  /** The owner of a record is another process that is still running (its runs can't be touched from here). */
+  ownedByOtherLive(rec) {
+    return rec.owner !== void 0 && rec.owner !== this.#pid && this.#isAlive(rec.owner);
+  }
+  /** Saves the record as this process's own. */
+  upsert(rec) {
+    this.#transact(() => {
+      rec.owner = this.#pid;
+      rec.updatedAt = Math.max(this.#now(), (rec.updatedAt ?? 0) + 1);
+      this.#tasks.set(rec.id, rec);
+    });
+  }
+  /**
+   * At startup: running or queued tasks whose owner process is gone (or never recorded, or this process's id from an
+   * earlier life) are marked interrupted. Returns their ids. Another live server's tasks are left alone.
+   */
+  markRunningInterrupted() {
+    const ids = [];
+    this.#transact(() => {
+      const now = this.#now();
+      for (const t of this.#tasks.values()) {
+        if (t.status !== "running" && t.status !== "queued") continue;
+        if (t.owner !== void 0 && t.owner !== this.#pid && this.#isAlive(t.owner)) continue;
+        t.status = "interrupted";
+        t.finishedAt = now;
+        t.owner = this.#pid;
+        t.updatedAt = Math.max(now, (t.updatedAt ?? 0) + 1);
+        ids.push(t.id);
+      }
+      return ids.length > 0;
+    });
+    return ids;
+  }
+  prune(maxAgeMs = DEFAULT_MAX_AGE_MS) {
+    let n = 0;
+    this.#transact(() => {
+      const cutoff = this.#now() - maxAgeMs;
+      for (const [id, t] of this.#tasks) {
+        if (FINISHED.includes(t.status) && (t.finishedAt ?? t.createdAt) < cutoff) {
+          this.#tasks.delete(id);
+          n++;
         }
+      }
+      return n > 0;
+    });
+    return n;
+  }
+  #sorted() {
+    return [...this.#tasks.values()].sort((a, b) => b.createdAt - a.createdAt);
+  }
+  #read() {
+    const out = /* @__PURE__ */ new Map();
+    try {
+      const list = JSON.parse(readFileSync2(this.#file, "utf8"))?.tasks;
+      if (Array.isArray(list)) {
+        for (const t of list) if (validRecord(t)) out.set(t.id, t);
       }
     } catch {
     }
-    return reg;
+    return out;
   }
-  get(id) {
-    return this.#tasks.get(id);
-  }
-  upsert(rec) {
-    this.#tasks.set(rec.id, rec);
-    this.#save();
-  }
-  list() {
-    return [...this.#tasks.values()].sort((a, b) => b.createdAt - a.createdAt);
-  }
-  markRunningInterrupted() {
-    let n = 0;
-    const now = this.#now();
-    for (const t of this.#tasks.values()) {
-      if (t.status === "running" || t.status === "queued") {
-        t.status = "interrupted";
-        t.finishedAt = now;
-        n++;
-      }
+  /**
+   * The file's records, with this process's own in-memory records laid over them (the same objects, which the
+   * runner keeps changing) unless the file has a newer copy written by another process.
+   */
+  #merge() {
+    const disk = this.#read();
+    for (const [id, mine] of this.#tasks) {
+      if (mine.owner !== this.#pid) continue;
+      const d = disk.get(id);
+      if (!d || d.owner === this.#pid || (d.updatedAt ?? 0) <= (mine.updatedAt ?? 0)) disk.set(id, mine);
     }
-    if (n > 0) this.#save();
-    return n;
+    this.#tasks = disk;
   }
-  prune(maxAgeMs = DEFAULT_MAX_AGE_MS) {
-    const cutoff = this.#now() - maxAgeMs;
-    let n = 0;
-    for (const [id, t] of this.#tasks) {
-      if (FINISHED.includes(t.status) && (t.finishedAt ?? t.createdAt) < cutoff) {
-        this.#tasks.delete(id);
-        n++;
-      }
-    }
-    if (n > 0) this.#save();
-    return n;
+  #refresh() {
+    this.#merge();
   }
-  #save() {
+  /** Lock, merge with the file, apply `change`, write if it changed something (`false` = nothing), unlock. */
+  #transact(change) {
     mkdirSync(dirname(this.#file), { recursive: true });
-    const tmp = `${this.#file}.tmp-${process.pid}`;
-    writeFileSync(tmp, JSON.stringify({ tasks: this.list() }, null, 2));
-    renameSync(tmp, this.#file);
+    const release = this.#lock();
+    try {
+      this.#merge();
+      if (change() === false) return;
+      const tmp = `${this.#file}.tmp-${this.#pid}`;
+      writeFileSync(tmp, JSON.stringify({ tasks: this.#sorted() }, null, 2));
+      renameSync(tmp, this.#file);
+    } finally {
+      release();
+    }
+  }
+  /** An exclusive lock file next to the registry (O_EXCL); one older than staleLockMs is removed. */
+  #lock() {
+    const lock = `${this.#file}.lock`;
+    for (let delay = 2; ; delay = Math.min(delay * 2, 50)) {
+      try {
+        const fd = openSync(lock, "wx");
+        try {
+          writeFileSync(fd, String(this.#pid));
+        } finally {
+          closeSync(fd);
+        }
+        return () => {
+          try {
+            unlinkSync(lock);
+          } catch {
+          }
+        };
+      } catch (e) {
+        if (e.code !== "EEXIST") throw e;
+      }
+      try {
+        if (Date.now() - statSync2(lock).mtimeMs > this.#staleLockMs) unlinkSync(lock);
+      } catch {
+      }
+      sleepSync(delay);
+    }
   }
 };
 
@@ -37726,6 +37826,7 @@ function checkInterruptedWorktrees(registry2, now = Date.now) {
   for (const rec of registry2.list()) {
     const wt = rec.worktree;
     if (rec.status !== "interrupted" || rec.mode !== "edit" || !wt?.dotGit || !existsSync(wt.path)) continue;
+    if (registry2.ownedByOtherLive(rec)) continue;
     let error62;
     try {
       if (restoreDotGit({ path: wt.path, dotGit: wt.dotGit })) error62 = DOT_GIT_MODIFIED;
@@ -37899,7 +38000,7 @@ Could not list changed files: ${message(e)}`;
 
 // src/tools.ts
 import { randomBytes as randomBytes2 } from "node:crypto";
-import { statSync as statSync3 } from "node:fs";
+import { statSync as statSync4 } from "node:fs";
 
 // src/models.ts
 function modelTokens(s) {
@@ -37942,11 +38043,11 @@ function resolveModel(query, models, preferred) {
 }
 
 // src/project.ts
-import { statSync as statSync2 } from "node:fs";
+import { statSync as statSync3 } from "node:fs";
 import { fileURLToPath } from "node:url";
 function isDir(p) {
   try {
-    return statSync2(p).isDirectory();
+    return statSync3(p).isDirectory();
   } catch {
     return false;
   }
@@ -38107,7 +38208,7 @@ ${statusLine(rec)}`);
     if (args.cwd !== void 0) {
       let isDir2 = false;
       try {
-        isDir2 = statSync3(args.cwd).isDirectory();
+        isDir2 = statSync4(args.cwd).isDirectory();
       } catch {
       }
       if (!isDir2) throw new ToolError(`cwd "${args.cwd}" does not exist or is not a directory`);
@@ -38192,6 +38293,9 @@ ${statusLine(rec)}`);
     let rec;
     try {
       rec = registry2.get(id) ?? adopt(id, "adopted opencode session");
+      if (registry2.ownedByOtherLive(rec)) {
+        throw new ToolError(`task ${id} belongs to the subharness server of another Claude Code window (process ${rec.owner}), which is still running; continue it from that window`);
+      }
       if (rec.agent !== READER && !rec.worktree) {
         throw new ToolError(`task ${id} uses ${rec.agent} without a worktree; only ${READER} runs outside one, so start a new task with isolation: "worktree"`);
       }
@@ -38248,6 +38352,9 @@ ${body}` : body;
     const rec = registry2.get(id);
     if (!entry || !rec) {
       if (!rec) throw new ToolError(`unknown task id "${id}"`);
+      if (registry2.ownedByOtherLive(rec) && (rec.status === "running" || rec.status === "queued")) {
+        throw new ToolError(`task ${id} runs in the subharness server of another Claude Code window (process ${rec.owner}); stop it from that window`);
+      }
       return text(`Task ${id} is not running.
 
 ${report(rec)}`);

@@ -270,6 +270,9 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
     let rec: TaskRecord;
     try {
       rec = registry.get(id) ?? adopt(id, "adopted opencode session");
+      if (registry.ownedByOtherLive(rec)) {
+        throw new ToolError(`task ${id} belongs to the subharness server of another Claude Code window (process ${rec.owner}), which is still running; continue it from that window`);
+      }
       if (rec.agent !== READER && !rec.worktree) {
         throw new ToolError(`task ${id} uses ${rec.agent} without a worktree; only ${READER} runs outside one, so start a new task with isolation: "worktree"`);
       }
@@ -329,6 +332,9 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
     const rec = registry.get(id);
     if (!entry || !rec) {
       if (!rec) throw new ToolError(`unknown task id "${id}"`);
+      if (registry.ownedByOtherLive(rec) && (rec.status === "running" || rec.status === "queued")) {
+        throw new ToolError(`task ${id} runs in the subharness server of another Claude Code window (process ${rec.owner}); stop it from that window`);
+      }
       return text(`Task ${id} is not running.\n\n${report(rec)}`);
     }
     if (rec.status === "queued") {

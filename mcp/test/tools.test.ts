@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -180,6 +180,41 @@ test("a running task from an earlier server is interrupted; send_message resumes
     assert.deepEqual(t.backend.prompts.map((p) => [p.id, p.text]), [["ses_old", "carry on"]]);
     assert.match(r.text, /status: completed/);
     assert.match(r.text, /steps 5/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("another window's live server owns its tasks: startup leaves them running; send_message and stop refuse them", async () => {
+  const dead = spawnSync(process.execPath, ["-e", "0"]).pid!; // has exited: its tasks are orphans
+  const task = (id: string, owner: number) => ({
+    id, description: id, agent: "subharness-reader", cwd: tmpdir(), mode: "read", status: "running",
+    createdAt: Date.now() - 1000, counters: { steps: 1, edits: 0, compactions: 0, nudges: 0 }, owner, updatedAt: Date.now() - 1000,
+  });
+  const t = await setup({}, (stateDir) => {
+    mkdirSync(stateDir, { recursive: true });
+    // process.ppid stands for the other window's server: a different process that is alive during the test
+    writeFileSync(join(stateDir, "tasks.json"), JSON.stringify({ tasks: [task("ses_other", process.ppid), task("ses_orphan", dead)] }));
+  });
+  try {
+    const l = await t.call("list");
+    assert.match(l.text, /ses_other.*status: running/);
+    assert.match(l.text, /ses_orphan.*status: interrupted/);
+    const s = await t.call("send_message", { task_id: "ses_other", message: "carry on" });
+    assert.equal(s.isError, true, s.text);
+    assert.match(s.text, /another Claude Code window/);
+    const st = await t.call("stop", { task_id: "ses_other" });
+    assert.equal(st.isError, true, st.text);
+    assert.match(st.text, /another Claude Code window/);
+    assert.equal(t.backend.prompts.length, 0);
+    const w = await t.call("wait", { task_id: "ses_other", timeout_seconds: 1 });
+    assert.match(w.text, /ses_other.*status: running/);
+    const o = await t.call("send_message", { task_id: "ses_orphan", message: "carry on" });
+    assert.equal(o.isError, false, o.text);
+    assert.deepEqual(t.backend.prompts.map((p) => p.id), ["ses_orphan"]);
+    const disk = JSON.parse(readFileSync(join(t.stateDir, "tasks.json"), "utf8")).tasks;
+    assert.equal(disk.find((x: { id: string }) => x.id === "ses_other").status, "running", "the other server's task was changed on disk");
+    assert.equal(disk.find((x: { id: string }) => x.id === "ses_orphan").owner, process.pid);
   } finally {
     await t.close();
   }

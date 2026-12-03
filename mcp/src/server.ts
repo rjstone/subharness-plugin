@@ -38,8 +38,9 @@ export function defaultBackend(cfg: Config): Backend {
 }
 
 /**
- * Builds the server. Missing deps come from the environment; the registry is `<stateDir>/tasks.json`, and
- * tasks a previous server left running are marked interrupted (failed if their worktree's `.git` was changed). The backend starts on first use.
+ * Builds the server. Missing deps come from the environment; the registry is `<stateDir>/tasks.json`, shared with
+ * the servers of other Claude Code windows. Tasks whose server is gone are marked interrupted (failed if their
+ * worktree's `.git` was changed); another live server's tasks are left alone. The backend starts on first use.
  */
 export function createServer(deps: Partial<Deps> = {}): McpServer {
   const cfg = deps.cfg ?? loadConfig(process.env);

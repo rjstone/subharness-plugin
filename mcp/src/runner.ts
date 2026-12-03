@@ -28,6 +28,7 @@ export function checkInterruptedWorktrees(registry: TaskRegistry, now: () => num
   for (const rec of registry.list()) {
     const wt = rec.worktree;
     if (rec.status !== "interrupted" || rec.mode !== "edit" || !wt?.dotGit || !existsSync(wt.path)) continue;
+    if (registry.ownedByOtherLive(rec)) continue; // another window's server may be resuming it
     let error: string | undefined;
     try {
       if (restoreDotGit({ path: wt.path, dotGit: wt.dotGit })) error = DOT_GIT_MODIFIED;
