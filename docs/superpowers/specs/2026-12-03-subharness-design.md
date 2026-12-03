@@ -283,6 +283,55 @@ Internal module layout, the `Backend` interface's exact shape, env var names, th
 timeout threshold, guard defaults (opencode-delegate's are a starting point), test strategy
 (a fake opencode server for unit tests; one real smoke test), and the skill's wording.
 
+## Changes during the build (2026-12-03)
+
+Rulings made while building v0.1 (the build ledger has the reasons). They amend the text above.
+
+- **Keys.** opencode keeps keys saved with `opencode auth` in its database under the data
+  folder, which the private server moves. So the private server does not see them; v0.1 relies on
+  provider keys in environment variables or config `{env:...}`, and on opencode's own models (no
+  key). Copying the user's database would copy their secrets and history. This replaces "uses the
+  user's central opencode config and auth".
+- **State.** The private server's data, state and cache folders are stable
+  (`<stateDir>/opencode/...`, no process id), so tasks resume after a restart. Private servers that
+  share one state folder share one opencode database (spiked: no lock errors). This replaces
+  "never write the same files".
+- **Shared and URL modes** can't inject the plugin's agents, so `subharness-reader` and
+  `subharness-editor` are refused there unless the user's opencode config defines them; read-only
+  is never silently dropped.
+- **Read-only shell.** Permission patterns match the raw command text, so the allowlist shrank to
+  `ls`, `cat`, `head`, `wc`, `pwd`, `git status/log/diff/show` (no `find`, `rg`, `grep` or `tail`
+  in the shell; opencode's glob, grep and read tools cover them). After the allows, commands with
+  quotes, `\`, `$`, `=`, `~`, braces, brackets, redirects, pipes, chaining or tabs are denied, and
+  git options that write files, run programs or read outside the repo are denied by prefix. The
+  reader also has no web, `execute` or sub-subagents. Rules use only allow and deny, never `ask`.
+- **Agent types.** Only `subharness-reader` runs without isolation; every other type (opencode's
+  `build`, `general`, `explore`, `plan` too) needs `isolation: "worktree"`.
+- **Editing agents** (every agent run with isolation) get session rules: nothing outside the
+  worktree (`external_directory`), no `execute`, no web, no edit of `.git` or of opencode project
+  config (`.opencode/`, `opencode.json(c)`) in any case spelling, and **no shell by default**,
+  because opencode does not check paths inside shell arguments. `SUBHARNESS_EDITOR_SHELL=true`
+  gives a shell that is documented as not sandboxed.
+- **Worktree escapes.** Isolation is refused when the repo tracks a symlink that is absolute,
+  dangling, has a `..` segment or resolves outside. subharness's own git calls on a worktree use
+  the admin dir recorded at creation (never the worktree's `.git`) with fsmonitor and hooks off.
+  The worktree's `.git` bytes are recorded and checked after each run, and at startup for runs a
+  server exit cut short; a changed `.git` is restored and the task marked failed.
+- **Private server config.** subharness injects `formatter: false` and `lsp: false` and starts the
+  server with `OPENCODE_DISABLE_PROJECT_CONFIG=1`, so project formatters, LSP servers, plugins and
+  `opencode.json` don't run inside it (a plugin written into a worktree's `.opencode/plugin/`
+  would otherwise run on the host).
+- **Model, agent and variant** are set on the session, not per prompt; the server waits for a
+  directory's lazily loaded models and agents before creating a session.
+- **Runs.** A nudge is an interrupt followed by a prompt; a guard stop ends `stopped` with the
+  reason in `error`; `wait` on an unknown session id adopts it as `interrupted`; an explicit `cwd`
+  that doesn't exist is an error; task ids are checked before use in paths; finished tasks are
+  pruned at startup and on each `list`. The private server stops on SIGINT, SIGTERM, SIGHUP and
+  when stdin closes, and is started again if it dies.
+- **Version** comes from `plugin.config.json` at bundle time; `mcp/package.json` has none.
+- **Platforms.** Tested on Linux only; Windows is untested.
+- Live tests report a free-model 429 as skipped, not failed.
+
 ## Credits
 
 Design ideas and code adapted from `aashahin/claude-opencode-delegate` (MIT) and

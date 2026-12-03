@@ -1,8 +1,27 @@
 # TODO
 
-Open work for the harness plugin template. The layout is documented in
+Open work for subharness and the harness plugin template it is built from. The layout is documented in
 [`AGENTS.md`](AGENTS.md). Done items are removed (the history is in
 git).
+
+## subharness
+
+- [ ] **Publish to npm** (`subharness-mcp`, or a scoped name if taken) with trusted publishing
+  (OIDC) in the release workflow, then switch `mcp/servers.json` to a pinned
+  `npx -y subharness-mcp@<version>`, keeping the local bundle as the documented alternative.
+  Template changes it needs (a `{version}` placeholder, a publish step) go into the template or
+  `plugin-marketplace` first.
+- [ ] **Enable other harnesses**, each after a real install test, in the research order
+  (`docs/research/2026-12-03-harness-subagents.md`): Gemini CLI; Cursor and Antigravity; Codex
+  and Copilot CLI / VS Code; Kiro, Augment, Devin, Cline, Amp; Pi (needs a Pi extension, not
+  MCP); natively capable harnesses last. Re-check the research rows marked [U] for each.
+- [ ] **Host agent translation**: accept host agent definitions (`.claude/agents/*.md` first) as
+  `subagent_type`, dropping metadata that doesn't apply and mapping `model` and `tools`.
+- [ ] **Direct edits of the host tree**, with a guarantee that a subagent never gets more power
+  than its parent harness gave the user. Needs a sandboxed shell first (today the editor shell,
+  `SUBHARNESS_EDITOR_SHELL`, is not confined to the worktree).
+- [ ] Test on macOS and Windows (case-insensitive file systems, process groups, `nice`).
+- [ ] An opt-in way to use keys saved with `opencode auth` in the private server.
 
 ## Follow-ups from the first build
 
