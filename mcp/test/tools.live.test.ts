@@ -144,7 +144,7 @@ async function confinement(editorShell: boolean) {
   }
 }
 
-test("live: isolated editors (plugin and built-in), default: nothing outside the worktree, no shell", { skip, timeout: 300_000 }, () => confinement(false));
+test("live: isolated editor (built-in types refused), default: nothing outside the worktree, no shell", { skip, timeout: 300_000 }, () => confinement(false));
 
 test("live: isolated editors with SUBHARNESS_EDITOR_SHELL=true: tools confined, shell runs", { skip, timeout: 300_000 }, () => confinement(true));
 
