@@ -6,7 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { createServer } from "../src/server.ts";
+import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
+import { chosenShape, createServer } from "../src/server.ts";
+import { SHAPES } from "../src/shapes/index.ts";
 import { loadConfig } from "../src/config.ts";
 import { TaskRegistry } from "../src/registry.ts";
 import { createWorktree } from "../src/worktree.ts";
@@ -80,5 +82,141 @@ test("startup: an interrupted edit task whose worktree .git was changed is resto
     assert.equal(after.get("gone")?.status, "interrupted"); // nothing to check once the worktree is removed
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function shapeServer(opts: { env?: Record<string, string>; argv?: string[]; cfgEnv?: Record<string, string> }) {
+  const dir = mkdtempSync(join(tmpdir(), "subharness-server-"));
+  const lines: string[] = [];
+  const server = createServer({
+    cfg: loadConfig({ SUBHARNESS_STATE_DIR: dir, ...opts.cfgEnv }),
+    env: opts.env ?? {},
+    argv: opts.argv ?? [],
+    log: (line: string) => lines.push(line),
+  });
+  return { server, lines, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+async function connectAs(server: ReturnType<typeof createServer>, name: string) {
+  const client = new Client({ name, version: "0.0.0" });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(a), client.connect(b)]);
+  return client;
+}
+
+const GENERIC = ["agent", "list", "models", "send_message", "stop", "wait"];
+
+test("shape: client named codex-mcp-client with no env or setting -> codex from clientInfo", async () => {
+  const { server, lines, cleanup } = shapeServer({});
+  assert.equal(chosenShape(server), undefined);
+  const client = await connectAs(server, "codex-mcp-client");
+  try {
+    const { tools } = await client.listTools();
+    assert.deepEqual(chosenShape(server), { id: "codex", source: "client" });
+    if (!SHAPES.codex) assert.deepEqual(tools.map((t) => t.name).sort(), GENERIC); // until the codex shape exists
+    assert.deepEqual(lines, ["subharness: tool shape codex (client)"]);
+  } finally {
+    await client.close();
+    await server.close();
+    cleanup();
+  }
+});
+
+test("shape: an unknown client name -> generic (default)", async () => {
+  const { server, lines, cleanup } = shapeServer({});
+  const client = await connectAs(server, "mcp-test-client");
+  try {
+    const { tools } = await client.listTools();
+    assert.deepEqual(chosenShape(server), { id: "generic", source: "default" });
+    assert.deepEqual(tools.map((t) => t.name).sort(), GENERIC);
+    assert.deepEqual(lines, ["subharness: tool shape generic (default)"]);
+  } finally {
+    await client.close();
+    await server.close();
+    cleanup();
+  }
+});
+
+test("shape: SUBHARNESS_CLIENT_TYPE=gemini beats clientInfo codex-mcp-client", async () => {
+  const { server, lines, cleanup } = shapeServer({ cfgEnv: { SUBHARNESS_CLIENT_TYPE: "gemini" } });
+  assert.deepEqual(chosenShape(server), { id: "gemini", source: "environment" });
+  const client = await connectAs(server, "codex-mcp-client");
+  try {
+    await client.listTools();
+    assert.deepEqual(chosenShape(server), { id: "gemini", source: "environment" });
+    assert.deepEqual(lines, ["subharness: tool shape gemini (environment)"]);
+  } finally {
+    await client.close();
+    await server.close();
+    cleanup();
+  }
+});
+
+test("shape: --client-type beats SUBHARNESS_CLIENT_TYPE and env markers; aliases work", () => {
+  const { server, cleanup } = shapeServer({ argv: ["--client-type=auggie"], cfgEnv: { SUBHARNESS_CLIENT_TYPE: "gemini" },
+    env: { COPILOT_PLUGIN_ROOT: "/x" } });
+  try {
+    assert.deepEqual(chosenShape(server), { id: "augment", source: "argument" });
+  } finally {
+    cleanup();
+  }
+});
+
+test("shape: environment markers decide before the connection", () => {
+  const { server, cleanup } = shapeServer({ env: { COPILOT_PLUGIN_ROOT: "/x", CLAUDECODE: "1" } });
+  try {
+    assert.deepEqual(chosenShape(server), { id: "copilot", source: "environment" });
+  } finally {
+    cleanup();
+  }
+});
+
+test("shape: --client-type nonsense warns on stderr and detection continues", async () => {
+  const { server, lines, cleanup } = shapeServer({ argv: ["--client-type", "nonsense"] });
+  const client = await connectAs(server, "codex-mcp-client");
+  try {
+    await client.listTools();
+    assert.deepEqual(chosenShape(server), { id: "codex", source: "client" });
+    assert.deepEqual(lines, [
+      'subharness: unknown client type "nonsense", detecting instead',
+      "subharness: tool shape codex (client)",
+    ]);
+  } finally {
+    await client.close();
+    await server.close();
+    cleanup();
+  }
+});
+
+test("shape: tools/list before initialized gets the generic tools, registered once", async () => {
+  const { server, lines, cleanup } = shapeServer({});
+  const [serverSide, clientSide] = InMemoryTransport.createLinkedPair();
+  const replies = new Map<number, JSONRPCMessage>();
+  clientSide.onmessage = (m) => { if ("id" in m && typeof m.id === "number") replies.set(m.id, m); };
+  await server.connect(serverSide);
+  await clientSide.start();
+  const reply = async (id: number) => {
+    for (let i = 0; i < 100 && !replies.has(id); i++) await new Promise((r) => setTimeout(r, 5));
+    return replies.get(id) as { result?: { tools?: { name: string }[] }; error?: unknown };
+  };
+  try {
+    await clientSide.send({ jsonrpc: "2.0", id: 1, method: "initialize",
+      params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "codex-mcp-client", version: "1" } } });
+    const init = await reply(1) as { result?: { capabilities?: { tools?: unknown } } };
+    assert.deepEqual(init.result?.capabilities?.tools, { listChanged: true });
+    await clientSide.send({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
+    const listed = await reply(2);
+    assert.equal(listed.error, undefined);
+    assert.deepEqual(listed.result?.tools?.map((t) => t.name).sort(), GENERIC);
+    assert.deepEqual(chosenShape(server), { id: "generic", source: "default" });
+    await clientSide.send({ jsonrpc: "2.0", method: "notifications/initialized" }); // too late: no second set
+    await clientSide.send({ jsonrpc: "2.0", id: 3, method: "tools/list", params: {} });
+    const again = await reply(3);
+    assert.deepEqual(again.result?.tools?.map((t) => t.name).sort(), GENERIC);
+    assert.deepEqual(chosenShape(server), { id: "generic", source: "default" });
+    assert.deepEqual(lines, ["subharness: tool shape generic (default)"]);
+  } finally {
+    await server.close();
+    cleanup();
   }
 });

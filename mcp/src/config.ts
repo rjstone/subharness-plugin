@@ -28,6 +28,8 @@ export interface Config {
   /** Extra variables passed to the private opencode server: exact names, or a prefix ending in `*`. */
   passEnv: string[];
   stateDir: string;
+  /** Tool shape or harness name (SUBHARNESS_CLIENT_TYPE); unset: detected. */
+  clientType?: string;
 }
 
 type Env = Record<string, string | undefined>;
@@ -115,5 +117,6 @@ export function loadConfig(
       .split(",").map((s) => s.trim()).filter(Boolean),
     passEnv: passEnv(env),
     stateDir: stateDir(env, platform, home),
+    clientType: str(env, "SUBHARNESS_CLIENT_TYPE"),
   };
 }

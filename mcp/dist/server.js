@@ -36888,7 +36888,8 @@ function loadConfig(env, platform = process.platform, home = homedir()) {
     allowBroadDir: bool(env, "SUBHARNESS_ALLOW_BROAD_DIR", false),
     preferredProviders: (str(env, "SUBHARNESS_PREFERRED_PROVIDERS") ?? "").split(",").map((s) => s.trim()).filter(Boolean),
     passEnv: passEnv(env),
-    stateDir: stateDir(env, platform, home)
+    stateDir: stateDir(env, platform, home),
+    clientType: str(env, "SUBHARNESS_CLIENT_TYPE")
   };
 }
 
@@ -38213,6 +38214,62 @@ Could not list changed files: ${message(e)}`;
   return finish(outcome.status, outcome.error);
 }
 
+// src/client.ts
+var NAMES2 = {
+  generic: "generic",
+  gemini: "gemini",
+  codex: "codex",
+  copilot: "copilot",
+  cursor: "cursor",
+  augment: "augment",
+  devin: "devin",
+  antigravity: "antigravity",
+  cline: "cline",
+  claude: "generic",
+  "claude-code": "generic",
+  kiro: "generic",
+  amp: "generic",
+  vscode: "copilot",
+  "vs-code": "copilot",
+  auggie: "augment",
+  agy: "antigravity"
+};
+function shapeFromName(name) {
+  const key = name.trim().toLowerCase();
+  return Object.hasOwn(NAMES2, key) ? NAMES2[key] : void 0;
+}
+function shapeFromArgs(argv) {
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--client-type") return argv[i + 1];
+    if (a.startsWith("--client-type=")) return a.slice("--client-type=".length);
+  }
+  return void 0;
+}
+var MARKERS = [
+  ["COPILOT_PLUGIN_ROOT", "copilot"],
+  ["GEMINI_CLI", "gemini"],
+  ["CLINE_CONNECTOR_CLI_LAUNCH", "cline"],
+  ["CLAUDECODE", "generic"]
+];
+function shapeFromEnv(env) {
+  for (const [name, id] of MARKERS) if (env[name]) return id;
+  return void 0;
+}
+var CLIENTS = {
+  "claude-code": "generic",
+  "gemini-cli-mcp-client": "gemini",
+  "codex-mcp-client": "codex",
+  "hermes-mcp-client": "augment",
+  "@cline/core": "cline",
+  "Visual Studio Code": "copilot",
+  "Visual Studio Code - Insiders": "copilot",
+  "Code - OSS": "copilot"
+};
+function shapeFromClientInfo(name) {
+  return name !== void 0 && Object.hasOwn(CLIENTS, name) ? CLIENTS[name] : void 0;
+}
+
 // src/ops.ts
 import { randomBytes as randomBytes2 } from "node:crypto";
 import { realpathSync as realpathSync3, statSync as statSync4 } from "node:fs";
@@ -38823,6 +38880,36 @@ function serverVersion() {
   const url2 = new URL("../../plugin.config.json", import.meta.url);
   return JSON.parse(readFileSync4(url2, "utf8")).version;
 }
+var chosen = /* @__PURE__ */ new WeakMap();
+function chosenShape(server2) {
+  return chosen.get(server2);
+}
+function decideEarly(argv, cfg, env, log) {
+  for (const [value, source] of [[shapeFromArgs(argv), "argument"], [cfg.clientType, "environment"]]) {
+    if (value === void 0) continue;
+    const id2 = shapeFromName(value);
+    if (id2) return { id: id2, source };
+    log(`subharness: unknown client type "${value}", detecting instead`);
+  }
+  const id = shapeFromEnv(env);
+  return id ? { id, source: "environment" } : void 0;
+}
+function prepareLateTools(server2, fallback) {
+  const low = server2.server;
+  const set2 = low.setRequestHandler;
+  low.setRequestHandler = ((schema, handler) => {
+    const wrapped = schema === ListToolsRequestSchema || schema === CallToolRequestSchema ? (...a) => {
+      fallback();
+      return handler(...a);
+    } : handler;
+    return set2.call(low, schema, wrapped);
+  });
+  try {
+    server2.registerTool("subharness_pending", { description: "placeholder" }, () => ({ content: [] })).remove();
+  } finally {
+    low.setRequestHandler = set2;
+  }
+}
 function defaultBackend(cfg) {
   return new OpencodeBackend(cfg, cfg.server.kind === "private" ? pluginAgents({ editorShell: cfg.editorShell }) : {});
 }
@@ -38832,11 +38919,8 @@ function createServer2(deps = {}) {
   registry2.markRunningInterrupted();
   checkInterruptedWorktrees(registry2);
   registry2.prune();
-  const server2 = new McpServer(
-    { name: "subharness", version: serverVersion() },
-    { capabilities: { tools: {} } }
-  );
-  registerTools(server2, {
+  const server2 = new McpServer({ name: "subharness", version: serverVersion() });
+  const toolDeps = {
     cfg,
     backend: deps.backend ?? defaultBackend(cfg),
     registry: registry2,
@@ -38844,13 +38928,40 @@ function createServer2(deps = {}) {
     processCwd: deps.processCwd ?? process.cwd(),
     progressMs: deps.progressMs,
     stopGraceMs: deps.stopGraceMs
-  });
+  };
+  const log = deps.log ?? ((line) => void process.stderr.write(`${line}
+`));
+  const decide = (id, source) => {
+    if (chosen.has(server2)) return;
+    chosen.set(server2, { id, source });
+    log(`subharness: tool shape ${id} (${source})`);
+    const notify = server2.sendToolListChanged;
+    server2.sendToolListChanged = () => {
+    };
+    try {
+      registerTools(server2, toolDeps, SHAPES[id] ? id : "generic");
+    } finally {
+      server2.sendToolListChanged = notify;
+    }
+  };
+  const early = decideEarly(deps.argv ?? [], cfg, deps.env ?? process.env, log);
+  if (early) {
+    decide(early.id, early.source);
+  } else {
+    prepareLateTools(server2, () => decide("generic", "default"));
+    const previous = server2.server.oninitialized;
+    server2.server.oninitialized = () => {
+      previous?.();
+      const id = shapeFromClientInfo(server2.server.getClientVersion()?.name);
+      decide(id ?? "generic", id ? "client" : "default");
+    };
+  }
   return server2;
 }
 async function main() {
   const cfg = loadConfig(process.env);
   const backend = defaultBackend(cfg);
-  const server2 = createServer2({ cfg, backend });
+  const server2 = createServer2({ cfg, backend, argv: process.argv.slice(2) });
   let exiting = false;
   const exit = (code) => {
     if (exiting) return;
@@ -38879,6 +38990,7 @@ if (isMain()) {
   });
 }
 export {
+  chosenShape,
   createServer2 as createServer,
   defaultBackend,
   serverVersion

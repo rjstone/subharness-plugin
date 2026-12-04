@@ -81,3 +81,8 @@ test("SUBHARNESS_PASS_ENV: names and prefix globs", () => {
   assert.throws(() => loadConfig({ SUBHARNESS_PASS_ENV: "A*B" }), /SUBHARNESS_PASS_ENV/);
   assert.throws(() => loadConfig({ SUBHARNESS_PASS_ENV: "BAD-NAME" }), /SUBHARNESS_PASS_ENV/);
 });
+
+test("SUBHARNESS_CLIENT_TYPE: kept as given, unset by default", () => {
+  assert.equal(loadConfig({}).clientType, undefined);
+  assert.equal(loadConfig({ SUBHARNESS_CLIENT_TYPE: " Gemini " }).clientType, "Gemini");
+});
