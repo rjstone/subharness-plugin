@@ -81,6 +81,13 @@ Details and reasons are in `docs/superpowers/plans/2026-12-03-subharness-v0.1-le
   by the "abandoned" one. Microtasks drain before the grace timer fires, so no window was found;
   a guard would be untestable.
 
+## Deferred minors from the v0.2 (native tool shapes) review
+
+- [ ] The symlink warning is computed only for new runs, never on resume or send paths
+  (`ops.sendMessage`), in every shape.
+- [ ] Copilot `task` with `mode: "background"` replies "Moved to the background" even when the
+  caller asked for background from the start.
+
 ## Follow-ups from the first build
 
 - [ ] Validate `plugin.json` and `mcp.json` against vendored Agent Plugins 1.0 JSON schemas in
