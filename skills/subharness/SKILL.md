@@ -39,8 +39,11 @@ Ask for a concise answer; you pay for long reports in your own context.
 
 - Default: read-only (`subharness-reader`). It reads and searches with opencode's tools and runs
   only a few read-only shell commands (ls, cat, head, wc, pwd, git status/log/diff/show). It stays
-  inside the project directory (give paths relative to it), never reads `.env` files, and has no
-  web access. Use it for questions and reviews.
+  inside the project directory (give paths relative to it), never reads `.env` files or key
+  folders such as `.ssh`, and has no web access. Use it for questions and reviews. Limit: its
+  file tools follow symlinks, so a link in the project that points elsewhere lets it read there;
+  the result warns about tracked links like that. `/`, the home folder and folders above it are
+  refused as project directory.
 - Editing: set `isolation: "worktree"` (type `subharness-editor`). The subagent works in a
   new git worktree on its own branch; your working tree is never touched. By default it has no
   shell, so it cannot run builds or tests. The project must be a git repository, and repos that
@@ -72,15 +75,35 @@ automatic fallback: pick another model and call `send_message` or start again. W
 ## Review and merge a worktree
 
 The report of an editing run ends with the worktree path, the branch and the changed files.
-The changes are left uncommitted. Review before taking anything:
+The changes are left uncommitted. Review the whole diff before anything else, new files
+included, and before you commit, build, lint or test in the worktree:
 
 ```sh
-git -C <worktree> status
-git -C <worktree> diff
+git -C <worktree> add -A
+git -C <worktree> diff --cached --stat
+git -C <worktree> diff --cached
 ```
 
-To take the changes, commit them in the worktree and merge the branch, or apply the diff in
-your tree (`git -C <worktree> diff | git apply`). To discard: `git worktree remove <worktree>`
+Look hard at files that run code on your machine when you commit or use tools in the repo:
+git hooks (`.husky/`, `.githooks/`, whatever `core.hooksPath` points to), `package.json`
+scripts, lint-staged, eslint and prettier configs, `Makefile`, CI files (`.github/workflows/`
+and the like). Committing or running tools may execute them.
+
+To take the changes without running the repo's hooks, either apply them in your tree (run from
+your tree; new files are kept):
+
+```sh
+git -C <worktree> add -A && git -C <worktree> diff --cached --binary | git apply --index
+```
+
+or commit inside the worktree with hooks off and merge the branch the same way:
+
+```sh
+git -C <worktree> -c core.hooksPath=/dev/null commit --no-verify -m "<message>"
+git -c core.hooksPath=/dev/null merge --no-verify <branch>
+```
+
+To discard: `git worktree remove <worktree>` (add `--force` while it has uncommitted changes)
 and `git branch -D <branch>`. subharness never deletes worktrees itself.
 
 If a report says the worktree `.git` was modified and restored, treat the run's changes as

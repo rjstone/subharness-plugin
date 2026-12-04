@@ -47,8 +47,13 @@ days; worktrees are never deleted automatically.
   `question` (nobody could answer it). opencode's own agents (`build`, `general`, `explore`,
   `plan`) are refused.
 - **Read-only (default, `subharness-reader`).** No edit or write tool. It is confined to the
-  project directory: opencode's file tools refuse paths outside it, and `.env` files (any case,
-  any folder; `.env.example` excepted) are refused to the read and grep tools. The shell runs
+  project directory: opencode's file tools refuse paths outside it, but they follow symlinks
+  without checking where they lead, so a symlink in the project that points elsewhere is a way
+  out (when the project is a git repository, `agent` warns about tracked links that leave it;
+  untracked links are not checked). `.env` files (any case, any folder; `.env.example` excepted)
+  are refused to the read and grep tools, and well-known key folders and files (`.ssh`, `.aws`,
+  `.gnupg`, `.netrc`, `.config/gh`, `.claude/.credentials*`, `.docker/config.json`, `.kube`) and
+  `/proc/*/environ` and `cmdline` to the read and glob tools. The shell runs
   only `ls`, `cat`, `head`, `wc`, `pwd`, `git status`, `git log`, `git diff` and `git show`, with
   plain arguments: quotes, `\`, `$`, `=`, `~`, braces, brackets, redirects, pipes and command
   chaining are refused; so are arguments that are absolute paths or start with a dot (`..`, `./x`,
@@ -74,7 +79,14 @@ days; worktrees are never deleted automatically.
   Turn it on only for models and prompts you trust.
 - Isolation is refused for a repository that tracks a symlink pointing outside the repo (an
   absolute target, a `..` segment, or a link that resolves outside).
-- Not a git repository: editing is refused; read-only works anywhere.
+- Not a git repository: editing is refused; read-only works anywhere except in `/`, your home
+  folder or a folder above it, which are refused for every agent unless
+  `SUBHARNESS_ALLOW_BROAD_DIR=true`.
+- **Review before you take an editor's changes.** Check the diff first, especially files that run
+  code when you commit or use tools in the repo (git hooks such as `.husky/` or `.githooks/`,
+  `package.json` scripts, lint-staged, eslint or prettier config, `Makefile`, CI files). The
+  skill's "Review and merge a worktree" section has commands that take the changes without
+  running the repo's hooks.
 
 ## Server modes
 
