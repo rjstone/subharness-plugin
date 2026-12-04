@@ -21,9 +21,9 @@ generated from the harness's docs, not yet installed; **manual** = add the MCP s
 | Antigravity | install tested | `agy plugin install https://github.com/rjstone/subharness-plugin` |
 | Codex | install tested | `codex plugin marketplace add rjstone/subharness-plugin`, then `codex plugin add subharness@subharness` |
 | Copilot CLI | install tested | `copilot plugin marketplace add rjstone/subharness-plugin`, then `copilot plugin install subharness@subharness` |
-| Kiro | install tested | Powers panel > Add Custom Power > `https://github.com/rjstone/subharness-plugin` (CLI: `kiro-cli powers install <path to a clone>`) |
+| Kiro | install tested | tested: `kiro-cli powers install <path to a clone>`; from Kiro's docs (untested): Powers panel > Add Custom Power > `https://github.com/rjstone/subharness-plugin` |
 | Cursor | untested | copy a clone to `~/.cursor/plugins/local/subharness` |
-| Augment Auggie | untested | `auggie plugin marketplace add rjstone/subharness-plugin`, then enable it with `"enabledPlugins": {"subharness@subharness": true}` in Auggie's `settings.json` |
+| Augment Auggie | installed in Phase A; runtime untested | `auggie plugin marketplace add rjstone/subharness-plugin`, then enable it with `"enabledPlugins": {"subharness@subharness": true}` in Auggie's `settings.json` (the skill loaded; the MCP server did not start in a headless run without a model session) |
 | Devin | untested | `devin plugins install rjstone/subharness-plugin` |
 | VS Code | untested | setting `chat.plugins.marketplaces`: `["rjstone/subharness-plugin"]` |
 | Cline, Amp | manual | see "Cline and Amp" below |
@@ -53,6 +53,10 @@ plugin environment, else by the name the client sends when it connects, else `ge
 | `devin` | Devin | `run_subagent`, `read_subagent`, `stop`, `list`, `models` |
 | `antigravity` | Antigravity | `invoke_subagent`, `send_message`, `manage_subagents`, `wait`, `models` |
 | `cline` | Cline | `spawn_agent`, `wait`, `stop`, `list`, `models` |
+
+Cursor and Devin read the shared `.mcp.json`, which names no harness, and their client names are
+not confirmed yet: set `SUBHARNESS_CLIENT_TYPE=cursor` or `devin` in the server's environment to
+get their shape (otherwise they get `generic`). Augment is detected by its client name.
 
 The "Tools" section below describes the `generic` shape; the others map their parameters onto
 the same operations.
