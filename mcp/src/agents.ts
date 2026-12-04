@@ -63,6 +63,41 @@ const ENV_FILES: Rule[] = [
 ];
 
 /**
+ * Well-known places of keys and tokens in a home folder. The reader normally can't reach them (it is confined to
+ * the project, and a home folder or `/` as the project is refused unless SUBHARNESS_ALLOW_BROAD_DIR is set); these
+ * rules are a second line for that opt-in and for projects that contain such a folder.
+ */
+const SECRET_LOCATIONS: readonly string[] = [
+  ".ssh", ".aws", ".gnupg", ".netrc", ".config/gh", ".claude/.credentials*", ".docker/config.json", ".kube",
+];
+
+/**
+ * A secret location in every case spelling, kept short: the first three letters of its first part in both cases,
+ * every later letter `?` (one character, any case). A few unrelated names of the same shape are denied too.
+ */
+function secretSpellings(loc: string): string[] {
+  let seen = 0;
+  const shape = [...loc].map((ch, i) => {
+    const letter = ch.toLowerCase() !== ch.toUpperCase();
+    if (!letter) return ch;
+    return loc.slice(0, i).includes("/") || ++seen > 3 ? "?" : ch;
+  }).join("");
+  return caseVariants(shape);
+}
+
+/**
+ * The reader's read and glob tools never touch a secret location: the location itself, anything below it, anywhere
+ * in the path (read's resource is the file's path; glob's is its pattern), and `/proc/<pid>/environ` and
+ * `cmdline` (a process's environment and arguments). opencode's grep tool takes its search pattern as the
+ * resource, not the path it searches, so no rule can keep it out of a folder; external_directory still stops it
+ * outside the project.
+ */
+const SECRET_FILES: Rule[] = ["read", "glob"].flatMap((tool) => [
+  ...SECRET_LOCATIONS.flatMap(secretSpellings).flatMap((x) => [x, `${x}/*`, `*/${x}`, `*/${x}/*`].map((p) => deny(tool, p))),
+  ...["/proc/*/environ", "/proc/*/cmdline"].map((p) => deny(tool, p)),
+]);
+
+/**
  * Tools every subharness agent may use, after a deny of every tool (allowlist first: any tool opencode, an MCP
  * server, a custom tool or a plugin adds stays denied, and so does `question`, which nobody would answer).
  * opencode 2.4.4's tools (spike Q6): read, glob, grep and skill read; edit and write change files; shell runs
@@ -211,6 +246,7 @@ export function pluginAgents(o: { editorShell?: boolean } = {}): Record<"subharn
         ...READ_ONLY_COMMANDS.map((c) => allow("shell", c)),
         ...READER_SHELL_DENY.map((c) => deny("shell", c)),
         ...ENV_FILES,
+        ...SECRET_FILES,
         ...CONFINE_TO_DIRECTORY, // never allowed back: the reader stays in the project
       ],
     },

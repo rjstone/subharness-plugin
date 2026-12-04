@@ -36699,6 +36699,29 @@ var ENV_FILES = [
   ...["read", "grep"].flatMap((tool) => caseVariants(".env").flatMap((e) => [deny(tool, `*${e}`), deny(tool, `*${e}.*`)])),
   allow("read", "*.env.example")
 ];
+var SECRET_LOCATIONS = [
+  ".ssh",
+  ".aws",
+  ".gnupg",
+  ".netrc",
+  ".config/gh",
+  ".claude/.credentials*",
+  ".docker/config.json",
+  ".kube"
+];
+function secretSpellings(loc) {
+  let seen = 0;
+  const shape = [...loc].map((ch, i) => {
+    const letter = ch.toLowerCase() !== ch.toUpperCase();
+    if (!letter) return ch;
+    return loc.slice(0, i).includes("/") || ++seen > 3 ? "?" : ch;
+  }).join("");
+  return caseVariants(shape);
+}
+var SECRET_FILES = ["read", "glob"].flatMap((tool) => [
+  ...SECRET_LOCATIONS.flatMap(secretSpellings).flatMap((x) => [x, `${x}/*`, `*/${x}`, `*/${x}/*`].map((p) => deny(tool, p))),
+  ...["/proc/*/environ", "/proc/*/cmdline"].map((p) => deny(tool, p))
+]);
 var READ_TOOLS = Object.freeze(["read", "glob", "grep", "skill"]);
 var SHELL_PATH_DENY = ["* /*", "* .*", "*/.*", "*:.*"];
 var argument = (cmd, prefix) => [`${cmd} ${prefix}*`, `${cmd} * ${prefix}*`];
@@ -36778,6 +36801,7 @@ function pluginAgents(o = {}) {
         ...READ_ONLY_COMMANDS.map((c) => allow("shell", c)),
         ...READER_SHELL_DENY.map((c) => deny("shell", c)),
         ...ENV_FILES,
+        ...SECRET_FILES,
         ...CONFINE_TO_DIRECTORY
         // never allowed back: the reader stays in the project
       ]

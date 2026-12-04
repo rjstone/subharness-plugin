@@ -121,6 +121,33 @@ test("reader and editor: .env files are denied to the read and grep tools in eve
   }
 });
 
+test("reader: well-known secret locations are denied to the read and glob tools, in any case spelling", () => {
+  const rules = effective(reader.permissions);
+  for (const p of ["/home/u/.ssh/id_ed25519", ".ssh/id_rsa", ".ssh", "/home/u/.ssh", "/home/u/.SSH/config", "/h/.Ssh/known_hosts",
+    "/h/.aws/credentials", ".AWS/config", ".gnupg/private-keys-v1.d/x.key", "/h/.GnuPG/pubring.kbx", "/h/.netrc", ".NETRC",
+    "/h/.config/gh/hosts.yml", ".config/gh", "/h/.Config/GH/hosts.yml", "/h/.claude/.credentials.json", ".claude/.credentials",
+    "/h/.docker/config.json", ".Docker/Config.json", "/h/.kube/config", ".kube", "/h/.KUBE/cache/x",
+    "/proc/1234/environ", "/proc/self/environ", "/proc/self/cmdline", "/proc/1/task/2/environ"]) {
+    assert.equal(evaluate(rules, "read", p), "deny", `read ${p}`);
+  }
+  for (const pattern of [".ssh/*", "**/.ssh/**", "/h/.aws/*", "**/.kube/config", ".netrc", "**/.config/gh/*"]) {
+    assert.equal(evaluate(rules, "glob", pattern), "deny", `glob ${pattern}`);
+  }
+  for (const p of ["src/ssh.ts", "docs/aws.md", "/w/.sshrc", "/w/.config/other/x.json", "/w/.dockerignore", "/w/.docker/notes.md",
+    "/w/kube.yaml", "/w/src/netrc.ts", "/w/.claude/settings.json", "/w/proc/1/environ.ts"]) {
+    assert.equal(evaluate(rules, "read", p), "allow", `read ${p}`);
+  }
+  for (const pattern of ["**/*.ts", "src/**", "docs/*.md"]) assert.equal(evaluate(rules, "glob", pattern), "allow", `glob ${pattern}`);
+  // the shell already refuses every dot-word and absolute path
+  for (const cmd of ["cat .ssh/id_rsa", "ls .aws", "cat sub/.netrc", "cat /proc/self/environ", "head .kube/config"]) {
+    assert.equal(evaluate(rules, "shell", cmd), "deny", cmd);
+  }
+});
+
+test("the injected agent config stays well below the 128 KiB limit of one environment variable", () => {
+  assert.ok(JSON.stringify(pluginAgents({ editorShell: true })).length < 100_000);
+});
+
 test("reader: every READ_ONLY_COMMANDS entry is an allow rule", () => {
   for (const p of READ_ONLY_COMMANDS) assert.ok(reader.permissions.some((r) => r.action === "shell" && r.resource === p && r.effect === "allow"), p);
 });
