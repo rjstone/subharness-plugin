@@ -901,3 +901,30 @@ test("codex wait_agent on one failed target returns the JSON and report without 
     await t.close();
   }
 });
+
+test("read tools advertise the foreground limit as their max wait", async () => {
+  const fg = loadConfig({}).foregroundSeconds;
+  for (const [shape, tool] of [["copilot", "read_agent"], ["augment", "get-subagent-result"], ["devin", "read_subagent"]] as const) {
+    const t = (await listShape(shape)).find((x) => x.name === tool)!;
+    assert.ok(JSON.stringify(t).includes(`max ${fg} s`), `${shape} ${tool}: ${JSON.stringify(t)}`);
+  }
+});
+
+test("codex close_agent and list_agents label ids agent_id; spawn_agent JSON names the worktree", async () => {
+  const t = await codexSession({}, undefined, true);
+  try {
+    const j = JSON.parse((await t.call("spawn_agent", { message: "edit it", isolation: "worktree" })).text);
+    assert.match(j.worktree, /worktrees/);
+    await t.call("wait_agent", { targets: [j.agent_id], timeout_ms: 5000 });
+    const l = await t.call("list_agents");
+    assert.match(l.text, new RegExp(`agent_id: ${j.agent_id}`));
+    assert.doesNotMatch(l.text, /task_id/);
+    const c = await t.call("close_agent", { target: j.agent_id });
+    assert.match(c.text, new RegExp(`agent_id: ${j.agent_id}`));
+    assert.doesNotMatch(c.text, /task_id/);
+    const plain = JSON.parse((await t.call("spawn_agent", { message: "read it" })).text);
+    assert.equal(plain.worktree, undefined);
+  } finally {
+    await t.close();
+  }
+});

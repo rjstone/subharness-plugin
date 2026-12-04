@@ -4,7 +4,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Config } from "../config.ts";
 import { EDITOR, READER, failed, report, tool } from "../ops.ts";
 import type { Ops, ToolResult } from "../ops.ts";
-import { firstWords, mapAgentType, refuseNative, resumeNote, unsupported } from "./common.ts";
+import { agentList, firstWords, mapAgentType, refuseNative, registerModels, resumeNote, unsupported } from "./common.ts";
 import type { Shape } from "./index.ts";
 
 const DEFAULT_WAIT_MS = 30_000;
@@ -35,7 +35,8 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
       prompt: a.message, description: firstWords(a.message), model: a.model, run_in_background: true,
     }, extra);
     if (failed(r) || r.records.length !== 1) return text(r.text, true);
-    return text(JSON.stringify({ agent_id: r.records[0].id, nickname: r.records[0].description, ...(r.warning ? { warning: r.warning } : {}) }));
+    return text(JSON.stringify({ agent_id: r.records[0].id, nickname: r.records[0].description,
+      ...(r.records[0].worktree ? { worktree: r.records[0].worktree.path } : {}), ...(r.warning ? { warning: r.warning } : {}) }));
   }));
 
   server.registerTool("send_input", {
@@ -78,17 +79,14 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
   server.registerTool("close_agent", {
     description: "Stop a running or queued opencode subagent. Returns what it had written so far.",
     inputSchema: { target: z.string().describe("The agent_id to stop") },
-  }, tool(async (a: { target: string }) => (await ops.stop({ task_id: a.target })).text));
+  }, tool(async (a: { target: string }) => (await ops.stop({ task_id: a.target }, "agent_id")).text));
 
   server.registerTool("list_agents", {
     description: "List opencode subagents (newest first, with status and worktree) and the two agent types spawn_agent can use.",
     inputSchema: {},
-  }, tool(async () => (await ops.list()).text));
+  }, tool(async () => agentList((await ops.list()).records, "No agents.")));
 
-  server.registerTool("models", {
-    description: "List the models opencode can use, as provider/model ids for the model argument of spawn_agent.",
-    inputSchema: { filter: z.string().optional().describe("Only models whose id or name contains every word of this") },
-  }, tool(async (a: { filter?: string }) => (await ops.models(a)).text));
+  registerModels(server, ops, "spawn_agent");
 }
 
 export const codex: Shape = { id: "codex", register };

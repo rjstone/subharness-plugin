@@ -4,26 +4,16 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Config } from "../config.ts";
 import { EDITOR, READER, failed, report, tool } from "../ops.ts";
 import type { OpResult, Ops, ToolResult } from "../ops.ts";
-import { checkResume, mapAgentType, registerAgentIdCompanions, resumeNote, warned, worktreeLine } from "./common.ts";
+import { checkResume, mapAgentType, registerAgentIdCompanions, registerReadTool, started as startedIn, worktreeLine } from "./common.ts";
 import type { Shape } from "./index.ts";
 
-const DEFAULT_WAIT_S = 30;
-const MAX_WAIT_S = 300;
-const NOW_S = 0.001;
 const HINT = "call get-subagent-result with this agent_id";
 
-function started(r: OpResult): ToolResult {
-  const rec = r.records[0];
-  if (r.records.length !== 1) return { content: [{ type: "text", text: r.text }], isError: true };
-  if (r.background) {
-    const text = `Agent started in background.\nAgent ID: ${rec.id}\nType: ${rec.agent}\nDescription: ${rec.description}${worktreeLine(rec)}\n\n` +
-      "Use get-subagent-result to retrieve full results, or steer-subagent to send it messages.";
-    return { content: [{ type: "text", text: warned(r, text) }] };
-  }
-  return { content: [{ type: "text", text: warned(r, report(rec, "agent_id", HINT)) }], isError: failed(r) ? true : undefined };
-}
+const started = (r: OpResult): ToolResult => startedIn(r, HINT, (rec) =>
+  `Agent started in background.\nAgent ID: ${rec.id}\nType: ${rec.agent}\nDescription: ${rec.description}${worktreeLine(rec)}\n\n` +
+  "Use get-subagent-result to retrieve full results, or steer-subagent to send it messages.");
 
-function register(server: McpServer, ops: Ops, _cfg: Config): void {
+function register(server: McpServer, ops: Ops, cfg: Config): void {
   server.registerTool("agent", {
     description:
       "Launch a subagent on an opencode model with a complete prompt (it sees nothing of this conversation). plan and explore " +
@@ -52,23 +42,12 @@ function register(server: McpServer, ops: Ops, _cfg: Config): void {
     }, extra));
   }));
 
-  server.registerTool("get-subagent-result", {
-    description:
-      "Read an opencode subagent's status and report by agent ID. wait: true blocks until it finishes or the timeout; " +
+  registerReadTool(server, ops, cfg, {
+    name: "get-subagent-result", idParam: "agent_id", waitParam: "wait", timeoutDefault: 30, resumeTool: "steer-subagent", hint: HINT,
+    zeroMeansNow: true,
+    description: "Read an opencode subagent's status and report by agent ID. wait: true blocks until it finishes or the timeout; " +
       "otherwise it returns the current status at once.",
-    inputSchema: {
-      agent_id: z.string().describe("The agent ID from agent"),
-      wait: z.boolean().optional().describe("Wait for completion; default false returns current status"),
-      timeout: z.number().min(0).optional().describe(`Wait timeout in seconds (default ${DEFAULT_WAIT_S}, max ${MAX_WAIT_S}; 0 = status now)`),
-    },
-  }, tool(async (a: { agent_id: string; wait?: boolean; timeout?: number }, extra): Promise<ToolResult> => {
-    const asked = a.wait ? Math.min(a.timeout ?? DEFAULT_WAIT_S, MAX_WAIT_S) : 0;
-    const r = await ops.wait({ task_id: a.agent_id, timeout_seconds: asked > 0 ? asked : NOW_S }, extra);
-    if (r.records.length !== 1) return { content: [{ type: "text", text: r.text }], isError: true };
-    const rec = r.records[0];
-    const note = r.notes[rec.id] && resumeNote(r.notes[rec.id], "steer-subagent");
-    return { content: [{ type: "text", text: `${note ? `${note}\n\n` : ""}${report(rec, "agent_id", HINT)}` }] };
-  }));
+  });
 
   server.registerTool("steer-subagent", {
     description: "Send a message to a finished opencode subagent and run it again in the background. Follow it with get-subagent-result.",

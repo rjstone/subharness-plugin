@@ -4,15 +4,12 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Config } from "../config.ts";
 import { EDITOR, READER, failed, report, tool } from "../ops.ts";
 import type { Ops, ToolResult } from "../ops.ts";
-import { mapAgentType, resumeNote, taskLines, warned } from "./common.ts";
+import { agentList, mapAgentType, registerModels, registerReadTool, warned } from "./common.ts";
 import type { Shape } from "./index.ts";
 
-const DEFAULT_WAIT_S = 30;
-const MAX_WAIT_S = 180;
-const NOW_S = 0.001;
 const HINT = "call read_agent with this agent_id";
 
-function register(server: McpServer, ops: Ops, _cfg: Config): void {
+function register(server: McpServer, ops: Ops, cfg: Config): void {
   server.registerTool("task", {
     description:
       "Launch a subagent on an opencode model with a complete prompt (it sees nothing of this conversation). It is read-only " +
@@ -38,23 +35,11 @@ function register(server: McpServer, ops: Ops, _cfg: Config): void {
     return { content: [{ type: "text", text }], isError: failed(r) || r.records.length !== 1 ? true : undefined };
   }));
 
-  server.registerTool("read_agent", {
-    description:
-      "Read an opencode subagent's status and report by agent_id. wait: true blocks until it finishes or the timeout; " +
+  registerReadTool(server, ops, cfg, {
+    name: "read_agent", idParam: "agent_id", waitParam: "wait", timeoutDefault: 30, resumeTool: "write_agent", hint: HINT,
+    description: "Read an opencode subagent's status and report by agent_id. wait: true blocks until it finishes or the timeout; " +
       "otherwise it returns the current status at once.",
-    inputSchema: {
-      agent_id: z.string().describe("The agent_id from task"),
-      wait: z.boolean().optional().describe("Wait for completion; default false returns current status"),
-      timeout: z.number().positive().optional().describe(`Wait timeout in seconds (default ${DEFAULT_WAIT_S}, max ${MAX_WAIT_S})`),
-    },
-  }, tool(async (a: { agent_id: string; wait?: boolean; timeout?: number }, extra): Promise<ToolResult> => {
-    const seconds = a.wait ? Math.min(a.timeout ?? DEFAULT_WAIT_S, MAX_WAIT_S) : NOW_S;
-    const r = await ops.wait({ task_id: a.agent_id, timeout_seconds: seconds }, extra);
-    if (r.records.length !== 1) return { content: [{ type: "text", text: r.text }], isError: true };
-    const rec = r.records[0];
-    const note = r.notes[rec.id] && resumeNote(r.notes[rec.id], "write_agent");
-    return { content: [{ type: "text", text: `${note ? `${note}\n\n` : ""}${report(rec, "agent_id", HINT)}` }] };
-  }));
+  });
 
   server.registerTool("write_agent", {
     description: "Send a follow-up message to a finished opencode subagent and run it again in the background. Follow it with read_agent.",
@@ -75,8 +60,7 @@ function register(server: McpServer, ops: Ops, _cfg: Config): void {
     inputSchema: { include_completed: z.boolean().optional().describe("Also list finished agents; default false") },
   }, tool(async (a: { include_completed?: boolean }) => {
     const recs = (await ops.list()).records.filter((r) => a.include_completed || r.status === "running" || r.status === "queued");
-    const lines = recs.length ? taskLines(recs, "agent_id") : [a.include_completed ? "No agents." : "No active agents."];
-    return `Agents:\n${lines.join("\n")}\n\nAgent types: ${READER} (read-only, the default), ${EDITOR} (edits; needs isolation: "worktree").`;
+    return agentList(recs, a.include_completed ? "No agents." : "No active agents.");
   }));
 
   server.registerTool("stop_agent", {
@@ -84,10 +68,7 @@ function register(server: McpServer, ops: Ops, _cfg: Config): void {
     inputSchema: { agent_id: z.string().describe("The agent_id to stop") },
   }, tool(async (a: { agent_id: string }) => (await ops.stop({ task_id: a.agent_id }, "agent_id")).text));
 
-  server.registerTool("models", {
-    description: "List the models opencode can use, as provider/model ids for the model argument of task.",
-    inputSchema: { filter: z.string().optional().describe("Only models whose id or name contains every word of this") },
-  }, tool(async (a: { filter?: string }) => (await ops.models(a)).text));
+  registerModels(server, ops, "task");
 }
 
 export const copilot: Shape = { id: "copilot", register };

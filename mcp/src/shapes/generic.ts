@@ -4,6 +4,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Config } from "../config.ts";
 import { EDITOR, READER, failed, tool } from "../ops.ts";
 import type { AgentArgs, OpResult, Ops, ToolResult } from "../ops.ts";
+import { registerModels } from "./common.ts";
 import type { Shape } from "./index.ts";
 
 /** The report as a result; a foreground run that failed is an error. */
@@ -60,10 +61,7 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
     inputSchema: {},
   }, tool(async () => (await ops.list()).text));
 
-  server.registerTool("models", {
-    description: "List the models opencode can use, as provider/model ids for the model argument of agent.",
-    inputSchema: { filter: z.string().optional().describe("Only models whose id or name contains every word of this") },
-  }, tool(async (a: { filter?: string }) => (await ops.models(a)).text));
+  registerModels(server, ops, "agent");
 }
 
 export const generic: Shape = { id: "generic", register };

@@ -2,8 +2,8 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Config } from "../config.ts";
-import { EDITOR, READER, ToolError, statusLine, tool } from "../ops.ts";
-import type { OpResult, Ops } from "../ops.ts";
+import { EDITOR, READER, ToolError, failed, report, statusLine, tool } from "../ops.ts";
+import type { OpResult, Ops, ToolResult } from "../ops.ts";
 import type { TaskRecord } from "../registry.ts";
 
 const READER_TYPES = new Set([
@@ -85,8 +85,13 @@ export function registerCompanions(
     inputSchema: {},
   }, tool(async () => (await ops.list()).text));
 
-  if (want.has("models")) server.registerTool(names.models ?? "models", {
-    description: "List the models opencode can use, as provider/model ids for the model argument of the spawn tool.",
+  if (want.has("models")) registerModels(server, ops, "the spawn tool", names.models);
+}
+
+/** The models tool; `spawn` names what its ids are for (the model argument of that tool). */
+export function registerModels(server: McpServer, ops: Ops, spawn: string, name = "models"): void {
+  server.registerTool(name, {
+    description: `List the models opencode can use, as provider/model ids for the model argument of ${spawn}.`,
     inputSchema: { filter: z.string().optional().describe("Only models whose id or name contains every word of this") },
   }, tool(async (a: { filter?: string }) => (await ops.models(a)).text));
 }
@@ -122,15 +127,68 @@ export function registerAgentIdCompanions(server: McpServer, ops: Ops, spawn: st
   server.registerTool("list", {
     description: `List opencode subagents (newest first, with status and worktree) and the agent types ${spawn} can use.`,
     inputSchema: {},
-  }, tool(async () => {
-    const recs = (await ops.list()).records;
-    const lines = recs.length ? taskLines(recs, "agent_id") : ["No agents."];
-    return `Agents:\n${lines.join("\n")}\n\nAgent types: ${READER} (read-only, the default), ${EDITOR} (edits; needs isolation: "worktree").`;
-  }));
+  }, tool(async () => agentList((await ops.list()).records, "No agents.")));
 
-  server.registerTool("models", {
-    description: `List the models opencode can use, as provider/model ids for the model argument of ${spawn}.`,
-    inputSchema: { filter: z.string().optional().describe("Only models whose id or name contains every word of this") },
-  }, tool(async (a: { filter?: string }) => (await ops.models(a)).text));
+  registerModels(server, ops, spawn);
+}
+
+/** Tasks listed with `agent_id` labels, and the two agent types. */
+export function agentList(records: TaskRecord[], empty: string): string {
+  const lines = records.length ? taskLines(records, "agent_id") : [empty];
+  return `Agents:\n${lines.join("\n")}\n\nAgent types: ${READER} (read-only, the default), ${EDITOR} (edits; needs isolation: "worktree").`;
+}
+
+const NOW_S = 0.001;
+
+export interface ReadTool {
+  name: string;
+  /** The tool's id parameter (agent_id in every shape so far). */
+  idParam: string;
+  /** The boolean that asks to wait (wait, block). */
+  waitParam: string;
+  /** Seconds waited when the caller sets no timeout. */
+  timeoutDefault: number;
+  /** The tool that resumes a task, named in an interruption note. */
+  resumeTool: string;
+  /** How to follow a task still running ("call X with this agent_id"). */
+  hint: string;
+  description: string;
+  /** Accept timeout 0 as "status now" (Augment). */
+  zeroMeansNow?: boolean;
+}
+
+/**
+ * A read tool: one task's status and report by id, waiting (up to the foreground limit) only when asked; otherwise
+ * the status at once. Copilot read_agent, Augment get-subagent-result, Devin read_subagent.
+ */
+export function registerReadTool(server: McpServer, ops: Ops, cfg: Config, t: ReadTool): void {
+  const max = cfg.foregroundSeconds;
+  const timeout = t.zeroMeansNow ? z.number().min(0) : z.number().positive();
+  server.registerTool(t.name, {
+    description: `${t.description} Waits at most ${max} s.`,
+    inputSchema: {
+      [t.idParam]: z.string().describe("The agent_id"),
+      [t.waitParam]: z.boolean().optional().describe("Wait until it finishes or the timeout; default false returns the current status"),
+      timeout: timeout.optional().describe(`Seconds to wait (default ${t.timeoutDefault}, max ${max} s${t.zeroMeansNow ? "; 0 = status now" : ""})`),
+    },
+  }, tool(async (a: Record<string, unknown>, extra): Promise<ToolResult> => {
+    const asked = a[t.waitParam] ? Math.min((a.timeout as number | undefined) ?? t.timeoutDefault, max) : 0;
+    const r = await ops.wait({ task_id: a[t.idParam] as string, timeout_seconds: asked > 0 ? asked : NOW_S }, extra);
+    if (r.records.length !== 1) return { content: [{ type: "text", text: r.text }], isError: true };
+    const rec = r.records[0];
+    const note = r.notes[rec.id] && resumeNote(r.notes[rec.id], t.resumeTool);
+    return { content: [{ type: "text", text: `${note ? `${note}\n\n` : ""}${report(rec, "agent_id", t.hint)}` }] };
+  }));
+}
+
+/**
+ * A spawn or resume result: in the background, `background(rec)` (the shape's own words); in the foreground, the
+ * report (an error when the run failed). Either way after the warning, if any.
+ */
+export function started(r: OpResult, hint: string, background: (rec: TaskRecord) => string): ToolResult {
+  if (r.records.length !== 1) return { content: [{ type: "text", text: r.text }], isError: true };
+  const rec = r.records[0];
+  if (r.background) return { content: [{ type: "text", text: warned(r, background(rec)) }] };
+  return { content: [{ type: "text", text: warned(r, report(rec, "agent_id", hint)) }], isError: failed(r) ? true : undefined };
 }
 
