@@ -44,6 +44,7 @@ const CLIENTS: Record<string, ShapeId> = {
   "gemini-cli-mcp-client": "gemini",
   "codex-mcp-client": "codex",
   "copilot-cli": "copilot",
+  "cursor-vscode": "cursor",
   "hermes-mcp-client": "augment",
   "@cline/core": "cline",
   "Visual Studio Code": "copilot",

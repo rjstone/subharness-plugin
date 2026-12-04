@@ -38,3 +38,20 @@ Allowlist `downloads.cursor.com` (and likely `api2.cursor.sh`/auth hosts for any
 - Installed: official installer OK; `agent`/`cursor-agent` 2026.12.02-8b70b6c in /tmp/hx/cursor/home/.local/bin. No other blocked host.
 - Plugin: no `cursor-agent plugin install`; `agent plugin` has only `marketplace`. Copied the plugin to `~/.cursor/plugins/local/subharness` (minimal HOME) and also passed `--plugin-dir` (flag exists). `agent mcp list` (commands: login, list, list-tools, enable, disable) only reads `.cursor/mcp.json`/`~/.cursor/mcp.json`: "No MCP servers configured" even with the plugin present, so plugin MCP is not shown without a session.
 - Probe: `agent -p hi --plugin-dir ... --approve-mcps` -> "Authentication required. Please run 'agent login' first, or set CURSOR_API_KEY". `agent status`: Not logged in. MCP is never started before auth; no probe.log. clientInfo still unverified. Needs CURSOR_API_KEY or login.
+
+## Desktop app (Grok Build Agents Window), 2026-12-04
+- apt package `cursor` 3.32.25 (`downloads.cursor.com/aptrepo`). `cursor agent` / `grok-build agent`
+  only route to the legacy `cursor-agent` CLI (login required). Electron app run headless:
+  `xvfb-run /usr/share/cursor/cursor --no-sandbox --user-data-dir <dir> <project>` (the `cursor`
+  launcher detaches, so call the binary directly). No login.
+- Plugin in `~/.cursor/plugins/local/subharness` (plain copy): `loadUserLocalPlugin subharness
+  loaded`; MCP server id `plugin-subharness-subharness`.
+- Without network access to `api2/3/4.cursor.sh`, every MCP server (a trivial control too) fails with
+  `MCP IPC timeout: mcp.runCommand.mcp.createClient exceeded 10000ms`. With them allowed, the control
+  got `initialize` and `tools/list`; subharness's first try said `[unauthenticated]`, the retry started.
+- `.cursor-plugin/` wins over the root Agent Plugins `plugin.json`: the server ran as
+  `node <plugin>/mcp/dist/server.js` with `SUBHARNESS_STATE_DIR=${CLAUDE_PLUGIN_DATA}` (literal, from
+  `.mcp.json`).
+- `clientInfo` = `{"name":"cursor-vscode","version":"1.0.0"}`, protocol 2025-11-25, with elicitation,
+  roots and the MCP Apps extension.
+- Logs: `<user-data-dir>/logs/<date>/window1/mcp-server-<id>.workbench.log`, `mcpprocess.log`.

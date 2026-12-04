@@ -23,12 +23,15 @@ git).
   `clientInfo.name` is `grok-shell-<server name>`, matched by prefix; the `grok` shape mirrors its
   `spawn_subagent`, `get_command_or_subagent_output` and `kill_command_or_subagent`. This is the
   Grok Build Terminal UI (xAI's own CLI), not the Agents Window. A runtime subagent run with a model session is still untested.
-- [ ] **Grok Build Agents Window** (the Cursor desktop app, renamed): it loads both Agent Plugins (root
-  `plugin.json`) and `.cursor-plugin/plugin.json`, and does not expand `${PLUGIN_ROOT}`/`${PLUGIN_DATA}`
-  in `mcp.json`. Check which manifest wins when a plugin has both (template conflict 9): if the root
-  one does, our root `mcp.json` path stays unexpanded and the server fails to start. Also record its
-  `clientInfo` name (the legacy `cursor-agent` CLI shares the same plugins; both get the `cursor` shape
-  only through `SUBHARNESS_CLIENT_TYPE` until then). Needs a Cursor/Grok Build account.
+- [x] **Grok Build Agents Window** (the Cursor desktop app, renamed; apt package `cursor` 3.32.25),
+  run headless under Xvfb with no login: it loads the plugin from `~/.cursor/plugins/local/`, uses
+  `.cursor-plugin/plugin.json` + `.mcp.json` over the root `plugin.json` (the server ran from the
+  expanded `${CLAUDE_PLUGIN_ROOT}` path; `${CLAUDE_PLUGIN_DATA}` stays literal, so the state-dir
+  fallback is used), and sends `clientInfo` `cursor-vscode` (now mapped to `cursor`). Needs network
+  access to `api2/3/4.cursor.sh`, or every MCP server times out after 10 s. A model session needs a
+  login. The legacy `cursor-agent` CLI's client name is still unknown.
+- [ ] Template: Cursor's MCP docs list `type: "stdio"` as required for stdio servers; `.mcp.json` has
+  none and still works (3.32.25). Consider adding it (Claude accepts it).
 - [ ] **Runtime tests with accounts**: a real subagent run from Gemini CLI, Codex, Antigravity,
   Grok Build, Copilot CLI, Kiro, Cursor, Augment, Devin and VS Code (only the install and, for Gemini CLI, Codex and
   Copilot CLI, the tool listing are tested; README "Install"). Augment: check that a plugin's
@@ -122,8 +125,8 @@ Details and reasons are in `docs/superpowers/plans/2026-12-03-subharness-v0.1-le
 Each item names the conflict number in `AGENTS.md` where there is one. Use a throwaway repo made
 from the template, one real install per harness.
 
-- [ ] **Cursor**: which wins when both a root `plugin.json` and `.cursor-plugin/plugin.json`
-  exist (conflict 9)? superpowers ships only `.cursor-plugin/`, so this is not shown there.
+- [x] **Cursor**: with both a root `plugin.json` and `.cursor-plugin/plugin.json`, Cursor 3.32.25
+  uses `.cursor-plugin/` (its `.mcp.json`), 2026-12-04 (conflict 9).
 - [ ] **Codex**: root Agent Plugins `plugin.json` with `extensions.com.openai` vs
   `.codex-plugin/plugin.json` (superpowers' choice). Install both forms (conflict 13), and
   confirm `hooks: {}` stops Codex loading `hooks/hooks.json` (conflict 12).

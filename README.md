@@ -24,7 +24,7 @@ generated from the harness's docs, not yet installed; **manual** = add the MCP s
 | Copilot CLI | install and tool listing tested (own-provider mode) | `copilot plugin marketplace add rjstone/subharness-plugin`, then `copilot plugin install subharness@subharness` |
 | Kiro | install tested | tested: `kiro-cli powers install <path to a clone>`; from Kiro's docs (untested): Powers panel > Add Custom Power > `https://github.com/rjstone/subharness-plugin` |
 | Grok Build | install and MCP tested (no-login headless run) | `grok plugin install https://github.com/rjstone/subharness-plugin --trust` (or a local clone's path; `--trust` is required for a local path) |
-| Cursor | untested | copy a clone to `~/.cursor/plugins/local/subharness` |
+| Cursor / Grok Build Agents Window | MCP starts (no login, headless) | copy a clone to `~/.cursor/plugins/local/subharness` |
 | Augment Auggie | installed in Phase A; runtime untested | `auggie plugin marketplace add rjstone/subharness-plugin`, then enable it with `"enabledPlugins": {"subharness@subharness": true}` in Auggie's `settings.json` (the skill loaded; the MCP server did not start in a headless run without a model session) |
 | Devin | untested | `devin plugins install rjstone/subharness-plugin` |
 | VS Code | untested | setting `chat.plugins.marketplaces`: `["rjstone/subharness-plugin"]` |
@@ -63,11 +63,12 @@ for the plugin; any name a user gives the server matches the `grok-shell-` prefi
 `search_tool` and `use_tool`, so the model finds them by searching. `spawn_subagent` runs in the background
 by default; `isolation: "none"` (or none) is a read-only reader, `"worktree"` an editor in a git worktree.
 The Grok Build Agents Window is the renamed Cursor desktop app; it and the legacy `cursor-agent` CLI
-use the Cursor plugin form and the `cursor` shape.
+use the Cursor plugin form and the `cursor` shape. The app sends the client name `cursor-vscode`
+(verified with Cursor 3.32.25), which selects the `cursor` shape.
 
-Cursor and Devin read the shared `.mcp.json`, which names no harness, and their client names are
-not confirmed yet: set `SUBHARNESS_CLIENT_TYPE=cursor` or `devin` in the server's environment to
-get their shape (otherwise they get `generic`). Augment is detected by its client name.
+Devin reads the shared `.mcp.json`, which names no harness, and its client name is not confirmed
+yet: set `SUBHARNESS_CLIENT_TYPE=devin` in the server's environment to get its shape (otherwise it
+gets `generic`). Augment is detected by its client name.
 
 The "Tools" section below describes the `generic` shape; the others map their parameters onto
 the same operations. A native parameter subharness can't honour (Cursor's `attachments`, Codex's
