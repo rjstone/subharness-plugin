@@ -12,12 +12,13 @@ import { cursor } from "./cursor.ts";
 import { devin } from "./devin.ts";
 import { gemini } from "./gemini.ts";
 import { generic } from "./generic.ts";
+import { grok } from "./grok.ts";
 
-export type ShapeId = "generic" | "gemini" | "codex" | "copilot" | "cursor" | "augment" | "devin" | "antigravity" | "cline";
+export type ShapeId = "generic" | "gemini" | "codex" | "copilot" | "cursor" | "augment" | "devin" | "antigravity" | "cline" | "grok";
 
 export interface Shape {
   id: ShapeId;
   register(server: McpServer, ops: Ops, cfg: Config): void;
 }
 
-export const SHAPES: Record<ShapeId, Shape> = { generic, gemini, cline, codex, copilot, cursor, augment, devin, antigravity };
+export const SHAPES: Record<ShapeId, Shape> = { generic, gemini, cline, codex, copilot, cursor, augment, devin, antigravity, grok };

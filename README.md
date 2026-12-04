@@ -23,6 +23,7 @@ generated from the harness's docs, not yet installed; **manual** = add the MCP s
 | Codex | install tested | `codex plugin marketplace add rjstone/subharness-plugin`, then `codex plugin add subharness@subharness` |
 | Copilot CLI | install and tool listing tested (own-provider mode) | `copilot plugin marketplace add rjstone/subharness-plugin`, then `copilot plugin install subharness@subharness` |
 | Kiro | install tested | tested: `kiro-cli powers install <path to a clone>`; from Kiro's docs (untested): Powers panel > Add Custom Power > `https://github.com/rjstone/subharness-plugin` |
+| Grok Build | install and MCP tested (no-login headless run) | `grok plugin install https://github.com/rjstone/subharness-plugin --trust` (or a local clone's path; `--trust` is required for a local path) |
 | Cursor | untested | copy a clone to `~/.cursor/plugins/local/subharness` |
 | Augment Auggie | installed in Phase A; runtime untested | `auggie plugin marketplace add rjstone/subharness-plugin`, then enable it with `"enabledPlugins": {"subharness@subharness": true}` in Auggie's `settings.json` (the skill loaded; the MCP server did not start in a headless run without a model session) |
 | Devin | untested | `devin plugins install rjstone/subharness-plugin` |
@@ -54,6 +55,14 @@ plugin environment, else by the name the client sends when it connects, else `ge
 | `devin` | Devin | `run_subagent`, `read_subagent`, `stop`, `list`, `models` |
 | `antigravity` | Antigravity | `invoke_subagent`, `send_message`, `manage_subagents`, `wait`, `models` |
 | `cline` | Cline | `spawn_agent`, `wait`, `stop`, `list`, `models` |
+| `grok` | Grok Build | `spawn_subagent`, `get_command_or_subagent_output`, `kill_command_or_subagent`, `models` |
+
+Grok Build is detected by its client name, `grok-shell-<server name>` (verified live: `grok-shell-subharness`
+for the plugin; any name a user gives the server matches the `grok-shell-` prefix). Its tool-name prefix is
+`subharness__` (so `subharness__spawn_subagent`), as in Cline, and Grok reaches MCP tools through its
+`search_tool` and `use_tool`, so the model finds them by searching. `spawn_subagent` runs in the background
+by default; `isolation: "none"` (or none) is a read-only reader, `"worktree"` an editor in a git worktree.
+Grok Build supersedes the Cursor CLI.
 
 Cursor and Devin read the shared `.mcp.json`, which names no harness, and their client names are
 not confirmed yet: set `SUBHARNESS_CLIENT_TYPE=cursor` or `devin` in the server's environment to
@@ -233,7 +242,7 @@ Set these in the MCP server's environment (for Claude Code, the shell you start 
 | `SUBHARNESS_HTTP_TIMEOUT_MS` | `60000` | limit on each request to opencode's API (not the event stream of a run) |
 | `SUBHARNESS_PASS_ENV` | none | extra variables for the private opencode server (names, or prefixes ending in `*`; see "Keys") |
 | `SUBHARNESS_ALLOW_BROAD_DIR` | `false` | allow `/`, your home folder or a folder above it as the project directory |
-| `SUBHARNESS_CLIENT_TYPE` or `--client-type` | detected (environment markers, then the client's name; else `generic`) | tool shape: `generic`, `gemini`, `codex`, `copilot`, `cursor`, `augment`, `devin`, `antigravity`, `cline`, or a harness name (`claude`, `claude-code`, `kiro`, `amp`, `vscode`, `vs-code`, `auggie`, `agy`); the command-line argument wins |
+| `SUBHARNESS_CLIENT_TYPE` or `--client-type` | detected (environment markers, then the client's name; else `generic`) | tool shape: `generic`, `gemini`, `codex`, `copilot`, `cursor`, `augment`, `devin`, `antigravity`, `cline`, `grok`, or a harness name (`claude`, `claude-code`, `kiro`, `amp`, `vscode`, `vs-code`, `auggie`, `agy`); the command-line argument wins |
 | `SUBHARNESS_STATE_DIR` | set by the plugin to its data folder (`${CLAUDE_PLUGIN_DATA}` in Claude Code); unset: `$XDG_STATE_HOME/subharness`, `~/.local/state/subharness` or `%LOCALAPPDATA%\subharness` | registry, worktrees and the private server's state |
 
 When an MCP server exits, its running tasks are marked `interrupted` when the next server starts;

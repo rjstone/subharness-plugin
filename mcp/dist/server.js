@@ -38225,6 +38225,7 @@ var NAMES2 = {
   devin: "devin",
   antigravity: "antigravity",
   cline: "cline",
+  grok: "grok",
   claude: "generic",
   "claude-code": "generic",
   kiro: "generic",
@@ -38263,8 +38264,11 @@ var CLIENTS = {
   "Visual Studio Code - Insiders": "copilot",
   "Code - OSS": "copilot"
 };
+var GROK_PREFIX = "grok-shell-";
 function shapeFromClientInfo(name) {
-  return name !== void 0 && Object.hasOwn(CLIENTS, name) ? CLIENTS[name] : void 0;
+  if (name === void 0) return void 0;
+  if (Object.hasOwn(CLIENTS, name)) return CLIENTS[name];
+  return name.startsWith(GROK_PREFIX) ? "grok" : void 0;
 }
 
 // src/ops.ts
@@ -38954,11 +38958,11 @@ function registerReadTool(server2, ops, cfg, t) {
 ` : ""}${report(rec, "agent_id", t.hint)}` }] };
   }));
 }
-function started(r, hint, background) {
+function started(r, hint, background, idLabel = "agent_id") {
   if (r.records.length !== 1) return { content: [{ type: "text", text: r.text }], isError: true };
   const rec = r.records[0];
   if (r.background) return { content: [{ type: "text", text: warned(r, background(rec)) }] };
-  return { content: [{ type: "text", text: warned(r, report(rec, "agent_id", hint)) }], isError: failed(r) ? true : void 0 };
+  return { content: [{ type: "text", text: warned(r, report(rec, idLabel, hint)) }], isError: failed(r) ? true : void 0 };
 }
 
 // src/shapes/cline.ts
@@ -39090,7 +39094,7 @@ function register3(server2, ops, cfg) {
       }).strict()).min(1).max(8).describe("Subagents to launch concurrently")
     }
   }, tool(async (a, extra) => {
-    let started4 = 0;
+    let started5 = 0;
     const lines = [];
     const warnings = /* @__PURE__ */ new Set();
     for (const s of a.Subagents) {
@@ -39105,13 +39109,13 @@ function register3(server2, ops, cfg) {
         if (r.records.length !== 1) throw new ToolError(r.text);
         if (r.warning) warnings.add(r.warning);
         lines.push(`${s.TypeName}: ${ID_LABEL} ${r.records[0].id}`);
-        started4++;
+        started5++;
       } catch (e) {
         if (!(e instanceof ToolError) && !(e instanceof BackendUnavailable)) console.error("subharness: invoke_subagent entry failed:", e);
         lines.push(`${s.TypeName}: ${e instanceof ToolError ? "refused" : "failed"}: ${e instanceof ToolError ? reason(e) : errorText2(e)}`);
       }
     }
-    return text2([...warnings, ...lines].join("\n"), started4 === 0);
+    return text2([...warnings, ...lines].join("\n"), started5 === 0);
   }));
   server2.registerTool("send_message", {
     description: "Send a message to an opencode subagent by conversation id and run it again in the background. Follow it with wait.",
@@ -39432,19 +39436,101 @@ function register9(server2, ops, cfg) {
 }
 var generic = { id: "generic", register: register9 };
 
+// src/shapes/grok.ts
+var HINT4 = "call get_command_or_subagent_output with this subagent_id";
+var NOW_S2 = 1e-3;
+var MAX_TIMEOUT_MS = 36e5;
+var started4 = (r, asked) => started(r, HINT4, (rec) => asked ? `Background subagent started (subagent_id=${rec.id}).${worktreeLine(rec)}` : report(rec, "subagent_id", HINT4), "subagent_id");
+function register10(server2, ops, cfg) {
+  const max = cfg.foregroundSeconds;
+  server2.registerTool("spawn_subagent", {
+    description: `Start a subagent on an opencode model that works on a task independently and reports back.
+
+## Usage notes
+- background is true by default. The call then returns a subagent_id immediately. To wait for it, use get_command_or_subagent_output.
+- With background false, the call waits up to ${max} s for the subagent to finish and returns its final message and subagent_id. If it is still running then, the call returns its subagent_id and the subagent keeps running in the background.
+- A subagent starts with a new conversation and does not see yours, so put everything it needs in the prompt. This tool has no parameter for an agent type or role: put the role in the prompt.
+- By default (isolation none) the subagent is a read-only reader (${READER}): it reads, searches and answers but cannot change files. Set isolation to "worktree" to let it change files: it then works as ${EDITOR} in a new git worktree on its own branch, your workspace is untouched, and the result gives the worktree path.
+- To continue a finished subagent, pass its subagent_id in resume_from. The same subagent continues with its earlier context (the subagent_id stays the same) and prompt is the next message. Its isolation and model can't change.`,
+    inputSchema: {
+      prompt: external_exports.string().min(1).describe("The full task prompt for the subagent to execute (with resume_from, the next message)."),
+      description: external_exports.string().min(1).describe("Short description of the task (3-5 words)."),
+      background: external_exports.boolean().optional().describe("Returns immediately with a subagent_id. Use the task output tool to retrieve results. This is set to true by default."),
+      isolation: external_exports.enum(["none", "worktree"]).nullable().optional().describe(
+        'Isolation mode: "none" (default, a read-only reader) or "worktree" (an editor in its own git worktree; its edits do not affect your workspace).'
+      ),
+      resume_from: external_exports.string().nullable().optional().describe("Resume from a previously completed subagent's conversation. Pass the subagent_id returned by a prior spawn_subagent call."),
+      cwd: external_exports.string().nullable().optional().describe('Explicit project directory for the subagent. Mutually exclusive with isolation="worktree". Not allowed with resume_from.'),
+      model: external_exports.string().nullable().optional().describe('Optional model as "provider/model[#variant]" or loose words (see models). Do not pass if resume_from is set.')
+    }
+  }, tool(async (a, extra) => {
+    const worktree = a.isolation === "worktree";
+    const background = a.background ?? true;
+    if (a.cwd && worktree) throw new ToolError('cwd and isolation: "worktree" are mutually exclusive');
+    if (a.resume_from) {
+      if (a.cwd) throw new ToolError("cwd can't be used with resume_from: the resumed subagent keeps its directory");
+      await checkResume(ops, a.resume_from, void 0, worktree ? "worktree" : void 0, a.model ?? void 0);
+      return started4(await ops.sendMessage({ task_id: a.resume_from, message: a.prompt, run_in_background: background }, extra), background);
+    }
+    return started4(await ops.agent({
+      ...mapAgentType(void 0, worktree),
+      prompt: a.prompt,
+      description: a.description,
+      model: a.model ?? void 0,
+      run_in_background: background,
+      cwd: a.cwd ?? void 0
+    }, extra), background);
+  }));
+  server2.registerTool("get_command_or_subagent_output", {
+    description: `Get the output and status of opencode subagents.
+
+- Pass the subagent_ids from spawn_subagent in task_ids. Leave task_ids empty to list all subagents with their status.
+- Set timeout_ms to wait up to that long for all the tasks to finish (at most ${max * 1e3} ms: longer values are cut to that). Leave it out to get the current status immediately. A subagent still running when the wait ends shows status running: call again.
+- The result has the report and the status of each subagent.`,
+    inputSchema: {
+      task_ids: external_exports.array(external_exports.string()).optional().describe("One or more task IDs (subagent_ids). Empty lists all."),
+      timeout_ms: external_exports.number().int().min(0).max(MAX_TIMEOUT_MS).nullable().optional().describe(
+        `How long to wait in milliseconds. Capped at ${max * 1e3}. Leave it out or pass 0 to return at once.`
+      )
+    }
+  }, tool(async (a, extra) => {
+    const ids = a.task_ids ?? [];
+    if (ids.length === 0) {
+      const recs = (await ops.list()).records;
+      return `Subagents:
+${(recs.length ? taskLines(recs, "subagent_id") : ["No subagents."]).join("\n")}`;
+    }
+    const ms = a.timeout_ms ?? 0;
+    const r = await ops.wait({ task_id: ids, timeout_seconds: ms > 0 ? Math.min(ms / 1e3, max) : NOW_S2 }, extra);
+    const text3 = r.records.map((rec) => {
+      const note = r.notes[rec.id] && resumeNote(r.notes[rec.id], "spawn_subagent with resume_from");
+      return `${note ? `${note}
+
+` : ""}${report(rec, "subagent_id", HINT4)}`;
+    }).join("\n\n---\n\n");
+    return { content: [{ type: "text", text: text3 || r.text }], isError: r.records.length === 0 ? true : void 0 };
+  }));
+  server2.registerTool("kill_command_or_subagent", {
+    description: "Stop a running or queued opencode subagent. Returns what it had written so far. The tool succeeds if the subagent stopped or had already finished.",
+    inputSchema: { task_id: external_exports.string().describe("ID of the task to stop (a subagent_id).") }
+  }, tool(async (a) => (await ops.stop({ task_id: a.task_id }, "subagent_id")).text));
+  registerModels(server2, ops, "spawn_subagent");
+}
+var grok = { id: "grok", register: register10 };
+
 // src/shapes/index.ts
-var SHAPES = { generic, gemini, cline, codex, copilot, cursor, augment, devin, antigravity };
+var SHAPES = { generic, gemini, cline, codex, copilot, cursor, augment, devin, antigravity, grok };
 
 // src/tools.ts
 function registerTools(server2, deps, shape = "generic") {
   const s = SHAPES[shape];
   if (!s) throw new Error(`unknown tool shape "${shape}"`);
-  const register10 = server2.registerTool;
-  server2.registerTool = ((name, config2, cb) => register10.call(server2, name, { ...config2, inputSchema: external_exports.object(config2.inputSchema ?? {}).strict() }, cb));
+  const register11 = server2.registerTool;
+  server2.registerTool = ((name, config2, cb) => register11.call(server2, name, { ...config2, inputSchema: external_exports.object(config2.inputSchema ?? {}).strict() }, cb));
   try {
     s.register(server2, createOps(server2, deps), deps.cfg);
   } finally {
-    server2.registerTool = register10;
+    server2.registerTool = register11;
   }
 }
 

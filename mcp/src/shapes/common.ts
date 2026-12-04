@@ -183,12 +183,12 @@ export function registerReadTool(server: McpServer, ops: Ops, cfg: Config, t: Re
 
 /**
  * A spawn or resume result: in the background, `background(rec)` (the shape's own words); in the foreground, the
- * report (an error when the run failed). Either way after the warning, if any.
+ * report (an error when the run failed), its id labelled `idLabel`. Either way after the warning, if any.
  */
-export function started(r: OpResult, hint: string, background: (rec: TaskRecord) => string): ToolResult {
+export function started(r: OpResult, hint: string, background: (rec: TaskRecord) => string, idLabel = "agent_id"): ToolResult {
   if (r.records.length !== 1) return { content: [{ type: "text", text: r.text }], isError: true };
   const rec = r.records[0];
   if (r.background) return { content: [{ type: "text", text: warned(r, background(rec)) }] };
-  return { content: [{ type: "text", text: warned(r, report(rec, "agent_id", hint)) }], isError: failed(r) ? true : undefined };
+  return { content: [{ type: "text", text: warned(r, report(rec, idLabel, hint)) }], isError: failed(r) ? true : undefined };
 }
 

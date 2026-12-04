@@ -42,7 +42,8 @@ test("every shape lists short names, opencode in each description and small sche
     const tools = await listShape(shape.id);
     assert.ok(tools.length > 0, shape.id);
     for (const t of tools) {
-      assert.match(t.name, /^[A-Za-z0-9_-]{1,29}$/, `${shape.id}: ${t.name}`);
+      // Grok's native get_command_or_subagent_output is 30 characters; the shape mirrors it exactly.
+      assert.match(t.name, shape.id === "grok" ? /^[A-Za-z0-9_-]{1,30}$/ : /^[A-Za-z0-9_-]{1,29}$/, `${shape.id}: ${t.name}`);
       assert.match(t.description ?? "", /opencode/, `${shape.id}: ${t.name}`);
       assert.ok(JSON.stringify(t.inputSchema).length < 5000, `${shape.id}: ${t.name} schema too large`);
     }
@@ -829,6 +830,8 @@ const WARN_CALLS: [ShapeId, string, Record<string, unknown>][] = [
   ["devin", "run_subagent", { title: "read", prompt: "read" }],
   ["devin", "run_subagent", { title: "read", prompt: "read", is_background: true }],
   ["antigravity", "invoke_subagent", { Subagents: [{ TypeName: "research", Role: "Reader", Prompt: "read" }] }],
+  ["grok", "spawn_subagent", { prompt: "read", description: "read" }],
+  ["grok", "spawn_subagent", { prompt: "read", description: "read", background: false }],
 ];
 
 test("every shape's spawn tool shows the tracked-symlink warning", async () => {
@@ -980,6 +983,170 @@ test("resume with isolation is refused", async () => {
     assert.equal(r.isError, true, r.text);
     assert.match(r.text, /resume continues the existing task; its agent and worktree can't change/);
     assert.equal(t.backend.prompts.length, n);
+  } finally {
+    await t.close();
+  }
+});
+
+// Grok Build
+test("grok lists its three native tools and models, with the native parameter names", async () => {
+  const tools = await listShape("grok");
+  assert.deepEqual(tools.map((t) => t.name), ["spawn_subagent", "get_command_or_subagent_output", "kill_command_or_subagent", "models"]);
+  const props = (n: string) => Object.keys((tools.find((t) => t.name === n)!.inputSchema as { properties: object }).properties);
+  assert.deepEqual(props("spawn_subagent"), ["prompt", "description", "background", "isolation", "resume_from", "cwd", "model"]);
+  assert.deepEqual(props("get_command_or_subagent_output"), ["task_ids", "timeout_ms"]);
+  assert.deepEqual(props("kill_command_or_subagent"), ["task_id"]);
+});
+
+test("grok spawn_subagent defaults to the background and the output tool returns the report", async () => {
+  const t = await codexSession({}, undefined, false, "grok");
+  try {
+    const r = await t.call("spawn_subagent", { prompt: "look around", description: "look" });
+    assert.equal(r.isError, false, r.text);
+    assert.match(r.text, /Background subagent started \(subagent_id=/);
+    const id = bgId(r.text, /subagent_id=([A-Za-z0-9_-]+)/);
+    assert.equal(t.backend.prompts[0].agent, "subharness-reader");
+    const w = await t.call("get_command_or_subagent_output", { task_ids: [id], timeout_ms: 5000 });
+    assert.equal(w.isError, false, w.text);
+    assert.match(w.text, /the report/);
+    assert.match(w.text, new RegExp(`subagent_id: ${id} \\| status: completed`));
+    // null and 0 mean status now
+    const n = await t.call("get_command_or_subagent_output", { task_ids: [id], timeout_ms: null });
+    assert.match(n.text, /status: completed/);
+    const z = await t.call("get_command_or_subagent_output", { task_ids: [id], timeout_ms: 0 });
+    assert.match(z.text, /status: completed/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("grok spawn_subagent with background false waits and returns the report", async () => {
+  const t = await codexSession({}, undefined, false, "grok");
+  try {
+    const r = await t.call("spawn_subagent", { prompt: "look", description: "look", background: false, isolation: null });
+    assert.equal(r.isError, false, r.text);
+    assert.match(r.text, /the report/);
+    assert.match(r.text, /subagent_id: [A-Za-z0-9_-]+ \| status: completed/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("grok foreground wait that outlasts the limit moves to the background with a hint", async () => {
+  const g = await codexSession({ SUBHARNESS_FOREGROUND_SECONDS: "1" }, undefined, false, "grok");
+  try {
+    g.backend.delayMs = 3000;
+    const r = await g.call("spawn_subagent", { prompt: "slow", description: "slow", background: false });
+    assert.equal(r.isError, false, r.text);
+    assert.match(r.text, /Moved to the background; call get_command_or_subagent_output with this subagent_id/);
+    const id = bgId(r.text, /subagent_id: ([A-Za-z0-9_-]+)/);
+    const now = await g.call("get_command_or_subagent_output", { task_ids: [id] });
+    assert.match(now.text, /status: running/);
+    const w = await g.call("get_command_or_subagent_output", { task_ids: [id], timeout_ms: 3_600_000 });
+    assert.match(w.text, /status: running/); // capped at the foreground limit, still running
+    const done = await g.call("get_command_or_subagent_output", { task_ids: [id], timeout_ms: 10_000 });
+    assert.match(done.text, /status: completed/);
+  } finally {
+    await g.close();
+  }
+});
+
+test("grok get_command_or_subagent_output with no task_ids lists the subagents", async () => {
+  const t = await codexSession({}, undefined, false, "grok");
+  try {
+    assert.match((await t.call("get_command_or_subagent_output", {})).text, /No subagents\./);
+    const r = await t.call("spawn_subagent", { prompt: "p", description: "first one" });
+    const id = bgId(r.text, /subagent_id=([A-Za-z0-9_-]+)/);
+    const l = await t.call("get_command_or_subagent_output", { task_ids: [] });
+    assert.match(l.text, new RegExp(`subagent_id: ${id}`));
+    assert.match(l.text, /first one/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("grok get_command_or_subagent_output waits for all listed subagents", async () => {
+  const t = await codexSession({}, undefined, false, "grok");
+  try {
+    const ids = [];
+    for (const d of ["a", "b"]) ids.push(bgId((await t.call("spawn_subagent", { prompt: d, description: d })).text, /subagent_id=([A-Za-z0-9_-]+)/));
+    const w = await t.call("get_command_or_subagent_output", { task_ids: ids, timeout_ms: 5000 });
+    for (const id of ids) assert.match(w.text, new RegExp(`subagent_id: ${id} \\| status: completed`));
+  } finally {
+    await t.close();
+  }
+});
+
+test("grok resume_from continues the same subagent; model, isolation and cwd are refused with it", async () => {
+  const t = await codexSession({}, undefined, false, "grok");
+  try {
+    const first = await t.call("spawn_subagent", { prompt: "p", description: "d", background: false });
+    const id = bgId(first.text, /subagent_id: ([A-Za-z0-9_-]+)/);
+    const again = await t.call("spawn_subagent", { prompt: "and more", description: "d", resume_from: id });
+    assert.equal(again.isError, false, again.text);
+    assert.match(again.text, new RegExp(`subagent_id=${id}`));
+    assert.equal(t.backend.prompts.at(-1)!.text, "and more");
+    assert.equal(t.backend.sessions.length, 1);
+    const n = t.backend.prompts.length;
+    const m = await t.call("spawn_subagent", { prompt: "x", description: "d", resume_from: id, model: "some/model" });
+    assert.equal(m.isError, true);
+    assert.match(m.text, /resume keeps the task's model/);
+    const i = await t.call("spawn_subagent", { prompt: "x", description: "d", resume_from: id, isolation: "worktree" });
+    assert.equal(i.isError, true);
+    assert.match(i.text, /resume continues the existing task/);
+    const c = await t.call("spawn_subagent", { prompt: "x", description: "d", resume_from: id, cwd: t.project });
+    assert.equal(c.isError, true);
+    assert.match(c.text, /cwd can't be used with resume_from/);
+    assert.equal(t.backend.prompts.length, n);
+  } finally {
+    await t.close();
+  }
+});
+
+test("grok isolation worktree runs the editor in a worktree; cwd with it is refused", async () => {
+  const t = await codexSession({}, undefined, true, "grok");
+  try {
+    const r = await t.call("spawn_subagent", { prompt: "edit it", description: "edit", isolation: "worktree" });
+    assert.equal(r.isError, false, r.text);
+    assert.match(r.text, /Worktree: /);
+    assert.equal(t.backend.prompts[0].agent, "subharness-editor");
+    assert.ok(t.backend.sessions[0].cwd.startsWith(join(t.stateDir, "worktrees")), t.backend.sessions[0].cwd);
+    const n = t.backend.prompts.length;
+    const bad = await t.call("spawn_subagent", { prompt: "x", description: "x", isolation: "worktree", cwd: t.project });
+    assert.equal(bad.isError, true);
+    assert.match(bad.text, /mutually exclusive/);
+    assert.equal(t.backend.prompts.length, n);
+    const none = await t.call("spawn_subagent", { prompt: "x", description: "x", isolation: "none", cwd: t.project });
+    assert.equal(none.isError, false, none.text);
+    assert.equal(t.backend.prompts.at(-1)!.agent, "subharness-reader");
+  } finally {
+    await t.close();
+  }
+});
+
+test("grok kill_command_or_subagent stops a running subagent", async () => {
+  const t = await codexSession({}, undefined, false, "grok");
+  try {
+    t.backend.delayMs = 5000;
+    const r = await t.call("spawn_subagent", { prompt: "slow", description: "slow" });
+    const id = bgId(r.text, /subagent_id=([A-Za-z0-9_-]+)/);
+    const k = await t.call("kill_command_or_subagent", { task_id: id });
+    assert.equal(k.isError, false, k.text);
+    assert.match(k.text, new RegExp(`subagent_id: ${id} \\| status: stopped`));
+  } finally {
+    await t.close();
+  }
+});
+
+test("grok refuses unknown keys and an out-of-range timeout_ms", async () => {
+  const t = await codexSession({}, undefined, false, "grok");
+  try {
+    const u = await t.call("spawn_subagent", { prompt: "p", description: "d", agent_type: "explore" });
+    assert.equal(u.isError, true);
+    assert.match(u.text, /agent_type/);
+    const o = await t.call("get_command_or_subagent_output", { task_ids: ["x"], timeout_ms: 3_600_001 });
+    assert.equal(o.isError, true);
+    assert.equal(t.backend.prompts.length, 0);
   } finally {
     await t.close();
   }

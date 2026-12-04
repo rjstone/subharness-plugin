@@ -11,15 +11,20 @@ git).
   `npx -y subharness-mcp@<version>`, keeping the local bundle as the documented alternative.
   Template changes it needs (a `{version}` placeholder, a publish step) go into the template or
   `plugin-marketplace` first.
-- [ ] **Confirm `clientInfo` for Cursor, Antigravity, Kiro, Devin and Amp with a
+- [ ] **Confirm `clientInfo` for Cursor, Antigravity, Kiro, Devin and Amp (Grok Build is done: `grok-shell-` prefix, verified live) with a
   logged-in probe**, and add exact names to the detection list (`mcp/src/client.ts`). Native
   shapes and install outputs are done for Gemini CLI, Antigravity, Cursor, Codex, Copilot CLI,
   VS Code and Kiro (the maintainer, 2026-12-04; `docs/superpowers/specs/2026-12-04-native-tool-shapes-design.md`).
   Until then Cursor and Devin (which read the shared `.mcp.json`) get the `generic` shape unless
   the user sets `SUBHARNESS_CLIENT_TYPE`. `hermes-mcp-client` maps to augment; Nous Hermes Agent
   may send the same name. Check when Hermes is enabled.
+- [x] **Grok Build** (`grok`): install and MCP tested with a no-login headless run
+  (`GROK_MODELS_BASE_URL=<openai-compatible base>/v1 XAI_API_KEY=<any> grok -p ... --always-approve`);
+  `clientInfo.name` is `grok-shell-<server name>`, matched by prefix; the `grok` shape mirrors its
+  `spawn_subagent`, `get_command_or_subagent_output` and `kill_command_or_subagent`. Grok Build
+  supersedes the Cursor CLI. A runtime subagent run with a model session is still untested.
 - [ ] **Runtime tests with accounts**: a real subagent run from Gemini CLI, Codex, Antigravity,
-  Copilot CLI, Kiro, Cursor, Augment, Devin and VS Code (only the install and, for Gemini CLI, Codex and
+  Grok Build, Copilot CLI, Kiro, Cursor, Augment, Devin and VS Code (only the install and, for Gemini CLI, Codex and
   Copilot CLI, the tool listing are tested; README "Install"). Augment: check that a plugin's
   `.mcp.json` server starts once a model session runs.
 - Not planned:

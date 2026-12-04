@@ -11,7 +11,7 @@ metadata:
 # subharness
 
 The subharness tools start subagents on any model opencode can reach. They are named like your
-harness's own subagent tools (for example `agent`, `invoke_agent`, `spawn_agent` or `task`), with
+harness's own subagent tools (for example `agent`, `invoke_agent`, `spawn_agent`, `spawn_subagent` or `task`), with
 companions to continue, wait for, stop and list tasks and to list models; their descriptions say
 they run on an opencode model. This skill names them by what they do ("the start tool", "the
 wait tool"); take the exact tool and parameter names from the tool descriptions. The subagent

@@ -6,7 +6,7 @@ export type ShapeSource = "argument" | "environment" | "client" | "default";
 
 const NAMES: Record<string, ShapeId> = {
   generic: "generic", gemini: "gemini", codex: "codex", copilot: "copilot", cursor: "cursor", augment: "augment",
-  devin: "devin", antigravity: "antigravity", cline: "cline",
+  devin: "devin", antigravity: "antigravity", cline: "cline", grok: "grok",
   claude: "generic", "claude-code": "generic", kiro: "generic", amp: "generic",
   vscode: "copilot", "vs-code": "copilot", auggie: "augment", agy: "antigravity",
 };
@@ -51,7 +51,12 @@ const CLIENTS: Record<string, ShapeId> = {
   "Code - OSS": "copilot",
 };
 
-/** `clientInfo.name` from `initialize`, exact match only. */
+/** Grok Build sends `grok-shell-<server name>`, whatever the user named the server. */
+const GROK_PREFIX = "grok-shell-";
+
+/** `clientInfo.name` from `initialize`: an exact match, or the `grok-shell-` prefix (Grok Build). */
 export function shapeFromClientInfo(name: string | undefined): ShapeId | undefined {
-  return name !== undefined && Object.hasOwn(CLIENTS, name) ? CLIENTS[name] : undefined;
+  if (name === undefined) return undefined;
+  if (Object.hasOwn(CLIENTS, name)) return CLIENTS[name];
+  return name.startsWith(GROK_PREFIX) ? "grok" : undefined;
 }

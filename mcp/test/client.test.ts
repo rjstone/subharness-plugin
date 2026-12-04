@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { shapeFromArgs, shapeFromClientInfo, shapeFromEnv, shapeFromName } from "../src/client.ts";
 
 test("shapeFromName: shape ids and harness aliases, any case", () => {
-  for (const id of ["generic", "gemini", "codex", "copilot", "cursor", "augment", "devin", "antigravity", "cline"]) {
+  for (const id of ["generic", "gemini", "codex", "copilot", "cursor", "augment", "devin", "antigravity", "cline", "grok"]) {
     assert.equal(shapeFromName(id), id);
   }
   const aliases: Record<string, string> = {
@@ -46,4 +46,15 @@ test("shapeFromClientInfo: exact client names only", () => {
   assert.equal(shapeFromClientInfo("mcp-test-client"), undefined);
   assert.equal(shapeFromClientInfo("Codex-MCP-Client"), undefined);
   assert.equal(shapeFromClientInfo(undefined), undefined);
+});
+
+test("shapeFromClientInfo: the grok-shell- prefix, whatever the server is named", () => {
+  assert.equal(shapeFromClientInfo("grok-shell-subharness"), "grok");
+  assert.equal(shapeFromClientInfo("grok-shell-my-helper"), "grok");
+  assert.equal(shapeFromClientInfo("grok-shell-"), "grok");
+  assert.equal(shapeFromClientInfo("grok-shell"), undefined);
+  assert.equal(shapeFromClientInfo("Grok-Shell-x"), undefined);
+  assert.equal(shapeFromClientInfo("not-grok-shell-x"), undefined);
+  assert.equal(shapeFromClientInfo("grok"), undefined); // only an explicit client type names it bare
+  assert.equal(shapeFromName("GROK"), "grok");
 });
