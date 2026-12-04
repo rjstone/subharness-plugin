@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -52,21 +53,32 @@ test("the generic shape lists today's six tools", async () => {
   assert.deepEqual(tools.map((t) => t.name), ["agent", "send_message", "wait", "stop", "list", "models"]);
 });
 
-async function callShape(shape: ShapeId, name: string, args: Record<string, unknown>, env: Record<string, string> = {}, delayMs = 0) {
+async function callShape(shape: ShapeId, name: string, args: Record<string, unknown>, env: Record<string, string> = {}, delayMs = 0, gitProject = false) {
   const root = mkdtempSync(join(tmpdir(), "subharness-shapes-"));
-  const cfg = loadConfig({ SUBHARNESS_STATE_DIR: join(root, "state"), ...env });
+  const project = join(root, "project");
+  mkdirSync(project);
+  if (gitProject) {
+    const git = (...a: string[]) => execFileSync("git", ["-C", project, ...a], { stdio: "pipe" });
+    git("init", "-q");
+    writeFileSync(join(project, "a.txt"), "a\n");
+    git("add", ".");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
+  }
+  const stateDir = join(root, "state");
+  const cfg = loadConfig({ SUBHARNESS_STATE_DIR: stateDir, ...env });
   const backend = new FakeBackend();
   backend.delayMs = delayMs;
   const server = new McpServer({ name: "subharness", version: "0.0.0" }, { capabilities: { tools: {} } });
   registerTools(server, {
-    cfg, backend, registry: TaskRegistry.load(join(root, "tasks.json")), limiter: new Limiter(1), processCwd: root,
+    cfg, backend, registry: TaskRegistry.load(join(root, "tasks.json")), limiter: new Limiter(1), processCwd: project,
   }, shape);
   const client = new Client({ name: "test", version: "0.0.0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
   try {
     const r = (await client.callTool({ name, arguments: args })) as { content: { text: string }[]; isError?: boolean };
-    return { text: r.content.map((c) => c.text).join("\n"), isError: r.isError === true, backend };
+    const list = (await client.callTool({ name: "list", arguments: {} })) as { content: { text: string }[] };
+    return { text: r.content.map((c) => c.text).join("\n"), isError: r.isError === true, backend, stateDir, project, listText: list.content.map((c) => c.text).join("\n") };
   } finally {
     await client.close();
     await server.close();
@@ -119,4 +131,25 @@ test("cline spawn_agent joins systemPrompt and task", async () => {
   assert.equal(r.isError, false, r.text);
   assert.equal(r.backend.prompts[0].text, "You are terse.\n\nCount the files.");
   assert.equal(r.backend.prompts[0].agent, "subharness-reader");
+});
+
+test("editor paths through the Gemini and Cline shapes run in a worktree", async () => {
+  for (const [shape, tool, args] of [
+    ["gemini", "invoke_agent", { agent_name: "generalist", prompt: "edit it", isolation: "worktree" }],
+    ["gemini", "invoke_agent", { agent_name: "subharness-editor", prompt: "edit it", isolation: "worktree" }],
+    ["cline", "spawn_agent", { systemPrompt: "You edit.", task: "edit it", isolation: "worktree" }],
+  ] as const) {
+    const r = await callShape(shape, tool, args, {}, 0, true);
+    assert.equal(r.isError, false, `${shape}: ${r.text}`);
+    assert.equal(r.backend.prompts[0].agent, "subharness-editor", shape);
+    const wt = r.backend.sessions[0].cwd;
+    assert.ok(wt.startsWith(join(r.stateDir, "worktrees")), `${shape}: ${wt}`);
+    assert.ok(!wt.startsWith(r.project), shape);
+  }
+});
+
+test("gemini's description is the first five words of the prompt", async () => {
+  const r = await callShape("gemini", "invoke_agent", { agent_name: "generalist", prompt: "  one two three four five six seven " });
+  assert.match(r.listText, /one two three four five(?! six)/);
+  assert.doesNotMatch(r.listText, /six/);
 });
