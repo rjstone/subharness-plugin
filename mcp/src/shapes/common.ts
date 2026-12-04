@@ -7,7 +7,7 @@ import type { Ops } from "../ops.ts";
 import type { TaskRecord } from "../registry.ts";
 
 const READER_TYPES = new Set([
-  "explore", "subagent_explore", "research", "codebase_investigator", "generalist", "general-purpose", "subagent_general", READER,
+  "explore", "subagent_explore", "research", "codebase_investigator", "generalist", "general-purpose", "subagent_general", "self", READER,
 ]);
 
 /**
@@ -41,8 +41,11 @@ export function taskLines(records: TaskRecord[], idLabel: string): string[] {
 type Names = Partial<Record<"wait" | "stop" | "list" | "models", string>>;
 
 /** The generic wait/stop/list/models tools under the given names, for shapes whose harness lacks them. */
-export function registerCompanions(server: McpServer, ops: Ops, cfg: Config, names: Names = {}): void {
-  server.registerTool(names.wait ?? "wait", {
+export function registerCompanions(
+  server: McpServer, ops: Ops, cfg: Config, names: Names = {}, only: (keyof Names)[] = ["wait", "stop", "list", "models"],
+): void {
+  const want = new Set(only);
+  if (want.has("wait")) server.registerTool(names.wait ?? "wait", {
     description:
       `Wait for one or more opencode subagent tasks and return their reports. Waits at most ${cfg.foregroundSeconds} s; a task still ` +
       "running then shows status running: call wait again.",
@@ -52,17 +55,17 @@ export function registerCompanions(server: McpServer, ops: Ops, cfg: Config, nam
     },
   }, tool(async (a: { task_id: string | string[]; timeout_seconds?: number }, extra) => (await ops.wait(a, extra)).text));
 
-  server.registerTool(names.stop ?? "stop", {
+  if (want.has("stop")) server.registerTool(names.stop ?? "stop", {
     description: "Stop a running or queued opencode subagent task. Returns what it had written so far.",
     inputSchema: { task_id: z.string().describe("The task_id to stop") },
   }, tool(async (a: { task_id: string }) => (await ops.stop(a)).text));
 
-  server.registerTool(names.list ?? "list", {
+  if (want.has("list")) server.registerTool(names.list ?? "list", {
     description: "List opencode subagent tasks (newest first, with status and worktree) and the two agent types the spawn tool can use.",
     inputSchema: {},
   }, tool(async () => (await ops.list()).text));
 
-  server.registerTool(names.models ?? "models", {
+  if (want.has("models")) server.registerTool(names.models ?? "models", {
     description: "List the models opencode can use, as provider/model ids for the model argument of the spawn tool.",
     inputSchema: { filter: z.string().optional().describe("Only models whose id or name contains every word of this") },
   }, tool(async (a: { filter?: string }) => (await ops.models(a)).text));

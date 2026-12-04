@@ -691,3 +691,83 @@ test("resume of an unknown id with the editor type is refused", async () => {
     await t.close();
   }
 });
+
+// Antigravity
+const cid = (text: string, name: string) => new RegExp(`${name}: conversation id ([A-Za-z0-9_-]+)`).exec(text)![1];
+
+test("antigravity lists its five tools", async () => {
+  assert.deepEqual((await listShape("antigravity")).map((t) => t.name), ["invoke_subagent", "send_message", "manage_subagents", "wait", "models"]);
+});
+
+test("antigravity invoke_subagent starts a reader and an editor in worktree, one line per entry", async () => {
+  const t = await codexSession({}, undefined, true, "antigravity");
+  try {
+    const r = await t.call("invoke_subagent", { Subagents: [
+      { TypeName: "research", Role: "Code Reader", Prompt: "read it" },
+      { TypeName: "self", Role: "Code Editor", Prompt: "edit it", Workspace: "branch" },
+    ] });
+    assert.equal(r.isError, false, r.text);
+    const lines = r.text.split("\n");
+    assert.equal(lines.length, 2);
+    assert.match(lines[0], /^research: conversation id [A-Za-z0-9_-]+$/);
+    assert.match(lines[1], /^self: conversation id [A-Za-z0-9_-]+$/);
+    await t.call("wait", { task_id: [cid(r.text, "research"), cid(r.text, "self")], timeout_seconds: 5 });
+    const agents = t.backend.prompts.map((p) => p.agent).sort();
+    assert.deepEqual(agents, ["subharness-editor", "subharness-reader"]);
+    assert.ok(t.backend.sessions.some((s) => s.cwd.startsWith(join(t.stateDir, "worktrees"))));
+    const list = await t.call("manage_subagents", { Action: "list" });
+    assert.match(list.text, /conversation id: /);
+    assert.match(list.text, /Code Editor/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("antigravity invoke_subagent refuses an unknown TypeName for that entry only", async () => {
+  const t = await codexSession({}, undefined, false, "antigravity");
+  try {
+    const r = await t.call("invoke_subagent", { Subagents: [
+      { TypeName: "browser", Role: "Browser", Prompt: "x" },
+      { TypeName: "research", Role: "Reader", Prompt: "look" },
+    ] });
+    assert.equal(r.isError, false, r.text);
+    assert.match(r.text, /^browser: refused: .*"browser" is not available/);
+    assert.match(r.text, /\nresearch: conversation id [A-Za-z0-9_-]+$/);
+    const all = await t.call("invoke_subagent", { Subagents: [{ TypeName: "browser", Role: "Browser", Prompt: "x" }] });
+    assert.equal(all.isError, true, all.text);
+  } finally {
+    await t.close();
+  }
+});
+
+test("antigravity manage_subagents kill stops a task, passes an unknown id through, kill_all spares another window", async () => {
+  const t = await codexSession({}, (stateDir) => {
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(join(stateDir, "tasks.json"), JSON.stringify({ tasks: [{
+      id: "ses_other", description: "elsewhere", agent: "subharness-reader", cwd: tmpdir(), mode: "read", status: "running",
+      createdAt: Date.now() - 1000, counters: { steps: 1, edits: 0, compactions: 0, nudges: 0 }, owner: process.ppid, updatedAt: Date.now() - 1000,
+    }] }));
+  }, false, "antigravity");
+  try {
+    t.backend.stepEveryMs = 10;
+    const none = await t.call("manage_subagents", { Action: "kill_all" });
+    assert.match(none.text, /No running subagents/);
+    const r = await t.call("invoke_subagent", { Subagents: [{ TypeName: "research", Role: "Reader", Prompt: "slow task" }] });
+    const id = cid(r.text, "research");
+    const k = await t.call("manage_subagents", { Action: "kill", ConversationIds: [id, "ses_nope"] });
+    assert.match(k.text, new RegExp(`conversation id: ${id}`));
+    assert.match(k.text, /status: stopped/);
+    assert.match(k.text, /ses_nope: .*unknown task id "ses_nope"/);
+    const m = await t.call("send_message", { Recipient: "@children", Message: "hi" });
+    assert.equal(m.isError, true);
+    assert.match(m.text, /name a conversation id/);
+    const r2 = await t.call("invoke_subagent", { Subagents: [{ TypeName: "research", Role: "Reader", Prompt: "slow task" }] });
+    const id2 = cid(r2.text, "research");
+    const all = await t.call("manage_subagents", { Action: "kill_all" });
+    assert.match(all.text, new RegExp(id2));
+    assert.doesNotMatch(all.text, /ses_other: /);
+    assert.match((await t.call("manage_subagents", { Action: "list" })).text, /ses_other \| status: running/);
+  } finally {
+    await t.close();
+  }
+});
