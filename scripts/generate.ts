@@ -250,20 +250,23 @@ function validateMcp(src: unknown, errors: string[]): McpSource | undefined {
   return src as unknown as McpSource;
 }
 
-type Target = 'agentPlugins' | 'claude' | 'antigravity' | 'gemini';
-const TARGETS: Target[] = ['agentPlugins', 'claude', 'antigravity', 'gemini'];
+type Target = 'agentPlugins' | 'claude' | 'antigravity' | 'gemini' | 'cursor';
+const TARGETS: Target[] = ['agentPlugins', 'claude', 'antigravity', 'gemini', 'cursor'];
 
 const VARS: Record<Target, Vars> = {
   agentPlugins: { root: '${PLUGIN_ROOT}', data: '${PLUGIN_DATA}' },
   claude: { root: '${CLAUDE_PLUGIN_ROOT}', data: '${CLAUDE_PLUGIN_DATA}' },
   antigravity: { root: '${PLUGIN_ROOT}', data: '${PLUGIN_DATA}', client: 'antigravity' },
   gemini: { root: '${extensionPath}', client: 'gemini' },
+  // Cursor expands ${CURSOR_PLUGIN_ROOT} and ${CLAUDE_PLUGIN_ROOT} but no data variable, and its
+  // marketplace wants every ${VAR} in the MCP config declared in the manifest (AGENTS.md, conflict 2).
+  cursor: { root: '${CURSOR_PLUGIN_ROOT}' },
 };
 
 function mcpServers(src: McpSource, t: Target, errors: string[]): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [name, s1] of Object.entries(src.servers)) {
-    // A harness with no value for a placeholder (Gemini has no data variable; Agent Plugins and
+    // A harness with no value for a placeholder (Gemini and Cursor have no data variable; Agent Plugins and
     // Claude have no client type) gets no env entry that uses it: the program then falls back to
     // its own default. The placeholder anywhere else stays an error.
     const { targets, ...s2 } = s1;
@@ -282,6 +285,8 @@ function mcpServers(src: McpSource, t: Target, errors: string[]): Record<string,
       out[name] = clean({ type: 'streamable-http', url: s.url, headers: s.headers });
     } else if (t === 'claude') {
       out[name] = clean({ type: 'http', url: s.url, headers: s.headers });
+    } else if (t === 'cursor') {
+      out[name] = clean({ url: s.url, headers: s.headers });
     } else if (t === 'gemini') {
       out[name] = clean({ httpUrl: s.url, headers: s.headers });
     } else {
@@ -487,7 +492,7 @@ export function plan(root: string, configPath = join(root, 'plugin.config.json')
       plugins: [{ name: c.name, source: './', description: c.description }],
     }, c.claudeMarketplace)));
   }
-  if (mcp && (on.claude || on.cursor)) {
+  if (mcp && on.claude) {
     files.set('.mcp.json', json({ mcpServers: mcpServers(mcp, 'claude', errors) }));
   }
   if (on.cursor) {
@@ -496,8 +501,8 @@ export function plan(root: string, configPath = join(root, 'plugin.config.json')
       // sets it), `author` without `url`, and `logo` relative with no `./`.
       ...common, author: clean({ name: c.author.name, email: c.author.email }),
       displayName: c.displayName, logo: c.icon,
-      // Cursor expands ${CLAUDE_PLUGIN_ROOT} but not ${PLUGIN_ROOT} (conflict 2).
-      mcpServers: mcp ? './.mcp.json' : undefined,
+      // Inline, with ${CURSOR_PLUGIN_ROOT} and no {data} entries (conflict 2).
+      mcpServers: mcp ? mcpServers(mcp, 'cursor', errors) : undefined,
       hooks: exists('hooks/hooks-cursor.json') ? './hooks/hooks-cursor.json' : undefined,
     }), c.cursor)));
   }

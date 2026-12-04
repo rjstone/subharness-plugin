@@ -133,6 +133,15 @@ export function report(rec: TaskRecord, idLabel = "task_id", waitHint = WAIT_HIN
 }
 
 /**
+ * A poll's report (a read or output tool called on a task that may still be running): for a running or queued task a
+ * status line saying so and naming `tool` to call again; otherwise its result, error and status line.
+ */
+export function pollReport(rec: TaskRecord, idLabel: string, tool: string): string {
+  if (rec.status === "running" || rec.status === "queued") return `Still running (${idLabel}=${rec.id}); call ${tool} again to wait.\n\n${statusLine(rec, idLabel)}`;
+  return finalReport(rec, idLabel);
+}
+
+/**
  * `p` as given (made absolute) and with symlinks resolved. A path that no longer exists is resolved through its
  * deepest existing ancestor, so a removed worktree under a symlinked folder still compares equal.
  */
@@ -401,6 +410,7 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
       reserved.add(id);
       let promise: Promise<TaskRecord>;
       let rec: TaskRecord;
+      let warning: string | undefined;
       try {
         rec = registry.get(id) ?? await adopt(id, "adopted opencode session").catch((e) => {
           if (e instanceof ToolError || e instanceof BackendUnavailable) throw e;
@@ -425,11 +435,12 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
           rec.editorShell = cfg.editorShell;
         }
         delete rec.result;
+        warning = rec.worktree ? undefined : await symlinkWarning(rec.cwd);
         promise = startRun(rec, args.message);
       } finally {
         reserved.delete(id);
       }
-      return foreground(rec, promise, args.run_in_background, extra);
+      return foreground(rec, promise, args.run_in_background, extra, warning);
     },
 
     async wait(args: { task_id: string | string[]; timeout_seconds?: number }, extra: Extra): Promise<OpResult> {

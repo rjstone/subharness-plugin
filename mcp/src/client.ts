@@ -45,6 +45,8 @@ const CLIENTS: Record<string, ShapeId> = {
   "codex-mcp-client": "codex",
   "copilot-cli": "copilot",
   "cursor-vscode": "cursor",
+  // The legacy cursor-agent CLI: read from its 2026.12.02 bundle (`new Client({name:"Cursor",version:"1.0.0"})`), not seen live.
+  "Cursor": "cursor",
   "hermes-mcp-client": "augment",
   "@cline/core": "cline",
   "Visual Studio Code": "copilot",

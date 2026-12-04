@@ -108,8 +108,8 @@ the plugin uses it; **doc** = described here only, not in the template.
 │   ├── icon.png                  gen   copy of assets/icon.png (no Claude doc names this location [U])
 │   └── marketplace.json          gen   one-plugin marketplace, source "./" (Claude, Copilot, Droid,
 │                                       Augment, Junie; Codex reads it as a legacy location)
-├── .mcp.json                     gen   Claude-format MCP (${CLAUDE_PLUGIN_ROOT}); Cursor, Droid, Augment, Devin read it
-├── .cursor-plugin/plugin.json    gen   Cursor manifest; links .mcp.json and hooks/hooks-cursor.json
+├── .mcp.json                     gen   Claude-format MCP (${CLAUDE_PLUGIN_ROOT}); Droid, Augment, Devin read it; only with `claude` on
+├── .cursor-plugin/plugin.json    gen   Cursor manifest; inline MCP servers (${CURSOR_PLUGIN_ROOT}); links hooks/hooks-cursor.json
 ├── .antigravity-plugin/plugin.json gen Antigravity manifest
 ├── mcp_config.json               gen   Antigravity MCP file
 ├── gemini-extension.json         gen   Gemini CLI manifest (mcpServers inline; contextFileName if GEMINI.md exists)
@@ -210,7 +210,7 @@ Modules: `types.ts` (config shape, `validateConfig`, `nameProblem`), `frontmatte
 |---|---|
 | `agentPlugins` | `plugin.json`, `mcp.json` |
 | `claude` | `.claude-plugin/plugin.json`, `marketplace.json`, `.mcp.json` |
-| `cursor` | `.cursor-plugin/plugin.json` (and `.mcp.json`) |
+| `cursor` | `.cursor-plugin/plugin.json` (MCP servers inline) |
 | `antigravity` | `.antigravity-plugin/plugin.json`, `mcp_config.json` |
 | `gemini` | `gemini-extension.json` |
 | `copilotExtras` | `com.github.copilot/agents/*.agent.md` |
@@ -234,21 +234,27 @@ and `cliff.toml`'s commit link comes from `repository` (plain commit ids when th
 
 - `command` is one bare token (Agent Plugins doesn't expand variables in it): put paths in `args`.
 - `{root}` and `{data}` become each harness's variables (see "Variables"). Gemini has no data
-  variable, so its copy leaves out every `env` entry whose value uses `{data}`: the program must
-  then fall back to a default folder of its own (for example `$XDG_STATE_HOME/<name>`). `{data}`
-  anywhere else (`args`, `cwd`, `url`) is an error while `gemini` is on. Harnesses that read
-  `.mcp.json` without a data variable (Cursor, Augment) pass `${CLAUDE_PLUGIN_DATA}` through
-  unexpanded, so a program should also treat a value still containing `${` as unset.
+  variable, and neither has Cursor (it expands no `${CLAUDE_PLUGIN_DATA}` or `${PLUGIN_DATA}`), so
+  their copies leave out every `env` entry whose value uses `{data}`: the program must then fall
+  back to a default folder of its own (for example `$XDG_STATE_HOME/<name>`). `{data}` anywhere
+  else (`args`, `cwd`, `url`) is an error while `gemini` or `cursor` is on. Harnesses that read
+  `.mcp.json` without a data variable (Augment) pass `${CLAUDE_PLUGIN_DATA}` through unexpanded,
+  so a program should also treat a value still containing `${` as unset.
 - `{client}` becomes the client type the program should assume: `gemini` in Gemini's file,
-  `antigravity` in `mcp_config.json`. Agent Plugins and Claude have none, so `env` entries using it
-  are left out of `mcp.json` and `.mcp.json` (shared by several harnesses); `{client}` anywhere
-  else is an error there.
+  `antigravity` in `mcp_config.json`. Agent Plugins, Claude and Cursor have none, so `env` entries
+  using it are left out of `mcp.json`, `.mcp.json` (shared by several harnesses) and Cursor's
+  inline servers; `{client}` anywhere else is an error there.
 - `targets` (per server) holds extra keys for one output only, keyed `agentPlugins`, `claude`,
-  `antigravity` or `gemini`: deep-merged into that output's server after substitution (for example
+  `antigravity`, `gemini` or `cursor`: deep-merged into that output's server after substitution (for example
   Antigravity `timeoutSeconds` and `tools`, Gemini `timeout`). Other outputs never see them; a key
   naming no output is an error.
-- `http` servers become `streamable-http` (Agent Plugins), `http` (Claude), `httpUrl` (Gemini)
-  and `serverUrl` (Antigravity).
+- `http` servers become `streamable-http` (Agent Plugins), `http` (Claude), `httpUrl` (Gemini),
+  `serverUrl` (Antigravity) and `url` (Cursor, which infers the transport from `command` or `url`;
+  its stdio servers carry no `type` either).
+- `.mcp.json` is written only while `claude` is on (it is the Claude-layout file). Cursor's servers
+  are inline in `.cursor-plugin/plugin.json`. Turning `claude` off also removes `.mcp.json`, so Droid
+  and Augment (Claude layout, no flag of their own) lose MCP; Devin and Qwen still get `mcp.json`
+  through `agentPlugins`.
 
 ### Content checks
 
@@ -282,7 +288,7 @@ the install folder after it. Qwen converts the same file. Every other manifest c
 
 | Family | Harnesses | What they read |
 |---|---|---|
-| **A. Agent Plugins 1.0** | Codex, Copilot CLI, VS Code, Cursor (skills + MCP only), Kiro, Qwen, Hermes, Devin, Antigravity (shadowed by its own file) | root `plugin.json` with `$schema`, `skills/<n>/SKILL.md`, root `mcp.json` |
+| **A. Agent Plugins 1.0** | Codex, Copilot CLI, VS Code, Kiro, Qwen, Hermes, Devin, Antigravity (shadowed by its own file) | root `plugin.json` with `$schema`, `skills/<n>/SKILL.md`, root `mcp.json` |
 | **B. Claude layout** | Claude Code; also Copilot CLI (legacy), VS Code, Droid, Augment, Junie (marketplace), Devin, `npx skills`, Qwen (converts) | `.claude-plugin/plugin.json` + `marketplace.json`, components at the root |
 | **C. Own manifest file** | Cursor (full set), Antigravity, Gemini CLI, Qwen (native), Kimi Code, Muse | `.cursor-plugin/`, `.antigravity-plugin/`, `gemini-extension.json`, `qwen-extension.json`, `.kimi-plugin/`, `.muse-plugin/` |
 | **D. Code packages** | opencode, Pi, Cline, Amp, Hermes (native) | a package with its own entry point |
@@ -293,14 +299,14 @@ the install folder after it. Qwen converts the same file. Every other manifest c
 | # | Conflict | Resolution |
 |---|---|---|
 | 1 | Copilot and VS Code read a root `plugin.json` **without** `$schema` as Copilot's legacy format. | The root `plugin.json` is always strict Agent Plugins 1.0. Copilot then ignores `.claude-plugin/`, so Copilot extras go in `com.github.copilot/` [T]. |
-| 2 | **MCP: four file names, several variable spellings.** Claude `.mcp.json`, Agent Plugins `mcp.json` (`$schema`, `type`), Antigravity `mcp_config.json`, Gemini inline. Cursor reads `mcp.json` but expands only `${CURSOR_PLUGIN_ROOT}` / `${CLAUDE_PLUGIN_ROOT}`. | One `mcp/servers.json`; the generator writes each file. `.cursor-plugin/plugin.json` points Cursor at `.mcp.json`. |
+| 2 | **MCP: four file names, several variable spellings.** Claude `.mcp.json`, Agent Plugins `mcp.json` (`$schema`, `type`), Antigravity `mcp_config.json`, Gemini inline. Cursor expands only `${CURSOR_PLUGIN_ROOT}` / `${CLAUDE_PLUGIN_ROOT}` (not `${PLUGIN_ROOT}` or any data variable; tested 2026-12-04 with Cursor 3.32.25), and its marketplace requires every `${VAR}` in the MCP config to be declared in the manifest `variables`. | One `mcp/servers.json`; the generator writes each file. `.cursor-plugin/plugin.json` carries the servers inline with `${CURSOR_PLUGIN_ROOT}` and without `{data}` env entries, so `.mcp.json` is only for the Claude-layout harnesses. `${CURSOR_PLUGIN_ROOT}` and `${CLAUDE_PLUGIN_ROOT}` are Cursor built-ins and need no `variables` entry (Cursor's own plugin reference uses `${CURSOR_PLUGIN_ROOT}` with none); any other `${VAR}` a plugin adds through `targets.cursor` must be declared in `variables` through the `cursor` config extras (deep-merged into `.cursor-plugin/plugin.json`). |
 | 3 | **`hooks/hooks.json` has several schemas**: Claude (also Augment, Junie, Droid), Cursor, Gemini (fixed path). | `hooks/hooks.json` is Claude's schema; Cursor's go in `hooks/hooks-cursor.json`, linked from its manifest (superpowers does the same). Gemini reads `hooks/hooks.json` in its own schema (`BeforeTool`, `AfterTool`, `SessionStart`, ...), so the Claude file is mostly inert there: Gemini prints an "Invalid hook event name" warning for each event it doesn't know and never errors (its `hookRegistry.ts`). |
 | 4 | **A root `hooks.json` is claimed by four schemas**: Agent Plugins 1.1 draft, Antigravity, Devin, Copilot legacy. | No root `hooks.json`. Antigravity now documents its own root `hooks.json` (named groups; `PreToolUse`, `PostToolUse`, `SessionStart`, `PreInvocation`, `PostInvocation`, `Stop`) and Devin reads one too; both stay unsupported until Agent Plugins 1.1 is final and the schemas are compared. |
 | 5 | **Root `AGENTS.md`**: Devin loads it as an always-on rule; Antigravity warns and ignores it; coding agents read it as dev instructions. | Decided (the user, 2026-11-27): keep dev instructions here and accept that Devin users get them. superpowers does the same. |
 | 6 | **Agents**: frontmatter differs (Claude `model: sonnet`, Antigravity `model: flash`, Copilot `*.agent.md`). | `agents/*.md` in Claude format; Copilot copies keep only `name` and `description`. Antigravity documents only `inherit`, `flash_lite`, `flash` and `pro` for `model`, so a Claude model name there is probably unsupported [T]. |
 | 7 | **Commands**: Claude and Cursor read `commands/*.md`, Gemini `commands/*.toml`, Qwen both, Antigravity warns about `commands/`. | Prefer skills. `.md` and `.toml` commands coexist without clashing. |
 | 8 | **Icon fields**: Claude `icon`, Agent Plugins 1.1 `assets/icon.png`, Codex `logo` + `composerIcon`, Cursor, Antigravity (≥ 128 px) and Devin `logo`. | One `assets/icon.png` for all. Claude documents an `icon` field read only by its directory listing; the template leaves it out because the claude.ai marketplace sync (Agent SDK) warns about it as an unknown key (2026-11-28), and keeps a generated copy at `.claude-plugin/icon.png`, a location no Claude doc names [U]. Cursor and Antigravity `logo` are written `assets/icon.png` (relative, no `./`, as their docs and Cursor's official plugins show); Codex's `./assets/icon.png`. |
-| 9 | **Cursor**: precedence between a root `plugin.json` and `.cursor-plugin/plugin.json` is undocumented. | [T]. If the root one wins, Cursor gets skills + MCP only. |
+| 9 | **Cursor**: precedence between a root `plugin.json` and `.cursor-plugin/plugin.json` is undocumented. | Resolved: `.cursor-plugin/plugin.json` wins (tested 2026-12-04 with Cursor 3.32.25, headless desktop app: it ran the MCP server named by the `.cursor-plugin/` manifest although a root Agent Plugins `plugin.json` was present). |
 | 10 | Claude's `skills` manifest path **adds** to `skills/`; Cursor's **replaces** it. | Never set `skills` in a manifest (Kimi's `./skills/` is the same folder). |
 | 11 | Claude doesn't load a plugin's root `CLAUDE.md`; `claude plugin validate` may warn. | Accept it: it's the dev-instruction file. |
 | 12 | **Codex discovers `hooks/hooks.json` by default** and would load the Claude-schema file. | The generator sets `extensions["com.openai"].hooks` to `{}`. Override it in `codex` to ship Codex hooks. The docs say any explicit `hooks` value replaces discovery but never show `{}` [T]. |
@@ -537,8 +543,11 @@ Not shown there: a root Agent Plugins `plugin.json`, `mcp.json`, agents, command
   reference page, but Cursor's official `cursor/plugin-template` sets it. cursor.com's docs now
   redirect to docs.grok.com (same content).
 - Defaults: `rules/` (`.md`, `.mdc`), `agents/`, `skills/`, `commands/`, `hooks/hooks.json`,
-  `mcp.json` (no dot, so `.mcp.json` is named in `mcpServers`). MCP expands
-  `${CURSOR_PLUGIN_ROOT}` and `${CLAUDE_PLUGIN_ROOT}`. Local install:
+  `mcp.json` (no dot). `mcpServers` may be a path or an inline object; the template writes it
+  inline. MCP expands `${CURSOR_PLUGIN_ROOT}` and `${CLAUDE_PLUGIN_ROOT}` in `command`, `args`,
+  `env` and `cwd`, not `${PLUGIN_ROOT}`, `${PLUGIN_DATA}` or `${CLAUDE_PLUGIN_DATA}` (verified
+  2026-12-04, Cursor 3.32.25; docs.grok.com/build/agents-window/reference/plugins, updated
+  2026-11-23). Plugin servers appear as `plugin-<plugin>-<server>`. Local install:
   `~/.cursor/plugins/local/<name>/`.
 
 ### Google Antigravity (antigravity.google/docs/plugins)

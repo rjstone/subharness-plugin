@@ -51,7 +51,7 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
     refuseNative(a, ["interrupt", "items"]);
     const r = await ops.sendMessage({ task_id: a.target, message: a.message, run_in_background: true }, extra);
     if (failed(r)) return text(r.text, true);
-    return text(JSON.stringify({ agent_id: r.records[0]?.id ?? a.target }));
+    return text(JSON.stringify({ agent_id: r.records[0]?.id ?? a.target, ...(r.warning ? { warning: r.warning } : {}) }));
   }));
 
   server.registerTool("wait_agent", {
@@ -71,7 +71,7 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
       .filter((rec) => rec.status !== "running" && rec.status !== "queued")
       .map((rec) => {
         const note = r.notes[rec.id] && resumeNote(r.notes[rec.id], "send_input");
-        return `${rec.description}\n${note ? `${note}\n\n` : ""}${report(rec, "agent_id")}`;
+        return `${rec.description}\n${note ? `${note}\n\n` : ""}${report(rec, "agent_id", "call wait_agent with this agent_id")}`;
       });
     return text([JSON.stringify({ status, timed_out: timedOut }), ...reports].join("\n\n"));
   }));

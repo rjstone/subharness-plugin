@@ -17,5 +17,12 @@
   ],
   "displayName": "subharness",
   "logo": "assets/icon.png",
-  "mcpServers": "./.mcp.json"
+  "mcpServers": {
+    "subharness": {
+      "command": "node",
+      "args": [
+        "${CURSOR_PLUGIN_ROOT}/mcp/dist/server.js"
+      ]
+    }
+  }
 }

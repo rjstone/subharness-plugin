@@ -321,7 +321,7 @@ test("copilot task in the background returns the agent_id at once; read_agent wa
     t.backend.stepEveryMs = 20; // never finishes on its own
     const r = await t.call("task", { description: "slow", prompt: "endless task", mode: "background" });
     assert.equal(r.isError, false, r.text);
-    const id = /agent_id: ([A-Za-z0-9_-]+)/.exec(r.text)![1];
+    const id = /agent_id=([A-Za-z0-9_-]+)/.exec(r.text)![1];
     const started = Date.now();
     const s = await t.call("read_agent", { agent_id: id, wait: false });
     assert.ok(Date.now() - started < 1000);
@@ -363,7 +363,7 @@ test("copilot list_agents hides finished tasks unless include_completed", async 
   try {
     const done = /agent_id: ([A-Za-z0-9_-]+)/.exec((await t.call("task", { description: "a", prompt: "fast task" })).text)![1];
     t.backend.stepEveryMs = 20;
-    const live = /agent_id: ([A-Za-z0-9_-]+)/.exec((await t.call("task", { description: "b", prompt: "endless", mode: "background" })).text)![1];
+    const live = /agent_id[:=] ?([A-Za-z0-9_-]+)/.exec((await t.call("task", { description: "b", prompt: "endless", mode: "background" })).text)![1];
     const some = await t.call("list_agents");
     assert.ok(some.text.includes(live), some.text);
     assert.ok(!some.text.includes(done), some.text);
@@ -449,7 +449,7 @@ test("copilot list_agents uses agent_id labels and ignores status text inside a 
   try {
     await t.call("task", { description: "x | status: running | y", prompt: "fast task" });
     t.backend.stepEveryMs = 20;
-    const live = /agent_id: ([A-Za-z0-9_-]+)/.exec((await t.call("task", { description: "b", prompt: "endless", mode: "background" })).text)![1];
+    const live = /agent_id[:=] ?([A-Za-z0-9_-]+)/.exec((await t.call("task", { description: "b", prompt: "endless", mode: "background" })).text)![1];
     const some = await t.call("list_agents");
     assert.match(some.text, /agent_id: /);
     assert.doesNotMatch(some.text, /task_id/);
@@ -852,6 +852,61 @@ test("every shape's spawn tool shows the tracked-symlink warning", async () => {
   }
 });
 
+// A resume or send shows the same tracked-symlink warning as a new run (in Codex, as a JSON `warning` field).
+type Call = [string, Record<string, unknown>];
+const RESUME_CALLS: { shape: ShapeId; spawn: Call; wait: (id: string) => Call; resume: (id: string) => Call }[] = [
+  { shape: "generic", spawn: ["agent", { prompt: "read", description: "read" }], wait: (id) => ["wait", { task_id: id, timeout_seconds: 5 }],
+    resume: (id) => ["send_message", { task_id: id, message: "more" }] },
+  { shape: "cursor", spawn: ["Task", { description: "read", prompt: "read" }], wait: (id) => ["wait", { task_id: id, timeout_seconds: 5 }],
+    resume: (id) => ["Task", { description: "read", prompt: "more", resume: id }] },
+  { shape: "codex", spawn: ["spawn_agent", { message: "read" }], wait: (id) => ["wait_agent", { targets: [id], timeout_ms: 5000 }],
+    resume: (id) => ["send_input", { target: id, message: "more" }] },
+  { shape: "copilot", spawn: ["task", { description: "read", prompt: "read" }], wait: (id) => ["read_agent", { agent_id: id, wait: true, timeout: 5 }],
+    resume: (id) => ["write_agent", { agent_id: id, message: "more" }] },
+  { shape: "augment", spawn: ["agent", { description: "read", prompt: "read", subagent_type: "explore" }],
+    wait: (id) => ["get-subagent-result", { agent_id: id, wait: true, timeout: 5 }],
+    resume: (id) => ["steer-subagent", { agent_id: id, message: "more" }] },
+  { shape: "augment", spawn: ["agent", { description: "read", prompt: "read", subagent_type: "explore" }],
+    wait: (id) => ["get-subagent-result", { agent_id: id, wait: true, timeout: 5 }],
+    resume: (id) => ["agent", { description: "read", prompt: "more", subagent_type: "explore", resume: id }] },
+  { shape: "devin", spawn: ["run_subagent", { title: "read", prompt: "read" }], wait: (id) => ["read_subagent", { agent_id: id, block: true, timeout: 5 }],
+    resume: (id) => ["run_subagent", { title: "read", prompt: "more", resume: id }] },
+  { shape: "antigravity", spawn: ["invoke_subagent", { Subagents: [{ TypeName: "research", Role: "Reader", Prompt: "read" }] }],
+    wait: (id) => ["wait", { task_id: id, timeout_seconds: 5 }], resume: (id) => ["send_message", { Recipient: id, Message: "more" }] },
+  { shape: "grok", spawn: ["spawn_subagent", { prompt: "read", description: "read" }],
+    wait: (id) => ["get_command_or_subagent_output", { task_ids: [id], timeout_ms: 5000 }],
+    resume: (id) => ["spawn_subagent", { prompt: "more", description: "read", resume_from: id }] },
+];
+
+test("every shape's resume or send tool shows the tracked-symlink warning", async () => {
+  for (const c of RESUME_CALLS) {
+    const t = await codexSession({}, undefined, true, c.shape);
+    try {
+      const git = (...a: string[]) => execFileSync("git", ["-C", t.project, ...a], { stdio: "pipe" });
+      symlinkSync(tmpdir(), join(t.project, "out1"));
+      git("add", ".");
+      git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "link");
+      const s = await t.call(...c.spawn);
+      assert.equal(s.isError, false, `${c.shape} spawn: ${s.text}`);
+      const id = c.shape === "codex" ? JSON.parse(s.text).agent_id as string
+        : (/(?:task_id|agent_id|subagent_id)[:=] ?([A-Za-z0-9_-]+)|conversation id ([A-Za-z0-9_-]+)|Agent ID: ([A-Za-z0-9_-]+)/.exec(s.text)
+          ?? assert.fail(`${c.shape} spawn gave no id: ${s.text}`)).slice(1).find(Boolean)!;
+      let w = await t.call(...c.wait(id));
+      for (let i = 0; i < 20 && !/completed/.test(w.text); i++) w = await t.call(...c.wait(id));
+      assert.match(w.text, /completed/, `${c.shape} wait: ${w.text}`);
+      const [tool, args] = c.resume(id);
+      const r = await t.call(tool, args);
+      assert.equal(r.isError, false, `${c.shape} ${tool}: ${r.text}`);
+      assert.match(r.text, /Warning: the project tracks symlinks that lead outside it.*out1/, `${c.shape} ${tool}: ${r.text}`);
+      if (tool === "steer-subagent") assert.match(r.text, /Message sent to agent [A-Za-z0-9_-]+; it is running again\. Use get-subagent-result\./);
+      if (c.shape === "codex") assert.match(JSON.parse(r.text).warning, /out1/);
+      else assert.match(r.text, /^Warning: /, `${c.shape} ${tool}: the warning comes before the text`);
+    } finally {
+      await t.close();
+    }
+  }
+});
+
 test("native parameters subharness can't honour are refused, naming the parameter", async () => {
   for (const [shape, tool, args, param] of [
     ["cursor", "Task", { description: "d", prompt: "p", attachments: ["a.png"] }, "attachments"],
@@ -902,6 +957,59 @@ test("codex wait_agent on one failed target returns the JSON and report without 
     assert.deepEqual(JSON.parse(r.text.split("\n")[0]), { status: { [a]: "failed" }, timed_out: false });
     assert.match(r.text, /model exploded/);
     assert.match(r.text, /agent_id: .*status: failed/);
+  } finally {
+    await t.close();
+  }
+});
+
+// Polling a still-running subagent reports its status; "Moved to the background" is for a foreground wait that ran out.
+test("polling a running subagent says it is still running, not that it moved to the background", async () => {
+  for (const [shape, spawn, read, label] of [
+    ["copilot", ["task", { description: "slow", prompt: "endless task", mode: "background" }], "read_agent", "agent_id"],
+    ["augment", ["agent", { description: "slow", prompt: "endless task", subagent_type: "explore", run_in_background: true }], "get-subagent-result", "agent_id"],
+    ["devin", ["run_subagent", { title: "slow", prompt: "endless task", is_background: true }], "read_subagent", "agent_id"],
+    ["grok", ["spawn_subagent", { prompt: "endless task", description: "slow" }], "get_command_or_subagent_output", "subagent_id"],
+  ] as const) {
+    const t = await codexSession({}, undefined, false, shape);
+    try {
+      t.backend.stepEveryMs = 20;
+      const r = await t.call(...(spawn as unknown as Call));
+      const id = /(?:agent_id|subagent_id)=([A-Za-z0-9_-]+)|Agent ID: ([A-Za-z0-9_-]+)/.exec(r.text)!.slice(1).find(Boolean)!;
+      const args = shape === "grok" ? { task_ids: [id] } : { agent_id: id };
+      const p = await t.call(read, args);
+      assert.equal(p.isError, false, `${shape}: ${p.text}`);
+      assert.match(p.text, new RegExp(`^Still running \\(${label}=${id}\\); call ${read} again to wait\\.\n\n${label}: ${id} \\| status: running`), `${shape}: ${p.text}`);
+      assert.doesNotMatch(p.text, /Moved to the background/);
+      await t.call(shape === "grok" ? "kill_command_or_subagent" : shape === "augment" ? "stop" : shape === "copilot" ? "stop_agent" : "stop",
+        shape === "grok" ? { task_id: id } : { agent_id: id });
+    } finally {
+      await t.close();
+    }
+  }
+});
+
+test("copilot read_agent with wait that times out says still running", async () => {
+  const t = await copilotSession();
+  try {
+    t.backend.stepEveryMs = 20;
+    const r = await t.call("task", { description: "slow", prompt: "endless task", mode: "background" });
+    const id = /agent_id=([A-Za-z0-9_-]+)/.exec(r.text)![1];
+    const w = await t.call("read_agent", { agent_id: id, wait: true, timeout: 0.2 });
+    assert.equal(w.isError, false, w.text);
+    assert.match(w.text, new RegExp(`^Still running \\(agent_id=${id}\\); call read_agent again to wait\\.`));
+    assert.doesNotMatch(w.text, /Moved to the background/);
+    await t.call("stop_agent", { agent_id: id });
+  } finally {
+    await t.close();
+  }
+});
+
+test("a foreground wait that ran out still says it moved to the background", async () => {
+  const t = await copilotSession({ SUBHARNESS_FOREGROUND_SECONDS: "1" });
+  try {
+    t.backend.delayMs = 2500;
+    const r = await t.call("task", { description: "slow", prompt: "slow task" });
+    assert.match(r.text, /^Moved to the background; call read_agent with this agent_id\./);
   } finally {
     await t.close();
   }
@@ -959,15 +1067,15 @@ test("antigravity invoke_subagent keeps started entries when a later one fails w
   }
 });
 
-test("copilot task with mode background names read_agent, never wait", async () => {
+test("copilot task with mode background says it started, naming read_agent, never wait", async () => {
   const t = await copilotSession();
   try {
     t.backend.stepEveryMs = 20;
     const r = await t.call("task", { description: "slow", prompt: "endless task", mode: "background" });
     assert.equal(r.isError, false, r.text);
-    assert.match(r.text, /^Moved to the background; call read_agent with this agent_id\.\n\nagent_id: [A-Za-z0-9_-]+ \| status: (queued|running)/);
-    assert.doesNotMatch(r.text, /call wait|task_id/);
-    await t.call("stop_agent", { agent_id: /agent_id: ([A-Za-z0-9_-]+)/.exec(r.text)![1] });
+    assert.match(r.text, /^Background agent started \(agent_id=[A-Za-z0-9_-]+\)\./);
+    assert.doesNotMatch(r.text, /Moved to the background|call wait|task_id/);
+    await t.call("stop_agent", { agent_id: /agent_id[:=] ?([A-Za-z0-9_-]+)/.exec(r.text)![1] });
   } finally {
     await t.close();
   }
@@ -1125,6 +1233,8 @@ test("grok isolation worktree runs the editor in a worktree; cwd with it is refu
     assert.equal(t.backend.prompts.length, n);
     const none = await t.call("spawn_subagent", { prompt: "x", description: "x", isolation: "none", cwd: t.project });
     assert.equal(none.isError, false, none.text);
+    // The run is queued behind the editor (one slot), so its prompt can arrive a moment later.
+    for (let i = 0; i < 100 && t.backend.prompts.length <= n; i++) await new Promise((r) => setTimeout(r, 50));
     assert.equal(t.backend.prompts.at(-1)!.agent, "subharness-reader");
   } finally {
     await t.close();

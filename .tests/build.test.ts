@@ -139,7 +139,11 @@ test('MCP servers get each harness variable spelling', () => {
   const cl = read(root, '.mcp.json');
   assert.deepEqual(cl.mcpServers.local.args, ['${CLAUDE_PLUGIN_ROOT}/mcp/server.js']);
   assert.equal(cl.mcpServers.remote.type, 'http');
-  assert.equal(read(root, '.cursor-plugin/plugin.json').mcpServers, './.mcp.json');
+  // Cursor gets its servers inline, with its own root variable and no {data} entry.
+  assert.deepEqual(read(root, '.cursor-plugin/plugin.json').mcpServers, {
+    local: { command: 'node', args: ['${CURSOR_PLUGIN_ROOT}/mcp/server.js'] },
+    remote: { url: 'https://example.com/mcp' },
+  });
   assert.deepEqual(read(root, 'mcp_config.json').mcpServers.local.args, ['${PLUGIN_ROOT}/mcp/server.js']);
 });
 
@@ -151,6 +155,7 @@ test('{data} with Gemini on is an error, and so is a path in command', () => {
   } }));
   const errors = plan(root).errors.join('\n');
   assert.match(errors, /a \(gemini\).*\{data\}/);
+  assert.match(errors, /a \(cursor\).*\{data\}/);
   assert.match(errors, /server b: command must be one bare token/);
 });
 
@@ -216,9 +221,73 @@ test('targets are merged into one output only and never copied elsewhere', () =>
 test('targets naming an unknown output is an error', () => {
   const root = fixture();
   put(root, 'mcp/servers.json', JSON.stringify({ servers: {
-    s: { type: 'stdio', command: 'node', args: ['x'], targets: { cursor: {} } },
+    s: { type: 'stdio', command: 'node', args: ['x'], targets: { bogus: {} } },
   } }));
   assert.match(plan(root).errors.join('\n'), /targets/);
+});
+
+test('Cursor gets inline servers with ${CURSOR_PLUGIN_ROOT}, cwd and headers', () => {
+  const root = fixture();
+  put(root, 'mcp/servers.json', JSON.stringify({ servers: {
+    s: { type: 'stdio', command: 'node', args: ['{root}/s.js'], cwd: '{root}/mcp', env: { MODE: 'x' } },
+    r: { type: 'http', url: 'https://example.com/mcp', headers: { A: 'b' } },
+  } }));
+  const p = plan(root);
+  assert.deepEqual(p.errors, []);
+  write(root, p);
+  const m = read(root, '.cursor-plugin/plugin.json').mcpServers;
+  assert.deepEqual(m.s, { command: 'node', args: ['${CURSOR_PLUGIN_ROOT}/s.js'], env: { MODE: 'x' }, cwd: '${CURSOR_PLUGIN_ROOT}/mcp' });
+  assert.deepEqual(m.r, { url: 'https://example.com/mcp', headers: { A: 'b' } });
+  assert.equal(m.s.type, undefined);
+});
+
+test('Cursor leaves out env entries that use {data} or {client}, and keeps the rest', () => {
+  const root = fixture();
+  put(root, 'mcp/servers.json', JSON.stringify({ servers: {
+    s: { type: 'stdio', command: 'node', args: ['{root}/s.js'], env: { STATE: '{data}/state', C: '{client}', MODE: 'x' } },
+    t: { type: 'stdio', command: 'node', args: ['{root}/t.js'], env: { STATE: '{data}' } },
+  } }));
+  const p = plan(root);
+  assert.deepEqual(p.errors, []);
+  write(root, p);
+  const m = read(root, '.cursor-plugin/plugin.json').mcpServers;
+  assert.deepEqual(m.s.env, { MODE: 'x' });
+  assert.equal(m.t.env, undefined);
+});
+
+test('targets.cursor merges into the Cursor servers only', () => {
+  const root = fixture();
+  put(root, 'mcp/servers.json', JSON.stringify({ servers: {
+    s: { type: 'stdio', command: 'node', args: ['{root}/s.js'], targets: { cursor: { timeout: 5, env: { X: '{root}' } } } },
+  } }));
+  const p = plan(root);
+  assert.deepEqual(p.errors, []);
+  write(root, p);
+  const c = read(root, '.cursor-plugin/plugin.json').mcpServers.s;
+  assert.equal(c.timeout, 5);
+  assert.deepEqual(c.env, { X: '${CURSOR_PLUGIN_ROOT}' });
+  for (const f of ['.mcp.json', 'mcp.json', 'gemini-extension.json']) {
+    const s = read(root, f).mcpServers.s;
+    assert.equal(s.timeout, undefined, f);
+  }
+});
+
+test('.mcp.json is written only when claude is on', () => {
+  const root = fixture();
+  put(root, 'mcp/servers.json', JSON.stringify({ servers: { s: { type: 'stdio', command: 'node', args: ['{root}/s.js'] } } }));
+  const off = config();
+  (off.harnesses as Record<string, boolean>).claude = false;
+  put(root, 'plugin.config.json', JSON.stringify(off));
+  const p = plan(root);
+  assert.deepEqual(p.errors, []);
+  write(root, p);
+  assert.ok(!existsSync(join(root, '.mcp.json')));
+  assert.deepEqual(read(root, '.cursor-plugin/plugin.json').mcpServers.s.args, ['${CURSOR_PLUGIN_ROOT}/s.js']);
+  // and with claude on, it is there again
+  put(root, 'plugin.config.json', JSON.stringify(config()));
+  const q = plan(root);
+  write(root, q);
+  assert.ok(existsSync(join(root, '.mcp.json')));
 });
 
 test('Gemini gets ${extensionPath} and a context file when GEMINI.md exists', () => {
@@ -536,4 +605,43 @@ test('ci is required', () => {
   const p = plan(fixture(c));
   assert.equal(p.files.size, 0);
   assert.match(p.errors.join('\n'), /ci is required/);
+});
+
+test('turning claude off removes a stale .mcp.json', () => {
+  const root = fixture();
+  put(root, 'mcp/servers.json', JSON.stringify({ servers: { s: { type: 'stdio', command: 'node', args: ['x'] } } }));
+  write(root, plan(root));
+  assert.ok(existsSync(join(root, '.mcp.json')));
+  const off = config();
+  (off.harnesses as Record<string, boolean>).claude = false;
+  put(root, 'plugin.config.json', JSON.stringify(off));
+  const p = plan(root);
+  assert.ok(diff(root, p).leftover.includes('.mcp.json'));
+  write(root, p);
+  assert.ok(!existsSync(join(root, '.mcp.json')));
+});
+
+test('{data} in args or cwd is an error with cursor on and gemini off', () => {
+  const root = fixture();
+  const off = config();
+  (off.harnesses as Record<string, boolean>).gemini = false;
+  put(root, 'plugin.config.json', JSON.stringify(off));
+  put(root, 'mcp/servers.json', JSON.stringify({ servers: {
+    a: { type: 'stdio', command: 'node', args: ['{data}/x'] },
+    b: { type: 'stdio', command: 'node', cwd: '{data}' },
+  } }));
+  const errors = plan(root).errors.join('\n');
+  assert.match(errors, /a \(cursor\).*\{data\}/);
+  assert.match(errors, /b \(cursor\).*\{data\}/);
+  assert.doesNotMatch(errors, /\(gemini\)/);
+});
+
+test('targets.cursor extras with {data} or {client} are an error', () => {
+  const root = fixture();
+  put(root, 'mcp/servers.json', JSON.stringify({ servers: {
+    s: { type: 'stdio', command: 'node', args: ['x'], targets: { cursor: { env: { A: '{data}' }, note: '{client}' } } },
+  } }));
+  const errors = plan(root).errors.join('\n');
+  assert.match(errors, /targets\.cursor.*\{data\}/);
+  assert.match(errors, /targets\.cursor.*\{client\}/);
 });

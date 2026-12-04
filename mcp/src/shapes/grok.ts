@@ -3,7 +3,7 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Config } from "../config.ts";
-import { EDITOR, READER, ToolError, report, tool } from "../ops.ts";
+import { EDITOR, READER, ToolError, pollReport, report, tool } from "../ops.ts";
 import type { OpResult, Ops, ToolResult } from "../ops.ts";
 import { checkResume, mapAgentType, registerModels, resumeNote, started as startedIn, taskLines, worktreeLine } from "./common.ts";
 import type { Shape } from "./index.ts";
@@ -87,7 +87,7 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
     const r = await ops.wait({ task_id: ids, timeout_seconds: ms > 0 ? Math.min(ms / 1000, max) : NOW_S }, extra);
     const text = r.records.map((rec) => {
       const note = r.notes[rec.id] && resumeNote(r.notes[rec.id], "spawn_subagent with resume_from");
-      return `${note ? `${note}\n\n` : ""}${report(rec, "subagent_id", HINT)}`;
+      return `${note ? `${note}\n\n` : ""}${pollReport(rec, "subagent_id", "get_command_or_subagent_output")}`;
     }).join("\n\n---\n\n");
     return { content: [{ type: "text", text: text || r.text }], isError: r.records.length === 0 ? true : undefined };
   }));

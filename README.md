@@ -65,7 +65,8 @@ for the plugin; any name a user gives the server matches the `grok-shell-` prefi
 by default; `isolation: "none"` (or none) is a read-only reader, `"worktree"` an editor in a git worktree.
 The Grok Build Agents Window is the renamed Cursor desktop app; it and the legacy `cursor-agent` CLI
 use the Cursor plugin form and the `cursor` shape. The app sends the client name `cursor-vscode`
-(verified with Cursor 3.32.25), which selects the `cursor` shape.
+(verified with Cursor 3.32.25), which selects the `cursor` shape. The `cursor-agent` CLI creates its MCP
+client as `Cursor` (read from its 2026.12.02 bundle, not seen live), which selects it too.
 
 Devin reads the shared `.mcp.json`, which names no harness, and its client name is not confirmed
 yet: set `SUBHARNESS_CLIENT_TYPE=devin` in the server's environment to get its shape (otherwise it

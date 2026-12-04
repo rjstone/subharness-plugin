@@ -66,7 +66,7 @@ export interface Config {
 
 // mcp/servers.json: one neutral list; {root}, {data} and {client} become each harness's values.
 // targets: extra keys merged into one output's copy of the server only.
-export type McpTargets = Partial<Record<'agentPlugins' | 'claude' | 'antigravity' | 'gemini', Record<string, unknown>>>;
+export type McpTargets = Partial<Record<'agentPlugins' | 'claude' | 'antigravity' | 'gemini' | 'cursor', Record<string, unknown>>>;
 
 export interface StdioServer {
   type: 'stdio';

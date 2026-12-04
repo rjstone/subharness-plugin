@@ -38259,6 +38259,8 @@ var CLIENTS = {
   "codex-mcp-client": "codex",
   "copilot-cli": "copilot",
   "cursor-vscode": "cursor",
+  // The legacy cursor-agent CLI: read from its 2026.12.02 bundle (`new Client({name:"Cursor",version:"1.0.0"})`), not seen live.
+  "Cursor": "cursor",
   "hermes-mcp-client": "augment",
   "@cline/core": "cline",
   "Visual Studio Code": "copilot",
@@ -38411,6 +38413,12 @@ function finalReport(rec, idLabel = "task_id") {
 }
 function report(rec, idLabel = "task_id", waitHint = WAIT_HINT) {
   if (rec.status === "running" || rec.status === "queued") return `Moved to the background; ${waitHint}.
+
+${statusLine(rec, idLabel)}`;
+  return finalReport(rec, idLabel);
+}
+function pollReport(rec, idLabel, tool2) {
+  if (rec.status === "running" || rec.status === "queued") return `Still running (${idLabel}=${rec.id}); call ${tool2} again to wait.
 
 ${statusLine(rec, idLabel)}`;
   return finalReport(rec, idLabel);
@@ -38674,6 +38682,7 @@ ${statusLine(rec)}`, [rec], true));
       reserved.add(id);
       let promise2;
       let rec;
+      let warning;
       try {
         rec = registry2.get(id) ?? await adopt(id, "adopted opencode session").catch((e) => {
           if (e instanceof ToolError || e instanceof BackendUnavailable) throw e;
@@ -38696,11 +38705,12 @@ ${statusLine(rec)}`, [rec], true));
           rec.editorShell = cfg.editorShell;
         }
         delete rec.result;
+        warning = rec.worktree ? void 0 : await symlinkWarning(rec.cwd);
         promise2 = startRun(rec, args.message);
       } finally {
         reserved.delete(id);
       }
-      return foreground(rec, promise2, args.run_in_background, extra);
+      return foreground(rec, promise2, args.run_in_background, extra, warning);
     },
     async wait(args, extra) {
       const ids = [...new Set((Array.isArray(args.task_id) ? args.task_id : [args.task_id]).map(checkId))];
@@ -38956,7 +38966,7 @@ function registerReadTool(server2, ops, cfg, t) {
     const note = r.notes[rec.id] && resumeNote(r.notes[rec.id], t.resumeTool);
     return { content: [{ type: "text", text: `${note ? `${note}
 
-` : ""}${report(rec, "agent_id", t.hint)}` }] };
+` : ""}${pollReport(rec, "agent_id", t.name)}` }] };
   }));
 }
 function started(r, hint, background, idLabel = "agent_id") {
@@ -39039,7 +39049,7 @@ function register2(server2, ops, cfg) {
     refuseNative(a, ["interrupt", "items"]);
     const r = await ops.sendMessage({ task_id: a.target, message: a.message, run_in_background: true }, extra);
     if (failed(r)) return text(r.text, true);
-    return text(JSON.stringify({ agent_id: r.records[0]?.id ?? a.target }));
+    return text(JSON.stringify({ agent_id: r.records[0]?.id ?? a.target, ...r.warning ? { warning: r.warning } : {} }));
   }));
   server2.registerTool("wait_agent", {
     description: `Wait for opencode subagents and return their status and the reports of those that finished. Waits at most ${cfg.foregroundSeconds} s; timed_out true means one is still running: call again.`,
@@ -39057,7 +39067,7 @@ function register2(server2, ops, cfg) {
       return `${rec.description}
 ${note ? `${note}
 
-` : ""}${report(rec, "agent_id")}`;
+` : ""}${report(rec, "agent_id", "call wait_agent with this agent_id")}`;
     });
     return text([JSON.stringify({ status, timed_out: timedOut }), ...reports].join("\n\n"));
   }));
@@ -39128,7 +39138,7 @@ function register3(server2, ops, cfg) {
     if (a.Recipient === "@children") throw new ToolError("@children is not supported: name a conversation id");
     const r = await ops.sendMessage({ task_id: a.Recipient, message: a.Message, run_in_background: true }, extra);
     if (failed(r) || r.records.length !== 1) return text2(r.text, true);
-    return text2(`Message sent to ${ID_LABEL} ${r.records[0].id}; it is running again. Call wait with it (wait takes it as task_id).`);
+    return text2(warned(r, `Message sent to ${ID_LABEL} ${r.records[0].id}; it is running again. Call wait with it (wait takes it as task_id).`));
   }));
   server2.registerTool("manage_subagents", {
     description: "Manage opencode subagents. list reports each one's conversation id and state; kill stops the named ones (ConversationIds); kill_all stops every queued or running subagent of this server. Each stop returns what the subagent had written so far.",
@@ -39171,12 +39181,12 @@ var antigravity = { id: "antigravity", register: register3 };
 
 // src/shapes/augment.ts
 var HINT = "call get-subagent-result with this agent_id";
-var started2 = (r) => started(r, HINT, (rec) => `Agent started in background.
+var started2 = (r, text3) => started(r, HINT, text3 ?? ((rec) => `Agent started in background.
 Agent ID: ${rec.id}
 Type: ${rec.agent}
 Description: ${rec.description}${worktreeLine(rec)}
 
-Use get-subagent-result to retrieve full results, or steer-subagent to send it messages.`);
+Use get-subagent-result to retrieve full results, or steer-subagent to send it messages.`));
 function register4(server2, ops, cfg) {
   server2.registerTool("agent", {
     description: `Launch a subagent on an opencode model with a complete prompt (it sees nothing of this conversation). plan and explore are read-only (${READER}); general-purpose with isolation: "worktree" works as ${EDITOR} in a new git worktree on its own branch. run_in_background returns an agent ID to follow with get-subagent-result. resume continues an earlier agent.`,
@@ -39219,9 +39229,10 @@ function register4(server2, ops, cfg) {
       message: external_exports.string().min(1).describe("The message to send")
     }
   }, tool(async (a, extra) => {
-    const r = await ops.sendMessage({ task_id: a.agent_id, message: a.message, run_in_background: true }, extra);
-    const text3 = r.records.length === 1 ? report(r.records[0], "agent_id", HINT) : r.text;
-    return { content: [{ type: "text", text: text3 }], isError: failed(r) ? true : void 0 };
+    return started2(
+      await ops.sendMessage({ task_id: a.agent_id, message: a.message, run_in_background: true }, extra),
+      (rec) => `Message sent to agent ${rec.id}; it is running again. Use get-subagent-result.${worktreeLine(rec)}`
+    );
   }));
   registerAgentIdCompanions(server2, ops, "agent");
 }
@@ -39241,16 +39252,14 @@ function register5(server2, ops, cfg) {
       isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files")
     }
   }, tool(async (a, extra) => {
-    const background = a.mode === "background";
-    const r = await ops.agent({
+    const asked = a.mode === "background";
+    return started(await ops.agent({
       ...mapAgentType(a.agent_type, a.isolation === "worktree"),
       prompt: a.prompt,
       description: a.description,
       model: a.model,
-      run_in_background: background
-    }, extra);
-    const text3 = r.records.length === 1 ? warned(r, report(r.records[0], "agent_id", HINT2)) : r.text;
-    return { content: [{ type: "text", text: text3 }], isError: failed(r) || r.records.length !== 1 ? true : void 0 };
+      run_in_background: asked
+    }, extra), HINT2, (rec) => asked ? `Background agent started (agent_id=${rec.id}). Follow it with read_agent.${worktreeLine(rec)}` : report(rec, "agent_id", HINT2));
   }));
   registerReadTool(server2, ops, cfg, {
     name: "read_agent",
@@ -39268,9 +39277,11 @@ function register5(server2, ops, cfg) {
       message: external_exports.string().min(1).describe("The follow-up message")
     }
   }, tool(async (a, extra) => {
-    const r = await ops.sendMessage({ task_id: a.agent_id, message: a.message, run_in_background: true }, extra);
-    const text3 = r.records.length === 1 ? report(r.records[0], "agent_id", HINT2) : r.text;
-    return { content: [{ type: "text", text: text3 }], isError: failed(r) ? true : void 0 };
+    return started(
+      await ops.sendMessage({ task_id: a.agent_id, message: a.message, run_in_background: true }, extra),
+      HINT2,
+      (rec) => `Background agent continued (agent_id=${rec.id}). Follow it with read_agent.${worktreeLine(rec)}`
+    );
   }));
   server2.registerTool("list_agents", {
     description: "List opencode subagents with status and worktree (newest first) and the agent types task can use. Only queued and running ones unless include_completed is true.",
@@ -39508,7 +39519,7 @@ ${(recs.length ? taskLines(recs, "subagent_id") : ["No subagents."]).join("\n")}
       const note = r.notes[rec.id] && resumeNote(r.notes[rec.id], "spawn_subagent with resume_from");
       return `${note ? `${note}
 
-` : ""}${report(rec, "subagent_id", HINT4)}`;
+` : ""}${pollReport(rec, "subagent_id", "get_command_or_subagent_output")}`;
     }).join("\n\n---\n\n");
     return { content: [{ type: "text", text: text3 || r.text }], isError: r.records.length === 0 ? true : void 0 };
   }));

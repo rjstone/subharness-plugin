@@ -2,16 +2,17 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Config } from "../config.ts";
-import { EDITOR, READER, failed, report, tool } from "../ops.ts";
+import { EDITOR, READER, tool } from "../ops.ts";
 import type { OpResult, Ops, ToolResult } from "../ops.ts";
+import type { TaskRecord } from "../registry.ts";
 import { checkResume, mapAgentType, registerAgentIdCompanions, registerReadTool, started as startedIn, worktreeLine } from "./common.ts";
 import type { Shape } from "./index.ts";
 
 const HINT = "call get-subagent-result with this agent_id";
 
-const started = (r: OpResult): ToolResult => startedIn(r, HINT, (rec) =>
+const started = (r: OpResult, text?: (rec: TaskRecord) => string): ToolResult => startedIn(r, HINT, text ?? ((rec) =>
   `Agent started in background.\nAgent ID: ${rec.id}\nType: ${rec.agent}\nDescription: ${rec.description}${worktreeLine(rec)}\n\n` +
-  "Use get-subagent-result to retrieve full results, or steer-subagent to send it messages.");
+  "Use get-subagent-result to retrieve full results, or steer-subagent to send it messages."));
 
 function register(server: McpServer, ops: Ops, cfg: Config): void {
   server.registerTool("agent", {
@@ -56,9 +57,8 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
       message: z.string().min(1).describe("The message to send"),
     },
   }, tool(async (a: { agent_id: string; message: string }, extra): Promise<ToolResult> => {
-    const r = await ops.sendMessage({ task_id: a.agent_id, message: a.message, run_in_background: true }, extra);
-    const text = r.records.length === 1 ? report(r.records[0], "agent_id", HINT) : r.text;
-    return { content: [{ type: "text", text }], isError: failed(r) ? true : undefined };
+    return started(await ops.sendMessage({ task_id: a.agent_id, message: a.message, run_in_background: true }, extra),
+      (rec) => `Message sent to agent ${rec.id}; it is running again. Use get-subagent-result.${worktreeLine(rec)}`);
   }));
 
   registerAgentIdCompanions(server, ops, "agent");

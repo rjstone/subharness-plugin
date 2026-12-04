@@ -2,9 +2,9 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Config } from "../config.ts";
-import { EDITOR, READER, failed, report, tool } from "../ops.ts";
+import { EDITOR, READER, report, tool } from "../ops.ts";
 import type { Ops, ToolResult } from "../ops.ts";
-import { agentList, mapAgentType, registerModels, registerReadTool, warned } from "./common.ts";
+import { agentList, mapAgentType, registerModels, registerReadTool, started, worktreeLine } from "./common.ts";
 import type { Shape } from "./index.ts";
 
 const HINT = "call read_agent with this agent_id";
@@ -26,13 +26,14 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
   }, tool(async (a: {
     description: string; prompt: string; agent_type?: string; model?: string; mode?: "sync" | "background"; isolation?: "worktree";
   }, extra): Promise<ToolResult> => {
-    const background = a.mode === "background";
-    const r = await ops.agent({
+    const asked = a.mode === "background";
+    // A sync call that outlasted the foreground limit also comes back in the background: that one says it moved.
+    return started(await ops.agent({
       ...mapAgentType(a.agent_type, a.isolation === "worktree"),
-      prompt: a.prompt, description: a.description, model: a.model, run_in_background: background,
-    }, extra);
-    const text = r.records.length === 1 ? warned(r, report(r.records[0], "agent_id", HINT)) : r.text;
-    return { content: [{ type: "text", text }], isError: failed(r) || r.records.length !== 1 ? true : undefined };
+      prompt: a.prompt, description: a.description, model: a.model, run_in_background: asked,
+    }, extra), HINT, (rec) => asked
+      ? `Background agent started (agent_id=${rec.id}). Follow it with read_agent.${worktreeLine(rec)}`
+      : report(rec, "agent_id", HINT));
   }));
 
   registerReadTool(server, ops, cfg, {
@@ -48,9 +49,8 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
       message: z.string().min(1).describe("The follow-up message"),
     },
   }, tool(async (a: { agent_id: string; message: string }, extra): Promise<ToolResult> => {
-    const r = await ops.sendMessage({ task_id: a.agent_id, message: a.message, run_in_background: true }, extra);
-    const text = r.records.length === 1 ? report(r.records[0], "agent_id", HINT) : r.text;
-    return { content: [{ type: "text", text }], isError: failed(r) ? true : undefined };
+    return started(await ops.sendMessage({ task_id: a.agent_id, message: a.message, run_in_background: true }, extra), HINT,
+      (rec) => `Background agent continued (agent_id=${rec.id}). Follow it with read_agent.${worktreeLine(rec)}`);
   }));
 
   server.registerTool("list_agents", {
