@@ -62,7 +62,10 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
     const timedOut = r.records.some((rec) => rec.status === "running" || rec.status === "queued");
     const reports = r.records
       .filter((rec) => rec.status !== "running" && rec.status !== "queued")
-      .map((rec) => `${rec.description}\n${report(rec, "agent_id")}`);
+      .map((rec) => {
+        const note = r.notes[rec.id]?.replace("A follow-up message resumes it.", "send_input resumes it.");
+        return `${rec.description}\n${note ? `${note}\n\n` : ""}${report(rec, "agent_id")}`;
+      });
     return text([JSON.stringify({ status, timed_out: timedOut }), ...reports].join("\n\n"));
   }));
 

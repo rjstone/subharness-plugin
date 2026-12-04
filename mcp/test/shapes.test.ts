@@ -225,7 +225,7 @@ test("codex wait_agent reports each status, timed_out while one still runs, then
     assert.deepEqual(JSON.parse(done.text.split("\n")[0]), { status: { [a]: "completed" }, timed_out: false });
     const c = await t.call("close_agent", { target: b });
     assert.equal(c.isError, false, c.text);
-    assert.match(c.text, /status: (interrupted|stopped|cancelled|failed|completed)/);
+    assert.match(c.text, /status: stopped/);
   } finally {
     await t.close();
   }
@@ -277,6 +277,30 @@ test("codex spawn_agent with isolation worktree runs the editor in a worktree", 
     const wt = t.backend.sessions[0].cwd;
     assert.ok(wt.startsWith(join(t.stateDir, "worktrees")), wt);
     assert.ok(!wt.startsWith(t.project));
+  } finally {
+    await t.close();
+  }
+});
+
+test("codex wait_agent keeps the adoption and interruption notes", async () => {
+  const dead = execFileSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"]).toString();
+  const t = await codexSession({}, (stateDir) => {
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(join(stateDir, "tasks.json"), JSON.stringify({ tasks: [{
+      id: "ses_orphan", description: "orphaned", agent: "subharness-reader", cwd: tmpdir(), mode: "read", status: "running",
+      createdAt: Date.now() - 1000, counters: { steps: 1, edits: 0, compactions: 0, nudges: 0 }, owner: Number(dead), updatedAt: Date.now() - 1000,
+    }] }));
+  });
+  try {
+    t.backend.sessions.push({ id: "ses_old1", cwd: t.project, title: "old read" });
+    const o = await t.call("wait_agent", { targets: ["ses_orphan"], timeout_ms: 1000 });
+    assert.equal(o.isError, false, o.text);
+    assert.match(o.text, /marked interrupted/);
+    assert.match(o.text, /send_input resumes it/);
+    assert.doesNotMatch(o.text, /send_message/);
+    const a = await t.call("wait_agent", { targets: ["ses_old1"], timeout_ms: 1000 });
+    assert.equal(a.isError, false, a.text);
+    assert.match(a.text, /run state is unknown/);
   } finally {
     await t.close();
   }

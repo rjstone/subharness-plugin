@@ -62,7 +62,8 @@ export interface AgentArgs {
 }
 
 /** `text` is the report the generic tools return; `background` is true when the call returned before the task finished. */
-export interface OpResult { text: string; records: TaskRecord[]; background: boolean }
+/** `notes` maps a task id to a tool-neutral remark about it (wait: adopted or orphaned tasks); shapes print it in their own words. */
+export interface OpResult { text: string; records: TaskRecord[]; background: boolean; notes: Record<string, string> }
 
 export interface Ops {
   agent(a: AgentArgs, extra: Extra): Promise<OpResult>;
@@ -206,7 +207,7 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
     }
   };
 
-  const opResult = (text: string, records: TaskRecord[], background = false): OpResult => ({ text, records, background });
+  const opResult = (text: string, records: TaskRecord[], background = false, notes: Record<string, string> = {}): OpResult => ({ text, records, background, notes });
 
   const foreground = async (
     rec: TaskRecord, promise: Promise<TaskRecord>, background: boolean | undefined, extra: Extra, warning?: string,
@@ -479,7 +480,16 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
         return notes.has(id) ? `${notes.get(id)}\n\n${body}` : body;
       });
       const records = ids.map((id) => registry.get(id)!);
-      return opResult(out.join("\n\n---\n\n"), records, records.some((r) => r.status === "running" || r.status === "queued"));
+      const neutral: Record<string, string> = {};
+      for (const id of ids) {
+        if (gone.has(id)) {
+          neutral[id] = `The subharness server that ran this task (process ${gone.get(id) ?? "unknown"}) is no longer running, so it was ` +
+            "marked interrupted, as a restart would mark it; its run state is unknown. A follow-up message resumes it.";
+        } else if (notes.has(id)) {
+          neutral[id] = notes.get(id)!;
+        }
+      }
+      return opResult(out.join("\n\n---\n\n"), records, records.some((r) => r.status === "running" || r.status === "queued"), neutral);
     },
 
     async stop(args: { task_id: string }): Promise<OpResult> {

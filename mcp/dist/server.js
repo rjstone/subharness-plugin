@@ -38480,7 +38480,7 @@ function createOps(server2, deps) {
       if (progress) clearInterval(progress);
     }
   };
-  const opResult = (text2, records, background = false) => ({ text: text2, records, background });
+  const opResult = (text2, records, background = false, notes = {}) => ({ text: text2, records, background, notes });
   const foreground = async (rec, promise2, background, extra, warning) => {
     const w = warning ? `${warning}
 
@@ -38752,7 +38752,15 @@ ${statusLine(rec)}`, [rec], true);
 ${body}` : body;
       });
       const records = ids.map((id) => registry2.get(id));
-      return opResult(out.join("\n\n---\n\n"), records, records.some((r) => r.status === "running" || r.status === "queued"));
+      const neutral = {};
+      for (const id of ids) {
+        if (gone.has(id)) {
+          neutral[id] = `The subharness server that ran this task (process ${gone.get(id) ?? "unknown"}) is no longer running, so it was marked interrupted, as a restart would mark it; its run state is unknown. A follow-up message resumes it.`;
+        } else if (notes.has(id)) {
+          neutral[id] = notes.get(id);
+        }
+      }
+      return opResult(out.join("\n\n---\n\n"), records, records.some((r) => r.status === "running" || r.status === "queued"), neutral);
     },
     async stop(args) {
       const id = checkId(args.task_id);
@@ -38937,8 +38945,13 @@ function register2(server2, ops, cfg) {
     const status = {};
     for (const rec of r.records) status[rec.id] = rec.status;
     const timedOut = r.records.some((rec) => rec.status === "running" || rec.status === "queued");
-    const reports = r.records.filter((rec) => rec.status !== "running" && rec.status !== "queued").map((rec) => `${rec.description}
-${report(rec, "agent_id")}`);
+    const reports = r.records.filter((rec) => rec.status !== "running" && rec.status !== "queued").map((rec) => {
+      const note = r.notes[rec.id]?.replace("A follow-up message resumes it.", "send_input resumes it.");
+      return `${rec.description}
+${note ? `${note}
+
+` : ""}${report(rec, "agent_id")}`;
+    });
     return text([JSON.stringify({ status, timed_out: timedOut }), ...reports].join("\n\n"));
   }));
   server2.registerTool("close_agent", {
