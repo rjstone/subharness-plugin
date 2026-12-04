@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Config } from "../config.ts";
 import { EDITOR, READER, ToolError, statusLine, tool } from "../ops.ts";
-import type { Ops } from "../ops.ts";
+import type { OpResult, Ops } from "../ops.ts";
 import type { TaskRecord } from "../registry.ts";
 
 const READER_TYPES = new Set([
@@ -30,6 +30,26 @@ export function firstWords(prompt: string): string {
 /** `note` (an ops.wait remark) with its neutral "A follow-up message resumes it." worded as `tool` resumes it. */
 export function resumeNote(note: string, tool: string): string {
   return note.replace("A follow-up message resumes it.", `${tool} resumes it.`);
+}
+
+/**
+ * Refuses native parameters subharness can't honour, naming the first one set. `false` and an empty list ask for
+ * nothing beyond the default, so they pass.
+ */
+export function refuseNative(a: Record<string, unknown>, names: string[]): void {
+  for (const n of names) {
+    const v = a[n];
+    if (v === undefined || v === null || v === false || (Array.isArray(v) && v.length === 0)) continue;
+    throw new ToolError(`${n} is not supported: subharness can't honour it; leave it out`);
+  }
+}
+
+/** A native parameter subharness declares only to refuse it (see refuseNative). */
+export const unsupported = (what: string) => z.unknown().optional().describe(`${what}; not supported by subharness (refused if set)`);
+
+/** `text` with the result's warning (if any) as a paragraph before it, for shapes that build their own text. */
+export function warned(r: OpResult, text: string): string {
+  return r.warning ? `${r.warning}\n\n${text}` : text;
 }
 
 /** One line per task with the same fields as ops.list, its id labelled `idLabel`. */

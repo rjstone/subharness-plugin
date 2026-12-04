@@ -4,7 +4,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Config } from "../config.ts";
 import { EDITOR, READER, failed, report, tool } from "../ops.ts";
 import type { OpResult, Ops, ToolResult } from "../ops.ts";
-import { checkResume, mapAgentType, registerAgentIdCompanions, resumeNote, worktreeLine } from "./common.ts";
+import { checkResume, mapAgentType, registerAgentIdCompanions, resumeNote, warned, worktreeLine } from "./common.ts";
 import type { Shape } from "./index.ts";
 
 const DEFAULT_WAIT_S = 30;
@@ -18,9 +18,9 @@ function started(r: OpResult): ToolResult {
   if (r.background) {
     const text = `Agent started in background.\nAgent ID: ${rec.id}\nType: ${rec.agent}\nDescription: ${rec.description}${worktreeLine(rec)}\n\n` +
       "Use get-subagent-result to retrieve full results, or steer-subagent to send it messages.";
-    return { content: [{ type: "text", text }] };
+    return { content: [{ type: "text", text: warned(r, text) }] };
   }
-  return { content: [{ type: "text", text: report(rec, "agent_id", HINT) }], isError: failed(r) ? true : undefined };
+  return { content: [{ type: "text", text: warned(r, report(rec, "agent_id", HINT)) }], isError: failed(r) ? true : undefined };
 }
 
 function register(server: McpServer, ops: Ops, _cfg: Config): void {

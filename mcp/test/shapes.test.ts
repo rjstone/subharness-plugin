@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -809,6 +809,94 @@ test("antigravity send_message names the conversation id", async () => {
     const m = await t.call("send_message", { Recipient: id, Message: "more" });
     assert.match(m.text, new RegExp(`conversation id ${id}`));
     assert.match(m.text, /wait takes it as task_id/);
+  } finally {
+    await t.close();
+  }
+});
+
+// The tracked-symlink warning reaches every shape's spawn output.
+const WARN_CALLS: [ShapeId, string, Record<string, unknown>][] = [
+  ["generic", "agent", { prompt: "read", description: "read" }],
+  ["gemini", "invoke_agent", { agent_name: "generalist", prompt: "read" }],
+  ["cline", "spawn_agent", { systemPrompt: "s", task: "read" }],
+  ["codex", "spawn_agent", { message: "read" }],
+  ["copilot", "task", { description: "read", prompt: "read" }],
+  ["copilot", "task", { description: "read", prompt: "read", mode: "background" }],
+  ["cursor", "Task", { description: "read", prompt: "read" }],
+  ["augment", "agent", { description: "read", prompt: "read", subagent_type: "explore" }],
+  ["augment", "agent", { description: "read", prompt: "read", subagent_type: "explore", run_in_background: true }],
+  ["devin", "run_subagent", { title: "read", prompt: "read" }],
+  ["devin", "run_subagent", { title: "read", prompt: "read", is_background: true }],
+  ["antigravity", "invoke_subagent", { Subagents: [{ TypeName: "research", Role: "Reader", Prompt: "read" }] }],
+];
+
+test("every shape's spawn tool shows the tracked-symlink warning", async () => {
+  for (const [shape, tool, args] of WARN_CALLS) {
+    const t = await codexSession({}, undefined, true, shape);
+    try {
+      const git = (...a: string[]) => execFileSync("git", ["-C", t.project, ...a], { stdio: "pipe" });
+      symlinkSync(tmpdir(), join(t.project, "out1"));
+      git("add", ".");
+      git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "link");
+      const r = await t.call(tool, args);
+      assert.equal(r.isError, false, `${shape} ${tool}: ${r.text}`);
+      assert.match(r.text, /Warning: the project tracks symlinks that lead outside it.*out1/, `${shape} ${tool} ${JSON.stringify(args)}: ${r.text}`);
+      if (shape === "codex") assert.match(JSON.parse(r.text).warning, /out1/);
+    } finally {
+      await t.close();
+    }
+  }
+});
+
+test("native parameters subharness can't honour are refused, naming the parameter", async () => {
+  for (const [shape, tool, args, param] of [
+    ["cursor", "Task", { description: "d", prompt: "p", attachments: ["a.png"] }, "attachments"],
+    ["codex", "spawn_agent", { message: "p", fork_context: true }, "fork_context"],
+    ["codex", "spawn_agent", { message: "p", reasoning_effort: "high" }, "reasoning_effort"],
+    ["codex", "spawn_agent", { message: "p", items: [{ type: "text", text: "x" }] }, "items"],
+    ["codex", "send_input", { target: "ses_x", message: "p", interrupt: true }, "interrupt"],
+    ["codex", "send_input", { target: "ses_x", message: "p", items: [{ type: "text", text: "x" }] }, "items"],
+  ] as const) {
+    const t = await codexSession({}, undefined, false, shape);
+    try {
+      const r = await t.call(tool, args);
+      assert.equal(r.isError, true, `${shape} ${tool}: ${r.text}`);
+      assert.match(r.text, new RegExp(`${param}.*subharness can't honour`), `${shape} ${tool}: ${r.text}`);
+      assert.equal(t.backend.prompts.length, 0);
+    } finally {
+      await t.close();
+    }
+  }
+});
+
+test("an unknown key is refused in a generic and a native tool", async () => {
+  for (const [shape, tool, args] of [
+    ["generic", "agent", { prompt: "p", description: "d", bogus: 1 }],
+    ["codex", "spawn_agent", { message: "p", bogus: 1 }],
+    ["copilot", "list_agents", { bogus: 1 }],
+  ] as const) {
+    const t = await codexSession({}, undefined, false, shape);
+    try {
+      const r = await t.call(tool, args);
+      assert.equal(r.isError, true, `${shape} ${tool}: ${r.text}`);
+      assert.match(r.text, /bogus/, `${shape} ${tool}: ${r.text}`);
+      assert.equal(t.backend.prompts.length, 0);
+    } finally {
+      await t.close();
+    }
+  }
+});
+
+test("codex wait_agent on one failed target returns the JSON and report without isError", async () => {
+  const t = await codexSession();
+  try {
+    t.backend.failWith = "model exploded";
+    const a = JSON.parse((await t.call("spawn_agent", { message: "doomed task" })).text).agent_id;
+    const r = await t.call("wait_agent", { targets: [a], timeout_ms: 5000 });
+    assert.equal(r.isError, false, r.text);
+    assert.deepEqual(JSON.parse(r.text.split("\n")[0]), { status: { [a]: "failed" }, timed_out: false });
+    assert.match(r.text, /model exploded/);
+    assert.match(r.text, /agent_id: .*status: failed/);
   } finally {
     await t.close();
   }

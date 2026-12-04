@@ -4,7 +4,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Config } from "../config.ts";
 import { EDITOR, READER, failed, report, tool } from "../ops.ts";
 import type { Ops, ToolResult } from "../ops.ts";
-import { firstWords, mapAgentType, resumeNote } from "./common.ts";
+import { firstWords, mapAgentType, refuseNative, resumeNote, unsupported } from "./common.ts";
 import type { Shape } from "./index.ts";
 
 const DEFAULT_WAIT_MS = 30_000;
@@ -24,14 +24,18 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
       agent_type: z.string().optional().describe("explore or default (read-only); subharness-editor edits"),
       model: z.string().optional().describe('Model as "provider/model[#variant]" or loose words (see models)'),
       isolation: z.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files"),
+      fork_context: unsupported("Fork this conversation into the subagent"),
+      reasoning_effort: unsupported("Reasoning effort"),
+      items: unsupported("Structured input items"),
     },
-  }, tool(async (a: { message: string; agent_type?: string; model?: string; isolation?: "worktree" }, extra): Promise<ToolResult> => {
+  }, tool(async (a: { message: string; agent_type?: string; model?: string; isolation?: "worktree" } & Record<string, unknown>, extra): Promise<ToolResult> => {
+    refuseNative(a, ["fork_context", "reasoning_effort", "items"]);
     const r = await ops.agent({
       ...mapAgentType(a.agent_type, a.isolation === "worktree"),
       prompt: a.message, description: firstWords(a.message), model: a.model, run_in_background: true,
     }, extra);
     if (failed(r) || r.records.length !== 1) return text(r.text, true);
-    return text(JSON.stringify({ agent_id: r.records[0].id, nickname: r.records[0].description }));
+    return text(JSON.stringify({ agent_id: r.records[0].id, nickname: r.records[0].description, ...(r.warning ? { warning: r.warning } : {}) }));
   }));
 
   server.registerTool("send_input", {
@@ -39,8 +43,11 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
     inputSchema: {
       target: z.string().describe("The agent_id"),
       message: z.string().min(1).describe("The follow-up message"),
+      interrupt: unsupported("Interrupt the running agent"),
+      items: unsupported("Structured input items"),
     },
-  }, tool(async (a: { target: string; message: string }, extra): Promise<ToolResult> => {
+  }, tool(async (a: { target: string; message: string } & Record<string, unknown>, extra): Promise<ToolResult> => {
+    refuseNative(a, ["interrupt", "items"]);
     const r = await ops.sendMessage({ task_id: a.target, message: a.message, run_in_background: true }, extra);
     if (failed(r)) return text(r.text, true);
     return text(JSON.stringify({ agent_id: r.records[0]?.id ?? a.target }));
@@ -56,7 +63,6 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
     },
   }, tool(async (a: { targets: string[]; timeout_ms?: number }, extra): Promise<ToolResult> => {
     const r = await ops.wait({ task_id: a.targets, timeout_seconds: (a.timeout_ms ?? DEFAULT_WAIT_MS) / 1000 }, extra);
-    if (failed(r)) return text(r.text, true);
     const status: Record<string, string> = {};
     for (const rec of r.records) status[rec.id] = rec.status;
     const timedOut = r.records.some((rec) => rec.status === "running" || rec.status === "queued");

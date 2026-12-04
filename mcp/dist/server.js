@@ -38485,15 +38485,16 @@ function createOps(server2, deps) {
     const w = warning ? `${warning}
 
 ` : "";
-    if (background) return opResult(`${w}Started in the background; call wait with this task_id.
+    const withWarning = (r2) => warning ? { ...r2, warning } : r2;
+    if (background) return withWarning(opResult(`${w}Started in the background; call wait with this task_id.
 
-${statusLine(rec)}`, [rec], true);
+${statusLine(rec)}`, [rec], true));
     const finished = await waitFor([promise2], cfg.foregroundSeconds, extra, [rec.id]);
-    if (!finished) return opResult(`${w}${BACKGROUND_TEXT}
+    if (!finished) return withWarning(opResult(`${w}${BACKGROUND_TEXT}
 
-${statusLine(rec)}`, [rec], true);
+${statusLine(rec)}`, [rec], true));
     const r = await promise2;
-    return opResult(w + finalReport(r), [r]);
+    return withWarning(opResult(w + finalReport(r), [r]));
   };
   const symlinkWarning = async (dir) => {
     let links;
@@ -38854,6 +38855,19 @@ function firstWords(prompt) {
 function resumeNote(note, tool2) {
   return note.replace("A follow-up message resumes it.", `${tool2} resumes it.`);
 }
+function refuseNative(a, names) {
+  for (const n of names) {
+    const v = a[n];
+    if (v === void 0 || v === null || v === false || Array.isArray(v) && v.length === 0) continue;
+    throw new ToolError(`${n} is not supported: subharness can't honour it; leave it out`);
+  }
+}
+var unsupported = (what) => external_exports.unknown().optional().describe(`${what}; not supported by subharness (refused if set)`);
+function warned(r, text3) {
+  return r.warning ? `${r.warning}
+
+${text3}` : text3;
+}
 function taskLines(records, idLabel) {
   return records.map((t) => `- ${statusLine(t, idLabel)} | ${t.agent}${t.model ? ` on ${t.model}` : ""} | ${t.description} | ${new Date(t.createdAt).toISOString()}`);
 }
@@ -38954,9 +38968,13 @@ function register2(server2, ops, cfg) {
       message: external_exports.string().min(1).describe("The full task: the subagent sees nothing of this conversation"),
       agent_type: external_exports.string().optional().describe("explore or default (read-only); subharness-editor edits"),
       model: external_exports.string().optional().describe('Model as "provider/model[#variant]" or loose words (see models)'),
-      isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files")
+      isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files"),
+      fork_context: unsupported("Fork this conversation into the subagent"),
+      reasoning_effort: unsupported("Reasoning effort"),
+      items: unsupported("Structured input items")
     }
   }, tool(async (a, extra) => {
+    refuseNative(a, ["fork_context", "reasoning_effort", "items"]);
     const r = await ops.agent({
       ...mapAgentType(a.agent_type, a.isolation === "worktree"),
       prompt: a.message,
@@ -38965,15 +38983,18 @@ function register2(server2, ops, cfg) {
       run_in_background: true
     }, extra);
     if (failed(r) || r.records.length !== 1) return text(r.text, true);
-    return text(JSON.stringify({ agent_id: r.records[0].id, nickname: r.records[0].description }));
+    return text(JSON.stringify({ agent_id: r.records[0].id, nickname: r.records[0].description, ...r.warning ? { warning: r.warning } : {} }));
   }));
   server2.registerTool("send_input", {
     description: "Send a follow-up message to a finished opencode subagent and run it again in the background. Follow it with wait_agent.",
     inputSchema: {
       target: external_exports.string().describe("The agent_id"),
-      message: external_exports.string().min(1).describe("The follow-up message")
+      message: external_exports.string().min(1).describe("The follow-up message"),
+      interrupt: unsupported("Interrupt the running agent"),
+      items: unsupported("Structured input items")
     }
   }, tool(async (a, extra) => {
+    refuseNative(a, ["interrupt", "items"]);
     const r = await ops.sendMessage({ task_id: a.target, message: a.message, run_in_background: true }, extra);
     if (failed(r)) return text(r.text, true);
     return text(JSON.stringify({ agent_id: r.records[0]?.id ?? a.target }));
@@ -38986,7 +39007,6 @@ function register2(server2, ops, cfg) {
     }
   }, tool(async (a, extra) => {
     const r = await ops.wait({ task_id: a.targets, timeout_seconds: (a.timeout_ms ?? DEFAULT_WAIT_MS) / 1e3 }, extra);
-    if (failed(r)) return text(r.text, true);
     const status = {};
     for (const rec of r.records) status[rec.id] = rec.status;
     const timedOut = r.records.some((rec) => rec.status === "running" || rec.status === "queued");
@@ -39038,6 +39058,7 @@ function register3(server2, ops, cfg) {
   }, tool(async (a, extra) => {
     let started3 = 0;
     const lines = [];
+    const warnings = /* @__PURE__ */ new Set();
     for (const s of a.Subagents) {
       try {
         const r = await ops.agent({
@@ -39048,6 +39069,7 @@ function register3(server2, ops, cfg) {
           run_in_background: true
         }, extra);
         if (r.records.length !== 1) throw new ToolError(r.text);
+        if (r.warning) warnings.add(r.warning);
         lines.push(`${s.TypeName}: ${ID_LABEL} ${r.records[0].id}`);
         started3++;
       } catch (e) {
@@ -39055,7 +39077,7 @@ function register3(server2, ops, cfg) {
         lines.push(`${s.TypeName}: refused: ${reason(e)}`);
       }
     }
-    return text2(lines.join("\n"), started3 === 0);
+    return text2([...warnings, ...lines].join("\n"), started3 === 0);
   }));
   server2.registerTool("send_message", {
     description: "Send a message to an opencode subagent by conversation id and run it again in the background. Follow it with wait.",
@@ -39123,9 +39145,9 @@ Type: ${rec.agent}
 Description: ${rec.description}${worktreeLine(rec)}
 
 Use get-subagent-result to retrieve full results, or steer-subagent to send it messages.`;
-    return { content: [{ type: "text", text: text3 }] };
+    return { content: [{ type: "text", text: warned(r, text3) }] };
   }
-  return { content: [{ type: "text", text: report(rec, "agent_id", HINT) }], isError: failed(r) ? true : void 0 };
+  return { content: [{ type: "text", text: warned(r, report(rec, "agent_id", HINT)) }], isError: failed(r) ? true : void 0 };
 }
 function register4(server2, ops, _cfg) {
   server2.registerTool("agent", {
@@ -39209,7 +39231,7 @@ function register5(server2, ops, _cfg) {
       model: a.model,
       run_in_background: background
     }, extra);
-    const text3 = r.records.length === 1 ? report(r.records[0], "agent_id", HINT2) : r.text;
+    const text3 = r.records.length === 1 ? warned(r, report(r.records[0], "agent_id", HINT2)) : r.text;
     return { content: [{ type: "text", text: text3 }], isError: failed(r) || r.records.length !== 1 ? true : void 0 };
   }));
   server2.registerTool("read_agent", {
@@ -39273,9 +39295,11 @@ function register6(server2, ops, cfg) {
       model: external_exports.string().optional().describe('Model as "provider/model[#variant]" or loose words (see models)'),
       resume: external_exports.string().optional().describe("A task_id to continue instead of starting a new task"),
       run_in_background: external_exports.boolean().optional().describe("Return a task_id at once instead of waiting"),
-      isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files")
+      isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files"),
+      attachments: unsupported("Image attachments")
     }
   }, tool(async (a, extra) => {
+    refuseNative(a, ["attachments"]);
     if (a.resume) {
       await checkResume(ops, a.resume, a.subagent_type === "generalPurpose" ? void 0 : a.subagent_type, a.isolation, a.model);
       const r2 = await ops.sendMessage({ task_id: a.resume, message: a.prompt, run_in_background: a.run_in_background }, extra);
@@ -39304,9 +39328,9 @@ function started2(r) {
   if (r.records.length !== 1) return { content: [{ type: "text", text: r.text }], isError: true };
   const rec = r.records[0];
   if (r.background) {
-    return { content: [{ type: "text", text: `Background subagent started (agent_id=${rec.id}).${worktreeLine(rec)}` }] };
+    return { content: [{ type: "text", text: warned(r, `Background subagent started (agent_id=${rec.id}).${worktreeLine(rec)}`) }] };
   }
-  return { content: [{ type: "text", text: report(rec, "agent_id", HINT3) }], isError: failed(r) ? true : void 0 };
+  return { content: [{ type: "text", text: warned(r, report(rec, "agent_id", HINT3)) }], isError: failed(r) ? true : void 0 };
 }
 function register7(server2, ops, _cfg) {
   server2.registerTool("run_subagent", {
@@ -39438,7 +39462,13 @@ var SHAPES = { generic, gemini, cline, codex, copilot, cursor, augment, devin, a
 function registerTools(server2, deps, shape = "generic") {
   const s = SHAPES[shape];
   if (!s) throw new Error(`unknown tool shape "${shape}"`);
-  s.register(server2, createOps(server2, deps), deps.cfg);
+  const register10 = server2.registerTool;
+  server2.registerTool = ((name, config2, cb) => register10.call(server2, name, { ...config2, inputSchema: external_exports.object(config2.inputSchema ?? {}).strict() }, cb));
+  try {
+    s.register(server2, createOps(server2, deps), deps.cfg);
+  } finally {
+    server2.registerTool = register10;
+  }
 }
 
 // src/server.ts

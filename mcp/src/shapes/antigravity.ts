@@ -36,6 +36,7 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
   }, tool(async (a: { Subagents: { TypeName: string; Role: string; Prompt: string; Workspace?: "inherit" | "branch"; Model?: string }[] }, extra): Promise<ToolResult> => {
     let started = 0;
     const lines: string[] = [];
+    const warnings = new Set<string>();
     for (const s of a.Subagents) {
       try {
         const r = await ops.agent({
@@ -43,6 +44,7 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
           prompt: s.Prompt, description: s.Role, model: s.Model, run_in_background: true,
         }, extra);
         if (r.records.length !== 1) throw new ToolError(r.text);
+        if (r.warning) warnings.add(r.warning);
         lines.push(`${s.TypeName}: ${ID_LABEL} ${r.records[0].id}`);
         started++;
       } catch (e) {
@@ -50,7 +52,7 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
         lines.push(`${s.TypeName}: refused: ${reason(e)}`);
       }
     }
-    return text(lines.join("\n"), started === 0);
+    return text([...warnings, ...lines].join("\n"), started === 0);
   }));
 
   server.registerTool("send_message", {

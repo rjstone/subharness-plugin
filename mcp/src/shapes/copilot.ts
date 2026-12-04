@@ -4,7 +4,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Config } from "../config.ts";
 import { EDITOR, READER, failed, report, tool } from "../ops.ts";
 import type { Ops, ToolResult } from "../ops.ts";
-import { mapAgentType, resumeNote, taskLines } from "./common.ts";
+import { mapAgentType, resumeNote, taskLines, warned } from "./common.ts";
 import type { Shape } from "./index.ts";
 
 const DEFAULT_WAIT_S = 30;
@@ -34,7 +34,7 @@ function register(server: McpServer, ops: Ops, _cfg: Config): void {
       ...mapAgentType(a.agent_type, a.isolation === "worktree"),
       prompt: a.prompt, description: a.description, model: a.model, run_in_background: background,
     }, extra);
-    const text = r.records.length === 1 ? report(r.records[0], "agent_id", HINT) : r.text;
+    const text = r.records.length === 1 ? warned(r, report(r.records[0], "agent_id", HINT)) : r.text;
     return { content: [{ type: "text", text }], isError: failed(r) || r.records.length !== 1 ? true : undefined };
   }));
 

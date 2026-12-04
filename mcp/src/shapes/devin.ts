@@ -4,7 +4,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Config } from "../config.ts";
 import { EDITOR, READER, failed, report, tool } from "../ops.ts";
 import type { OpResult, Ops, ToolResult } from "../ops.ts";
-import { checkResume, mapAgentType, registerAgentIdCompanions, resumeNote, worktreeLine } from "./common.ts";
+import { checkResume, mapAgentType, registerAgentIdCompanions, resumeNote, warned, worktreeLine } from "./common.ts";
 import type { Shape } from "./index.ts";
 
 const DEFAULT_WAIT_S = 30;
@@ -16,9 +16,9 @@ function started(r: OpResult): ToolResult {
   if (r.records.length !== 1) return { content: [{ type: "text", text: r.text }], isError: true };
   const rec = r.records[0];
   if (r.background) {
-    return { content: [{ type: "text", text: `Background subagent started (agent_id=${rec.id}).${worktreeLine(rec)}` }] };
+    return { content: [{ type: "text", text: warned(r, `Background subagent started (agent_id=${rec.id}).${worktreeLine(rec)}`) }] };
   }
-  return { content: [{ type: "text", text: report(rec, "agent_id", HINT) }], isError: failed(r) ? true : undefined };
+  return { content: [{ type: "text", text: warned(r, report(rec, "agent_id", HINT)) }], isError: failed(r) ? true : undefined };
 }
 
 function register(server: McpServer, ops: Ops, _cfg: Config): void {

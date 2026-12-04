@@ -63,7 +63,8 @@ export interface AgentArgs {
 
 /** `text` is the report the generic tools return; `background` is true when the call returned before the task finished. */
 /** `notes` maps a task id to a tool-neutral remark about it (wait: adopted or orphaned tasks); shapes print it in their own words. */
-export interface OpResult { text: string; records: TaskRecord[]; background: boolean; notes: Record<string, string> }
+/** `warning` is a remark about the project (tracked symlinks leading outside it) that every shape must show. */
+export interface OpResult { text: string; records: TaskRecord[]; background: boolean; notes: Record<string, string>; warning?: string }
 
 export interface Ops {
   agent(a: AgentArgs, extra: Extra): Promise<OpResult>;
@@ -215,11 +216,12 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
     rec: TaskRecord, promise: Promise<TaskRecord>, background: boolean | undefined, extra: Extra, warning?: string,
   ): Promise<OpResult> => {
     const w = warning ? `${warning}\n\n` : "";
-    if (background) return opResult(`${w}Started in the background; call wait with this task_id.\n\n${statusLine(rec)}`, [rec], true);
+    const withWarning = (r: OpResult): OpResult => (warning ? { ...r, warning } : r);
+    if (background) return withWarning(opResult(`${w}Started in the background; call wait with this task_id.\n\n${statusLine(rec)}`, [rec], true));
     const finished = await waitFor([promise], cfg.foregroundSeconds, extra, [rec.id]);
-    if (!finished) return opResult(`${w}${BACKGROUND_TEXT}\n\n${statusLine(rec)}`, [rec], true);
+    if (!finished) return withWarning(opResult(`${w}${BACKGROUND_TEXT}\n\n${statusLine(rec)}`, [rec], true));
     const r = await promise;
-    return opResult(w + finalReport(r), [r]);
+    return withWarning(opResult(w + finalReport(r), [r]));
   };
 
 

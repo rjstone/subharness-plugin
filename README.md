@@ -59,7 +59,9 @@ not confirmed yet: set `SUBHARNESS_CLIENT_TYPE=cursor` or `devin` in the server'
 get their shape (otherwise they get `generic`). Augment is detected by its client name.
 
 The "Tools" section below describes the `generic` shape; the others map their parameters onto
-the same operations.
+the same operations. A native parameter subharness can't honour (Cursor's `attachments`, Codex's
+`fork_context`, `reasoning_effort`, `items` and `interrupt`) is refused with an error naming it,
+and so is any unknown parameter: nothing is dropped silently.
 
 ### Cline and Amp (manual MCP setup)
 
