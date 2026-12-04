@@ -330,7 +330,7 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
       counters: { steps: 0, edits: 0, compactions: 0, nudges: 0 },
     };
     if (model !== undefined) rec.model = model;
-    if (worktree) rec.worktree = worktree;
+    if (worktree) { rec.worktree = worktree; rec.editorShell = cfg.editorShell; }
     if (args.max_turns !== undefined) rec.maxTurns = args.max_turns;
     const warning = worktree ? undefined : await symlinkWarning(dir);
     const promise = startRun(rec, args.prompt);
@@ -370,6 +370,12 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
       if (!rec.worktree) checkNotBroad(rec.cwd);
       await backend.start();
       await checkAgentAvailable(rec.agent, rec.cwd);
+      if (rec.worktree) {
+        // The session keeps the rules it was created with: set today's, so a change of SUBHARNESS_EDITOR_SHELL
+        // (turning the shell off, above all) reaches tasks started before it.
+        await backend.setSessionPermissions(id, isolationRules(cfg.editorShell));
+        rec.editorShell = cfg.editorShell;
+      }
       delete rec.result;
       promise = startRun(rec, args.message);
     } finally {

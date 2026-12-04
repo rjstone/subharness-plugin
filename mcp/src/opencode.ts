@@ -450,6 +450,11 @@ export class OpencodeBackend implements Backend {
     return "";
   }
 
+  /** PATCH /api/session/{id} replaces the session's rules (live-checked with opencode 2.4.4, 2026-12-04). */
+  async setSessionPermissions(id: string, permissions: PermissionRule[]): Promise<void> {
+    await this.api("PATCH", `/api/session/${id}`, { permissions });
+  }
+
   async sessionDirectory(id: string): Promise<string> {
     const r = await this.api<{ data: { location?: { directory?: string } } }>("GET", `/api/session/${id}`);
     const dir = r?.data?.location?.directory;

@@ -13,6 +13,8 @@ export interface TaskRecord {
   /** gitDir: the worktree's git admin dir, found at creation; git never reads the worktree's own `.git`. */
   worktree?: { path: string; branch: string; gitDir?: string; dotGit?: string };
   maxTurns?: number;
+  /** Editing tasks: whether the session rules last set gave the shell (SUBHARNESS_EDITOR_SHELL); absent = no. */
+  editorShell?: boolean;
   status: TaskStatus;
   createdAt: number;
   finishedAt?: number;

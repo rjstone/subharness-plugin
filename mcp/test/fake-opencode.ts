@@ -123,6 +123,7 @@ export function startFake(opts: FakeOptions = {}): Promise<Fake> {
         return;
       }
       if (req.method === "POST" && m(/^\/api\/session\/[^/]+\/(model|agent|interrupt)$/)) return send(res, 204);
+      if (req.method === "PATCH" && (g = m(/^\/api\/session\/([^/]+)$/)) && messages.has(g[1])) return send(res, 204);
       if (req.method === "GET" && (g = m(/^\/api\/session\/([^/]+)$/)) && messages.has(g[1])) {
         return send(res, 200, { data: { id: g[1], location: { directory: dirs.get(g[1]) } } });
       }

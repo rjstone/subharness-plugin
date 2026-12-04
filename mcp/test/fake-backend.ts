@@ -13,6 +13,8 @@ export class FakeBackend implements Backend {
   /** When set, a turn emits a step this often and never finishes on its own (until interrupted). */
   stepEveryMs?: number;
   prompts: { id: string; text: string; agent: string; model?: string }[] = [];
+  /** Session rule replacements, in order, with how many prompts had been sent before each. */
+  permissionUpdates: { id: string; permissions: PermissionRule[]; promptsBefore: number }[] = [];
   interrupts: string[] = [];
   sessions: { id: string; cwd: string; title: string; permissions?: PermissionRule[] }[] = [];
   agentList = ["build", "general", "explore", "plan", "subharness-reader", "subharness-editor"];
@@ -84,6 +86,11 @@ export class FakeBackend implements Backend {
         set!.delete(fn);
       }
     })();
+  }
+
+  async setSessionPermissions(id: string, permissions: PermissionRule[]): Promise<void> {
+    await this.start();
+    this.permissionUpdates.push({ id, permissions, promptsBefore: this.prompts.length });
   }
 
   async sessionDirectory(id: string): Promise<string> {

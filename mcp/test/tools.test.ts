@@ -558,6 +558,36 @@ test("send_message refuses a stored editor task without a worktree, and any task
   }
 });
 
+test("send_message re-applies the current editor session rules, so turning SUBHARNESS_EDITOR_SHELL off reaches old tasks", async () => {
+  const wt = mkdtempSync(join(tmpdir(), "subharness-wt-"));
+  const stored = (id: string, extra: object) => ({
+    id, description: "edit", agent: "subharness-editor", cwd: wt, mode: "edit", status: "completed", createdAt: Date.now(),
+    counters: { steps: 0, edits: 0, compactions: 0, nudges: 0 }, worktree: { path: wt, branch: "subharness/x" }, ...extra,
+  });
+  const t = await setup({}, (stateDir) => {
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(join(stateDir, "tasks.json"), JSON.stringify({ tasks: [
+      stored("ses_shell", { editorShell: true }),
+      stored("ses_old", {}), // a record from before the field: loads, counts as no shell
+    ] }));
+  });
+  try {
+    for (const id of ["ses_shell", "ses_old"]) {
+      const r = await t.call("send_message", { task_id: id, message: "go on" });
+      assert.equal(r.isError, false, r.text);
+      const u = t.backend.permissionUpdates.find((x) => x.id === id);
+      assert.ok(u, id);
+      assert.deepEqual(u.permissions, isolationRules(false));
+      assert.ok(u.promptsBefore < t.backend.prompts.length && t.backend.prompts[u.promptsBefore].id === id, "rules before the prompt");
+    }
+    const saved = JSON.parse(readFileSync(join(t.stateDir, "tasks.json"), "utf8")).tasks.find((x: { id: string }) => x.id === "ses_shell");
+    assert.equal(saved.editorShell, false);
+  } finally {
+    await t.close();
+    rmSync(wt, { recursive: true, force: true });
+  }
+});
+
 test("SUBHARNESS_EDITOR_SHELL=true keeps the shell for isolated sessions", async () => {
   const t = await setup({ SUBHARNESS_EDITOR_SHELL: "true" });
   try {
@@ -569,6 +599,8 @@ test("SUBHARNESS_EDITOR_SHELL=true keeps the shell for isolated sessions", async
     await t.call("agent", { prompt: "edit", description: "edit", isolation: "worktree", cwd: t.project });
     assert.deepEqual(t.backend.sessions[0].permissions, isolationRules(true));
     assert.ok(t.backend.sessions[0].permissions?.some((r) => r.action === "shell" && r.resource === "*" && r.effect === "allow"));
+    const saved = JSON.parse(readFileSync(join(t.stateDir, "tasks.json"), "utf8")).tasks[0];
+    assert.equal(saved.editorShell, true);
   } finally {
     await t.close();
   }

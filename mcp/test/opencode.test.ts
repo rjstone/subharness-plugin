@@ -113,13 +113,17 @@ test("a call opencode accepts but never answers fails after SUBHARNESS_HTTP_TIME
   } finally { await b.stop(); await fake.stop(); }
 });
 
-test("sessionDirectory reads a session's location; an unknown session rejects", async () => {
+test("sessionDirectory reads a session's location (an unknown session rejects); setSessionPermissions patches the session", async () => {
   const fake = await startFake({ password: "pw" });
   const b = urlBackend(fake);
   try {
     const id = await b.createSession({ cwd: "/w/sub", title: "t" });
     assert.equal(await b.sessionDirectory(id), "/w/sub");
     await assert.rejects(b.sessionDirectory("ses_nope"), /HTTP 404/);
+    const rules = [{ action: "shell", resource: "*", effect: "deny" as const }];
+    await b.setSessionPermissions(id, rules);
+    const patch = fake.requests.find((r) => r.method === "PATCH");
+    assert.deepEqual([patch?.path, patch?.body], [`/api/session/${id}`, { permissions: rules }]);
   } finally { await b.stop(); await fake.stop(); }
 });
 

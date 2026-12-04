@@ -35,6 +35,8 @@ export interface Backend {
   /** Events of one session from the moment of the call until `signal` aborts. */
   events(id: string, signal: AbortSignal): AsyncIterable<BackendEvent>;
   lastReply(id: string): Promise<string>;
+  /** Replaces a session's rules (they stay on top of the agent's own). */
+  setSessionPermissions(id: string, permissions: PermissionRule[]): Promise<void>;
   /** The directory a session works in; rejects for a session opencode does not know. */
   sessionDirectory(id: string): Promise<string>;
   interrupt(id: string): Promise<void>;

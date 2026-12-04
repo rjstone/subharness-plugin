@@ -37434,6 +37434,10 @@ var OpencodeBackend = class {
     }
     return "";
   }
+  /** PATCH /api/session/{id} replaces the session's rules (live-checked with opencode 2.4.4, 2026-12-04). */
+  async setSessionPermissions(id, permissions) {
+    await this.api("PATCH", `/api/session/${id}`, { permissions });
+  }
   async sessionDirectory(id) {
     const r = await this.api("GET", `/api/session/${id}`);
     const dir = r?.data?.location?.directory;
@@ -38430,7 +38434,10 @@ ${statusLine(rec)}`);
       counters: { steps: 0, edits: 0, compactions: 0, nudges: 0 }
     };
     if (model !== void 0) rec.model = model;
-    if (worktree) rec.worktree = worktree;
+    if (worktree) {
+      rec.worktree = worktree;
+      rec.editorShell = cfg.editorShell;
+    }
     if (args.max_turns !== void 0) rec.maxTurns = args.max_turns;
     const warning = worktree ? void 0 : await symlinkWarning(dir);
     const promise2 = startRun(rec, args.prompt);
@@ -38466,6 +38473,10 @@ ${statusLine(rec)}`);
       if (!rec.worktree) checkNotBroad(rec.cwd);
       await backend.start();
       await checkAgentAvailable(rec.agent, rec.cwd);
+      if (rec.worktree) {
+        await backend.setSessionPermissions(id, isolationRules(cfg.editorShell));
+        rec.editorShell = cfg.editorShell;
+      }
       delete rec.result;
       promise2 = startRun(rec, args.message);
     } finally {
