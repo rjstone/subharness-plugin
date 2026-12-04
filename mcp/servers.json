@@ -1,1 +1,23 @@
-{"servers":{"subharness":{"type":"stdio","command":"node","args":["{root}/mcp/dist/server.js"],"env":{"SUBHARNESS_STATE_DIR":"{data}"}}}}
+{
+  "servers": {
+    "subharness": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["{root}/mcp/dist/server.js"],
+      "env": { "SUBHARNESS_STATE_DIR": "{data}", "SUBHARNESS_CLIENT_TYPE": "{client}" },
+      "targets": {
+        "antigravity": {
+          "timeoutSeconds": 600,
+          "tools": {
+            "invoke_subagent": { "eager": true },
+            "send_message": { "eager": true },
+            "manage_subagents": { "eager": true },
+            "wait": { "eager": true },
+            "models": { "eager": true }
+          }
+        },
+        "gemini": { "timeout": 600000 }
+      }
+    }
+  }
+}

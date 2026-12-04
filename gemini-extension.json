@@ -1,0 +1,17 @@
+{
+  "name": "subharness-plugin",
+  "version": "0.1.0",
+  "description": "Run Claude Code subagents on opencode models. A Node MCP server starts subagent sessions on any model opencode can reach, so a task can go to a cheaper or different model while Claude stays the orchestrator.",
+  "mcpServers": {
+    "subharness": {
+      "command": "node",
+      "args": [
+        "${extensionPath}/mcp/dist/server.js"
+      ],
+      "env": {
+        "SUBHARNESS_CLIENT_TYPE": "gemini"
+      },
+      "timeout": 600000
+    }
+  }
+}

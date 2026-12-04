@@ -1,0 +1,15 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "subharness": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/mcp/dist/server.js"
+      ],
+      "env": {
+        "SUBHARNESS_STATE_DIR": "${PLUGIN_DATA}"
+      }
+    }
+  }
+}

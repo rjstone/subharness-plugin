@@ -1,0 +1,32 @@
+{
+  "mcpServers": {
+    "subharness": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/mcp/dist/server.js"
+      ],
+      "env": {
+        "SUBHARNESS_STATE_DIR": "${PLUGIN_DATA}",
+        "SUBHARNESS_CLIENT_TYPE": "antigravity"
+      },
+      "timeoutSeconds": 600,
+      "tools": {
+        "invoke_subagent": {
+          "eager": true
+        },
+        "send_message": {
+          "eager": true
+        },
+        "manage_subagents": {
+          "eager": true
+        },
+        "wait": {
+          "eager": true
+        },
+        "models": {
+          "eager": true
+        }
+      }
+    }
+  }
+}
