@@ -39,7 +39,7 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
     for (const s of a.Subagents) {
       try {
         const r = await ops.agent({
-          ...mapAgentType(s.TypeName, s.Workspace === "branch"),
+          ...mapAgentType(s.TypeName === "self" ? READER : s.TypeName, s.Workspace === "branch"),
           prompt: s.Prompt, description: s.Role, model: s.Model, run_in_background: true,
         }, extra);
         if (r.records.length !== 1) throw new ToolError(r.text);
@@ -63,7 +63,7 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
     if (a.Recipient === "@children") throw new ToolError("@children is not supported: name a conversation id");
     const r = await ops.sendMessage({ task_id: a.Recipient, message: a.Message, run_in_background: true }, extra);
     if (failed(r) || r.records.length !== 1) return text(r.text, true);
-    return text(`Message sent to ${ID_LABEL} ${r.records[0].id}; it is running again. Call wait with this task_id.`);
+    return text(`Message sent to ${ID_LABEL} ${r.records[0].id}; it is running again. Call wait with it (wait takes it as task_id).`);
   }));
 
   server.registerTool("manage_subagents", {
@@ -93,15 +93,10 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
       }
       return text(out.join("\n\n"));
     }
-    const active = (await ops.list()).records.filter((r) => ACTIVE.has(r.status));
+    const active = (await ops.list()).records.filter((r) => ACTIVE.has(r.status) && ops.ownedHere(r));
     const out: string[] = [];
     for (const rec of active) {
-      try {
-        out.push((await ops.stop({ task_id: rec.id }, ID_LABEL)).text);
-      } catch (e) {
-        // Another live window's task is not ours to stop; ops.stop refuses it, so it is left alone.
-        if (!(e instanceof ToolError) || !/another Claude Code window/.test(e.message)) throw e;
-      }
+      out.push((await ops.stop({ task_id: rec.id }, ID_LABEL)).text);
     }
     return text(out.length ? out.join("\n\n") : "No running subagents.");
   }));

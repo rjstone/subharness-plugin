@@ -771,3 +771,45 @@ test("antigravity manage_subagents kill stops a task, passes an unknown id throu
     await t.close();
   }
 });
+
+test("antigravity kill_all skips another window's task without calling ops.stop for it", async () => {
+  const t = await codexSession({}, (stateDir) => {
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(join(stateDir, "tasks.json"), JSON.stringify({ tasks: [{
+      id: "ses_other", description: "elsewhere", agent: "subharness-reader", cwd: tmpdir(), mode: "read", status: "running",
+      createdAt: Date.now() - 1000, counters: { steps: 1, edits: 0, compactions: 0, nudges: 0 }, owner: process.ppid, updatedAt: Date.now() - 1000,
+    }] }));
+  }, false, "antigravity");
+  try {
+    const r = await t.call("manage_subagents", { Action: "kill_all" });
+    assert.equal(r.isError, false, r.text);
+    assert.match(r.text, /No running subagents/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("self is a reader name only in the antigravity shape", async () => {
+  const t = await codexSession({}, undefined, false, "copilot");
+  try {
+    const r = await t.call("task", { description: "d", prompt: "p", agent_type: "self" });
+    assert.equal(r.isError, true, r.text);
+    assert.match(r.text, /subagent_type "self" is not available/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("antigravity send_message names the conversation id", async () => {
+  const t = await codexSession({}, undefined, false, "antigravity");
+  try {
+    const r = await t.call("invoke_subagent", { Subagents: [{ TypeName: "research", Role: "Reader", Prompt: "look" }] });
+    const id = cid(r.text, "research");
+    await t.call("wait", { task_id: id, timeout_seconds: 5 });
+    const m = await t.call("send_message", { Recipient: id, Message: "more" });
+    assert.match(m.text, new RegExp(`conversation id ${id}`));
+    assert.match(m.text, /wait takes it as task_id/);
+  } finally {
+    await t.close();
+  }
+});

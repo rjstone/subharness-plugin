@@ -38807,6 +38807,9 @@ ${finalReport(rec, idLabel)}`, [rec]);
       registry2.upsert(stopped);
       return opResult(finalReport(stopped, idLabel), [stopped]);
     },
+    ownedHere(rec) {
+      return !registry2.ownedByOtherLive(rec);
+    },
     async list() {
       registry2.prune();
       const tasks = registry2.list();
@@ -38837,7 +38840,6 @@ var READER_TYPES = /* @__PURE__ */ new Set([
   "generalist",
   "general-purpose",
   "subagent_general",
-  "self",
   READER
 ]);
 function mapAgentType(name, editing) {
@@ -39039,7 +39041,7 @@ function register3(server2, ops, cfg) {
     for (const s of a.Subagents) {
       try {
         const r = await ops.agent({
-          ...mapAgentType(s.TypeName, s.Workspace === "branch"),
+          ...mapAgentType(s.TypeName === "self" ? READER : s.TypeName, s.Workspace === "branch"),
           prompt: s.Prompt,
           description: s.Role,
           model: s.Model,
@@ -39065,7 +39067,7 @@ function register3(server2, ops, cfg) {
     if (a.Recipient === "@children") throw new ToolError("@children is not supported: name a conversation id");
     const r = await ops.sendMessage({ task_id: a.Recipient, message: a.Message, run_in_background: true }, extra);
     if (failed(r) || r.records.length !== 1) return text2(r.text, true);
-    return text2(`Message sent to ${ID_LABEL} ${r.records[0].id}; it is running again. Call wait with this task_id.`);
+    return text2(`Message sent to ${ID_LABEL} ${r.records[0].id}; it is running again. Call wait with it (wait takes it as task_id).`);
   }));
   server2.registerTool("manage_subagents", {
     description: "Manage opencode subagents. list reports each one's conversation id and state; kill stops the named ones (ConversationIds); kill_all stops every queued or running subagent of this server. Each stop returns what the subagent had written so far.",
@@ -39095,14 +39097,10 @@ Agent types: ${READER} (read-only, the default), ${EDITOR} (edits; needs Workspa
       }
       return text2(out2.join("\n\n"));
     }
-    const active = (await ops.list()).records.filter((r) => ACTIVE.has(r.status));
+    const active = (await ops.list()).records.filter((r) => ACTIVE.has(r.status) && ops.ownedHere(r));
     const out = [];
     for (const rec of active) {
-      try {
-        out.push((await ops.stop({ task_id: rec.id }, ID_LABEL)).text);
-      } catch (e) {
-        if (!(e instanceof ToolError) || !/another Claude Code window/.test(e.message)) throw e;
-      }
+      out.push((await ops.stop({ task_id: rec.id }, ID_LABEL)).text);
     }
     return text2(out.length ? out.join("\n\n") : "No running subagents.");
   }));

@@ -7,7 +7,7 @@ import type { Ops } from "../ops.ts";
 import type { TaskRecord } from "../registry.ts";
 
 const READER_TYPES = new Set([
-  "explore", "subagent_explore", "research", "codebase_investigator", "generalist", "general-purpose", "subagent_general", "self", READER,
+  "explore", "subagent_explore", "research", "codebase_investigator", "generalist", "general-purpose", "subagent_general", READER,
 ]);
 
 /**

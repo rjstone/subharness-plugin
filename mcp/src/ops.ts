@@ -71,6 +71,8 @@ export interface Ops {
   wait(a: { task_id: string | string[]; timeout_seconds?: number }, extra: Extra): Promise<OpResult>;
   stop(a: { task_id: string }, idLabel?: string): Promise<OpResult>;
   list(): Promise<OpResult>;
+  /** False when the task is owned by another live window's server (its runs can't be touched from here). */
+  ownedHere(rec: TaskRecord): boolean;
   models(a: { filter?: string }): Promise<OpResult>;
 }
 
@@ -532,6 +534,10 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
       };
       registry.upsert(stopped);
       return opResult(finalReport(stopped, idLabel), [stopped]);
+    },
+
+    ownedHere(rec: TaskRecord): boolean {
+      return !registry.ownedByOtherLive(rec);
     },
 
     async list(): Promise<OpResult> {
