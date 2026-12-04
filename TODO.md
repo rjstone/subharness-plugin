@@ -22,6 +22,32 @@ git).
   `SUBHARNESS_EDITOR_SHELL`, is not confined to the worktree).
 - [ ] Test on macOS and Windows (case-insensitive file systems, process groups, `nice`).
 - [ ] An opt-in way to use keys saved with `opencode auth` in the private server.
+- [ ] **Release v0.1.0** (`scripts/release.sh 0.1.0`): waiting on the maintainer's go-ahead.
+- [ ] **OS-level sandbox for editors** (bubblewrap on Linux) so `SUBHARNESS_EDITOR_SHELL` can be
+  confined to the worktree; permission-rule denies alone needed many fix rounds.
+- [ ] Other sub-harnesses behind the `Backend` interface.
+- [ ] Per-harness agents and commands wrapping the tools (a Claude Code agent or command first).
+- [ ] Allow opencode's built-in agents (`build`, `general`, `explore`, `plan`) again once their
+  session-level permissions are verified to honour subharness's deny-all-first rules.
+
+## Deferred minors from the v0.1 reviews (for v0.1.x)
+
+Details and reasons are in `docs/superpowers/plans/2026-12-03-subharness-v0.1-ledger.md`.
+
+- [ ] After a reboot, a reused process id can make a dead window's task look owned and running.
+- [ ] Stale-lock removal is check-then-delete: two servers can race on a stale registry lock.
+- [ ] Tasks of a window that died show as running until some server restarts.
+- [ ] `cat /dev/zero` (and similar) runs until the guards stop it.
+- [ ] An in-repo symlink pointing at `.opencode` gets past the string-based path denies.
+- [ ] Orphan worktree when session creation fails after the worktree is made; startup `.git`
+  restore can repeat its message.
+- [ ] A mistyped model waits about 3 s per retry before failing.
+- [ ] Config gaps: very large integers, `${`-only values, case-sensitive mode values.
+- [ ] Duplicate error string; `stop` reads "Error: stopped by the caller".
+- [ ] Tests: the `opencode.live` mock test is flaky (it should wait for the mock provider to
+  load); the live MCP check is weak; `agents.live` leaves temp folders in `/tmp`; other test
+  gaps listed in the ledger.
+- [ ] Docs: README note on the state-dir environment variables; the design doc's macOS line.
 
 ## Follow-ups from the first build
 
