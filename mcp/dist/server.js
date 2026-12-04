@@ -2984,7 +2984,7 @@ var require_compile = __commonJS({
       const schOrFunc = root.refs[ref];
       if (schOrFunc)
         return schOrFunc;
-      let _sch = resolve3.call(this, root, ref);
+      let _sch = resolve4.call(this, root, ref);
       if (_sch === void 0) {
         const schema = (_a3 = root.localRefs) === null || _a3 === void 0 ? void 0 : _a3[ref];
         const { schemaId } = this.opts;
@@ -3011,7 +3011,7 @@ var require_compile = __commonJS({
     function sameSchemaEnv(s1, s2) {
       return s1.schema === s2.schema && s1.root === s2.root && s1.baseId === s2.baseId;
     }
-    function resolve3(root, ref) {
+    function resolve4(root, ref) {
       let sch;
       while (typeof (sch = this.refs[ref]) == "string")
         ref = sch;
@@ -3875,7 +3875,7 @@ var require_fast_uri = __commonJS({
       }
       return uri;
     }
-    function resolve3(baseURI, relativeURI, options) {
+    function resolve4(baseURI, relativeURI, options) {
       const schemelessOptions = options ? Object.assign({ scheme: "null" }, options) : { scheme: "null" };
       const {
         parsed: baseParsed,
@@ -4266,7 +4266,7 @@ var require_fast_uri = __commonJS({
     var fastUri = {
       SCHEMES,
       normalize,
-      resolve: resolve3,
+      resolve: resolve4,
       resolveComponent,
       equal,
       serialize,
@@ -15959,7 +15959,7 @@ var recursive = /* @__PURE__ */ new WeakMap();
 var NONE = 0;
 var ASSUMED = 1;
 var PROVEN = 2;
-function isRecursive(inst, stack, resolve3) {
+function isRecursive(inst, stack, resolve4) {
   const cached2 = recursive.get(inst);
   if (cached2 !== void 0)
     return cached2 ? PROVEN : NONE;
@@ -15969,7 +15969,7 @@ function isRecursive(inst, stack, resolve3) {
   let result = NONE;
   const check2 = (child) => {
     if (result !== PROVEN && child?._zod) {
-      const answer = isRecursive(child, stack, resolve3);
+      const answer = isRecursive(child, stack, resolve4);
       if (answer > result)
         result = answer;
     }
@@ -15980,7 +15980,7 @@ function isRecursive(inst, stack, resolve3) {
       const desc = Object.getOwnPropertyDescriptor(sh, key);
       if (spread && !desc.enumerable)
         continue;
-      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve3) : NONE;
+      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve4) : NONE;
       if (child > answer)
         answer = child;
     }
@@ -16044,7 +16044,7 @@ function isRecursive(inst, stack, resolve3) {
       break;
     // `$ZodLazy` caches its inner on the def, so a resolved edge is followed exactly
     case "lazy": {
-      const inner = def._cachedInner ?? (resolve3 ? inst._zod.innerType : void 0);
+      const inner = def._cachedInner ?? (resolve4 ? inst._zod.innerType : void 0);
       merge2(inner ? isRecursive(inner, stack, false) : ASSUMED);
       break;
     }
@@ -34482,7 +34482,7 @@ var Protocol = class {
           return;
         }
         const pollInterval = task2.pollInterval ?? this._options?.defaultTaskPollInterval ?? 1e3;
-        await new Promise((resolve3) => setTimeout(resolve3, pollInterval));
+        await new Promise((resolve4) => setTimeout(resolve4, pollInterval));
         options?.signal?.throwIfAborted();
       }
     } catch (error62) {
@@ -34499,7 +34499,7 @@ var Protocol = class {
    */
   request(request, resultSchema, options) {
     const { relatedRequestId, resumptionToken, onresumptiontoken, task, relatedTask } = options ?? {};
-    return new Promise((resolve3, reject) => {
+    return new Promise((resolve4, reject) => {
       const earlyReject = (error62) => {
         reject(error62);
       };
@@ -34577,7 +34577,7 @@ var Protocol = class {
           if (!parseResult.success) {
             reject(parseResult.error);
           } else {
-            resolve3(parseResult.data);
+            resolve4(parseResult.data);
           }
         } catch (error62) {
           reject(error62);
@@ -34839,12 +34839,12 @@ var Protocol = class {
       }
     } catch {
     }
-    return new Promise((resolve3, reject) => {
+    return new Promise((resolve4, reject) => {
       if (signal.aborted) {
         reject(new McpError(ErrorCode.InvalidRequest, "Request cancelled"));
         return;
       }
-      const timeoutId = setTimeout(resolve3, interval);
+      const timeoutId = setTimeout(resolve4, interval);
       signal.addEventListener("abort", () => {
         clearTimeout(timeoutId);
         reject(new McpError(ErrorCode.InvalidRequest, "Request cancelled"));
@@ -35984,7 +35984,7 @@ var McpServer = class {
     let task = createTaskResult.task;
     const pollInterval = task.pollInterval ?? 5e3;
     while (task.status !== "completed" && task.status !== "failed" && task.status !== "cancelled") {
-      await new Promise((resolve3) => setTimeout(resolve3, pollInterval));
+      await new Promise((resolve4) => setTimeout(resolve4, pollInterval));
       const updatedTask = await extra.taskStore.getTask(taskId);
       if (!updatedTask) {
         throw new McpError(ErrorCode.InternalError, `Task ${taskId} not found during polling`);
@@ -36648,12 +36648,12 @@ var StdioServerTransport = class {
     this.onclose?.();
   }
   send(message2) {
-    return new Promise((resolve3) => {
+    return new Promise((resolve4) => {
       const json2 = serializeMessage(message2);
       if (this._stdout.write(json2)) {
-        resolve3();
+        resolve4();
       } else {
-        this._stdout.once("drain", resolve3);
+        this._stdout.once("drain", resolve4);
       }
     });
   }
@@ -36902,8 +36902,8 @@ var Limiter = class {
    */
   async run(fn, onQueued) {
     if (this.#active >= this.#max) {
-      await new Promise((resolve3) => {
-        this.#waiting.push(resolve3);
+      await new Promise((resolve4) => {
+        this.#waiting.push(resolve4);
         onQueued?.();
       });
     } else {
@@ -36954,7 +36954,7 @@ function spawnGroup(bin, args, o) {
 var hasExited = (c) => c.exitCode !== null || c.signalCode !== null;
 function exited(c) {
   if (hasExited(c)) return Promise.resolve();
-  return new Promise((resolve3) => c.once("exit", () => resolve3()));
+  return new Promise((resolve4) => c.once("exit", () => resolve4()));
 }
 function signalGroup(c, sig, platform) {
   if (c.pid === void 0) return;
@@ -37059,14 +37059,14 @@ function errorText(e) {
   return JSON.stringify(e);
 }
 function freePort() {
-  return new Promise((resolve3, reject) => {
+  return new Promise((resolve4, reject) => {
     const s = createServer();
     s.unref();
     s.once("error", reject);
     s.listen(0, "127.0.0.1", () => {
       const a = s.address();
       const port = typeof a === "object" && a ? a.port : 0;
-      s.close(() => resolve3(port));
+      s.close(() => resolve4(port));
     });
   });
 }
@@ -37759,11 +37759,11 @@ import { lstatSync, mkdirSync as mkdirSync2, readdirSync, readFileSync as readFi
 import { basename, isAbsolute as isAbsolute2, join as join4, relative, resolve, sep } from "node:path";
 var devNull = process.platform === "win32" ? "NUL" : "/dev/null";
 function git(dir, args, env) {
-  return new Promise((resolve3, reject) => {
+  return new Promise((resolve4, reject) => {
     const o = { maxBuffer: 64 * 1024 * 1024, ...env ? { env: { ...process.env, ...env } } : {} };
     execFile("git", ["-C", dir, ...args], o, (err, stdout, stderr) => {
       if (err) reject(new Error(`git ${args[0]} failed: ${String(stderr).trim() || err.message}`));
-      else resolve3(stdout);
+      else resolve4(stdout);
     });
   });
 }
@@ -37957,9 +37957,9 @@ async function runTask(deps, rec, text2, signal) {
     return p;
   };
   let next = pull();
-  const aborted2 = new Promise((resolve3) => {
-    if (signal.aborted) resolve3("abort");
-    else signal.addEventListener("abort", () => resolve3("abort"), { once: true });
+  const aborted2 = new Promise((resolve4) => {
+    if (signal.aborted) resolve4("abort");
+    else signal.addEventListener("abort", () => resolve4("abort"), { once: true });
   });
   const interrupt = () => backend.interrupt(rec.id).catch(() => {
   });
@@ -37967,8 +37967,8 @@ async function runTask(deps, rec, text2, signal) {
   let providerError;
   let pendingNudge;
   let wake;
-  let tick = new Promise((resolve3) => {
-    wake = resolve3;
+  let tick = new Promise((resolve4) => {
+    wake = resolve4;
   });
   const interval = setInterval(() => wake("tick"), tickMs);
   interval.unref();
@@ -37982,8 +37982,8 @@ async function runTask(deps, rec, text2, signal) {
         break;
       }
       if (r === "tick") {
-        tick = new Promise((resolve3) => {
-          wake = resolve3;
+        tick = new Promise((resolve4) => {
+          wake = resolve4;
         });
       } else if (r.done) {
         outcome = { status: "failed", error: "the opencode event stream ended before the task finished" };
@@ -38073,7 +38073,7 @@ Could not list changed files: ${message(e)}`;
 import { randomBytes as randomBytes2 } from "node:crypto";
 import { realpathSync as realpathSync3, statSync as statSync4 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
-import { join as join5, sep as sep3 } from "node:path";
+import { basename as basename2, dirname as dirname2, join as join5, resolve as resolve3, sep as sep3 } from "node:path";
 
 // src/models.ts
 function modelTokens(s) {
@@ -38190,6 +38190,22 @@ function report(rec) {
   parts.push(statusLine(rec));
   return parts.join("\n\n");
 }
+function pathForms(p) {
+  const abs = resolve3(p);
+  let head = abs;
+  const tail = [];
+  for (; ; ) {
+    try {
+      const real2 = join5(realpathSync3(head), ...tail);
+      return real2 === abs ? [abs] : [abs, real2];
+    } catch {
+      const up = dirname2(head);
+      if (up === head) return [abs];
+      tail.unshift(basename2(head));
+      head = up;
+    }
+  }
+}
 function checkId(id) {
   if (!TASK_ID.test(id)) throw new ToolError(`invalid task id "${id}": use the task_id an earlier call returned`);
   return id;
@@ -38239,8 +38255,8 @@ function registerTools(server2, deps) {
     let timer;
     try {
       const done = Promise.all(promises).then(() => true);
-      const timeout = new Promise((resolve3) => {
-        timer = setTimeout(() => resolve3(false), seconds * 1e3);
+      const timeout = new Promise((resolve4) => {
+        timer = setTimeout(() => resolve4(false), seconds * 1e3);
       });
       return await Promise.race([done, timeout]);
     } finally {
@@ -38296,19 +38312,18 @@ ${statusLine(rec)}`);
     const problem = broadDirProblem(dir, [homedir3(), process.env.HOME]);
     if (problem) throw new ToolError(problem);
   };
-  const real2 = (p) => {
-    try {
-      return realpathSync3(p);
-    } catch {
-      return p;
-    }
-  };
   const adopt = async (id, description) => {
     const dir = await backend.sessionDirectory(id);
-    const worktrees = real2(join5(cfg.stateDir, "worktrees"));
-    const d = real2(dir);
-    if (d === worktrees || d.startsWith(worktrees + sep3)) {
+    const worktrees = pathForms(join5(cfg.stateDir, "worktrees"));
+    const dirs = pathForms(dir);
+    if (dirs.some((d) => worktrees.some((w) => d === w || d.startsWith(w + sep3)))) {
       throw new ToolError(`task ${id}: this was an editing task whose record expired; start a new task (its session worked in ${dir})`);
+    }
+    try {
+      await backend.setSessionPermissions(id, []);
+    } catch (e) {
+      if (e instanceof BackendUnavailable) throw e;
+      throw new ToolError(`task ${id}: could not clear its session rules, so it is not taken over read-only (${e instanceof Error ? e.message : String(e)})`);
     }
     return {
       id,
@@ -38518,11 +38533,11 @@ ${statusLine(rec)}`);
     const timers = [];
     for (const id of ids) {
       if (running.has(id) || !active(id)) continue;
-      pending.push(new Promise((resolve3) => {
+      pending.push(new Promise((resolve4) => {
         const iv = setInterval(() => {
           if (!active(id)) {
             clearInterval(iv);
-            resolve3();
+            resolve4();
           }
         }, REMOTE_POLL_MS);
         timers.push(iv);
@@ -38571,8 +38586,8 @@ ${report(rec)}`);
     let timer;
     const settled = await Promise.race([
       entry.promise,
-      new Promise((resolve3) => {
-        timer = setTimeout(() => resolve3(void 0), stopGraceMs);
+      new Promise((resolve4) => {
+        timer = setTimeout(() => resolve4(void 0), stopGraceMs);
       })
     ]);
     clearTimeout(timer);

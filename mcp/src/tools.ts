@@ -2,7 +2,7 @@
 import { randomBytes } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Backend } from "./backend.ts";
@@ -78,6 +78,27 @@ function report(rec: TaskRecord): string {
   if (rec.error) parts.push(`Error: ${rec.error}`);
   parts.push(statusLine(rec));
   return parts.join("\n\n");
+}
+
+/**
+ * `p` as given (made absolute) and with symlinks resolved. A path that no longer exists is resolved through its
+ * deepest existing ancestor, so a removed worktree under a symlinked folder still compares equal.
+ */
+export function pathForms(p: string): string[] {
+  const abs = resolve(p);
+  let head = abs;
+  const tail: string[] = [];
+  for (;;) {
+    try {
+      const real = join(realpathSync(head), ...tail);
+      return real === abs ? [abs] : [abs, real];
+    } catch {
+      const up = dirname(head);
+      if (up === head) return [abs];
+      tail.unshift(basename(head));
+      head = up;
+    }
+  }
 }
 
 function checkId(id: string): string {
@@ -199,19 +220,26 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
     if (problem) throw new ToolError(problem);
   };
 
-  const real = (p: string) => { try { return realpathSync(p); } catch { return p; } };
-
   /**
    * A session id the registry has never seen (or no longer has: records are pruned after 7 days), taken over as a
    * read-only task in its own directory. A session that worked in one of our worktrees was an editing task, whose
-   * session rules a read-only record would not show: refused. Rejects for a session opencode does not know.
+   * session rules a read-only record would not show: refused. The path check can miss (a state dir moved or renamed
+   * since), so the session's own rules are cleared too, leaving only the reader agent's; if that fails, the session
+   * is not adopted. Rejects for a session opencode does not know.
    */
   const adopt = async (id: string, description: string): Promise<TaskRecord> => {
     const dir = await backend.sessionDirectory(id);
-    const worktrees = real(join(cfg.stateDir, "worktrees"));
-    const d = real(dir);
-    if (d === worktrees || d.startsWith(worktrees + sep)) {
+    // Raw and real forms of both sides: a removed worktree has no realpath, and either side may name a symlink.
+    const worktrees = pathForms(join(cfg.stateDir, "worktrees"));
+    const dirs = pathForms(dir);
+    if (dirs.some((d) => worktrees.some((w) => d === w || d.startsWith(w + sep)))) {
       throw new ToolError(`task ${id}: this was an editing task whose record expired; start a new task (its session worked in ${dir})`);
+    }
+    try {
+      await backend.setSessionPermissions(id, []);
+    } catch (e) {
+      if (e instanceof BackendUnavailable) throw e;
+      throw new ToolError(`task ${id}: could not clear its session rules, so it is not taken over read-only (${e instanceof Error ? e.message : String(e)})`);
     }
     return {
       id, description, agent: READER, cwd: dir, mode: "read", status: "interrupted",

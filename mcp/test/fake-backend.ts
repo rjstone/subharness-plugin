@@ -10,6 +10,8 @@ export class FakeBackend implements Backend {
   failWith?: string;
   /** When set, createSession throws this. */
   createError?: Error;
+  /** When set, setSessionPermissions throws this. */
+  permissionsError?: Error;
   /** When set, a turn emits a step this often and never finishes on its own (until interrupted). */
   stepEveryMs?: number;
   prompts: { id: string; text: string; agent: string; model?: string }[] = [];
@@ -90,6 +92,7 @@ export class FakeBackend implements Backend {
 
   async setSessionPermissions(id: string, permissions: PermissionRule[]): Promise<void> {
     await this.start();
+    if (this.permissionsError) throw this.permissionsError;
     this.permissionUpdates.push({ id, permissions, promptsBefore: this.prompts.length });
   }
 

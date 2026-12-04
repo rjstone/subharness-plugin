@@ -342,6 +342,65 @@ test("an unknown opencode session is adopted read-only by wait and send_message,
   }
 });
 
+test("an adopted session gets its session rules cleared before it runs; if that fails, it is not adopted", async () => {
+  const t = await setup();
+  try {
+    t.backend.sessions.push({ id: "ses_a1", cwd: t.project, title: "old" });
+    t.backend.sessions.push({ id: "ses_a2", cwd: t.project, title: "old" });
+    const m = await t.call("send_message", { task_id: "ses_a1", message: "more" });
+    assert.equal(m.isError, false, m.text);
+    assert.deepEqual(t.backend.permissionUpdates.map((u) => [u.id, u.permissions, u.promptsBefore]), [["ses_a1", [], 0]]);
+    const w = await t.call("wait", { task_id: "ses_a2" });
+    assert.equal(w.isError, false, w.text);
+    assert.deepEqual(t.backend.permissionUpdates.at(-1)?.permissions, []);
+    assert.equal(t.backend.permissionUpdates.at(-1)?.id, "ses_a2");
+    t.backend.sessions.push({ id: "ses_a3", cwd: t.project, title: "old" });
+    t.backend.permissionsError = new Error("opencode PATCH /api/session/ses_a3 -> HTTP 500");
+    for (const [tool, args] of [["wait", { task_id: "ses_a3" }], ["send_message", { task_id: "ses_a3", message: "go" }]] as const) {
+      const r = await t.call(tool, args);
+      assert.equal(r.isError, true, `${tool}: ${r.text}`);
+      assert.match(r.text, /could not clear its session rules/, tool);
+    }
+    assert.equal(t.backend.prompts.filter((p) => p.id === "ses_a3").length, 0);
+    assert.doesNotMatch((await t.call("list")).text, /ses_a3/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("an expired editing session is refused whether the state dir or the session names it through a symlink", async () => {
+  const outer = mkdtempSync(join(tmpdir(), "subharness-link-"));
+  const realState = join(outer, "real-state");
+  mkdirSync(realState, { recursive: true });
+  const linkState = join(outer, "link-state");
+  symlinkSync(realState, linkState);
+  try {
+    // the configured state dir is the link; opencode reports the real path of a worktree that is gone
+    const t = await setup({ SUBHARNESS_STATE_DIR: linkState });
+    try {
+      t.backend.sessions.push({ id: "ses_l1", cwd: join(realState, "worktrees", "wgone1"), title: "old edit" });
+      const r = await t.call("send_message", { task_id: "ses_l1", message: "go on" });
+      assert.equal(r.isError, true, r.text);
+      assert.match(r.text, /editing task whose record expired/);
+    } finally {
+      await t.close();
+    }
+    // the configured state dir is the real path; the session was made through the link
+    const u = await setup({ SUBHARNESS_STATE_DIR: realState });
+    try {
+      u.backend.sessions.push({ id: "ses_l2", cwd: join(linkState, "worktrees", "wgone2"), title: "old edit" });
+      const r = await u.call("wait", { task_id: "ses_l2" });
+      assert.equal(r.isError, true, r.text);
+      assert.match(r.text, /editing task whose record expired/);
+      assert.equal(u.backend.prompts.length, 0);
+    } finally {
+      await u.close();
+    }
+  } finally {
+    rmSync(outer, { recursive: true, force: true });
+  }
+});
+
 test("invalid task ids are refused", async () => {
   const t = await setup();
   try {
