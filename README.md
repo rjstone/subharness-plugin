@@ -57,12 +57,13 @@ plugin environment, else by the name the client sends when it connects, else `ge
 | `cline` | Cline | `spawn_agent`, `wait`, `stop`, `list`, `models` |
 | `grok` | Grok Build | `spawn_subagent`, `get_command_or_subagent_output`, `kill_command_or_subagent`, `models` |
 
-Grok Build is detected by its client name, `grok-shell-<server name>` (verified live: `grok-shell-subharness`
+The Grok Build Terminal UI (`grok`, xAI's CLI) is detected by its client name, `grok-shell-<server name>` (verified live: `grok-shell-subharness`
 for the plugin; any name a user gives the server matches the `grok-shell-` prefix). Its tool-name prefix is
 `subharness__` (so `subharness__spawn_subagent`), as in Cline, and Grok reaches MCP tools through its
 `search_tool` and `use_tool`, so the model finds them by searching. `spawn_subagent` runs in the background
 by default; `isolation: "none"` (or none) is a read-only reader, `"worktree"` an editor in a git worktree.
-Grok Build supersedes the Cursor CLI.
+The Grok Build Agents Window is the renamed Cursor desktop app; it and the legacy `cursor-agent` CLI
+use the Cursor plugin form and the `cursor` shape.
 
 Cursor and Devin read the shared `.mcp.json`, which names no harness, and their client names are
 not confirmed yet: set `SUBHARNESS_CLIENT_TYPE=cursor` or `devin` in the server's environment to

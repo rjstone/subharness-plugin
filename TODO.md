@@ -21,8 +21,14 @@ git).
 - [x] **Grok Build** (`grok`): install and MCP tested with a no-login headless run
   (`GROK_MODELS_BASE_URL=<openai-compatible base>/v1 XAI_API_KEY=<any> grok -p ... --always-approve`);
   `clientInfo.name` is `grok-shell-<server name>`, matched by prefix; the `grok` shape mirrors its
-  `spawn_subagent`, `get_command_or_subagent_output` and `kill_command_or_subagent`. Grok Build
-  supersedes the Cursor CLI. A runtime subagent run with a model session is still untested.
+  `spawn_subagent`, `get_command_or_subagent_output` and `kill_command_or_subagent`. This is the
+  Grok Build Terminal UI (xAI's own CLI), not the Agents Window. A runtime subagent run with a model session is still untested.
+- [ ] **Grok Build Agents Window** (the Cursor desktop app, renamed): it loads both Agent Plugins (root
+  `plugin.json`) and `.cursor-plugin/plugin.json`, and does not expand `${PLUGIN_ROOT}`/`${PLUGIN_DATA}`
+  in `mcp.json`. Check which manifest wins when a plugin has both (template conflict 9): if the root
+  one does, our root `mcp.json` path stays unexpanded and the server fails to start. Also record its
+  `clientInfo` name (the legacy `cursor-agent` CLI shares the same plugins; both get the `cursor` shape
+  only through `SUBHARNESS_CLIENT_TYPE` until then). Needs a Cursor/Grok Build account.
 - [ ] **Runtime tests with accounts**: a real subagent run from Gemini CLI, Codex, Antigravity,
   Grok Build, Copilot CLI, Kiro, Cursor, Augment, Devin and VS Code (only the install and, for Gemini CLI, Codex and
   Copilot CLI, the tool listing are tested; README "Install"). Augment: check that a plugin's

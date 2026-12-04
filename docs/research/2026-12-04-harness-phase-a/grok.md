@@ -1,7 +1,10 @@
 # Grok Build report (2026-12-04)
 
-Grok Build (`grok`, xAI) is the successor of the Cursor CLI: cursor.com's docs redirect to
-docs.grok.com, and `grok worker` "Run[s] this machine as a Cursor private worker". The CLI is open
+This covers the Grok Build Terminal UI (`grok`), xAI's own CLI from before the Cursor merger. The
+Grok Build Agents Window is a different product: the Cursor desktop app renamed. It reads Agent
+Plugins and `.cursor-plugin/` plugins (also from `~/.cursor/plugins/local`), does not expand
+`${PLUGIN_ROOT}`/`${PLUGIN_DATA}`, and keeps the legacy `cursor-agent` CLI; cursor.com's docs now
+redirect to docs.grok.com. The TUI's `grok worker` runs a Cursor private worker. The TUI is open
 source (`xai-org/grok-build`). Tested: `@xai-official/grok` 1.0.100 (a43f92cc35ed) from npm, Linux
 x64. The `x.ai/cli/install.sh` route was refused by the sandbox network policy; npm works.
 
@@ -13,6 +16,12 @@ x64. The `x.ai/cli/install.sh` route was refused by the sandbox network policy; 
 - MCP: PASS. A headless run with no login (below) started the plugin's server from `.mcp.json`:
   handshake succeeded in 84 ms, `tool_count=6`, generic shape (`subharness__agent`, `__send_message`,
   `__wait`, `__stop`, `__list`, `__models`).
+- Grok shape, live: after `d7c3bc0`, the same headless run registered `subharness__spawn_subagent`,
+  `subharness__get_command_or_subagent_output`, `subharness__kill_command_or_subagent` and
+  `subharness__models` (detected through the `grok-shell-` prefix, no client type set).
+- Quirk: a local-path install is a copy. `grok plugin update` reports "local symlink, already live"
+  but keeps the old files; `grok plugin uninstall subharness --confirm` and a fresh install pick up
+  changes.
 - No-login headless run: `GROK_MODELS_BASE_URL=<openai-compatible base>/v1 XAI_API_KEY=<any>
   grok -p "hi" -m <model> --always-approve --output-format json [--debug-file <f>]`. Grok calls
   `GET {base}/models`, `POST {base}/responses` (session title) and `POST {base}/chat/completions`.
