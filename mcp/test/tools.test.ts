@@ -285,6 +285,33 @@ test("a session that can't be created removes the worktree and branch made for i
   }
 });
 
+test("an unknown opencode session is adopted read-only by wait and send_message, unless it worked in a subharness worktree", async () => {
+  const t = await setup();
+  try {
+    // sessions this server's registry does not know (for example pruned after 7 days)
+    t.backend.sessions.push({ id: "ses_old1", cwd: t.project, title: "old read" });
+    t.backend.sessions.push({ id: "ses_old2", cwd: join(t.stateDir, "worktrees", "wabc123"), title: "old edit" });
+    t.backend.sessions.push({ id: "ses_old3", cwd: join(t.stateDir, "worktrees", "wdef456", "sub"), title: "old edit" });
+    const w = await t.call("wait", { task_id: "ses_old1" });
+    assert.equal(w.isError, false, w.text);
+    assert.match(w.text, /Adopted/);
+    const m = await t.call("send_message", { task_id: "ses_old1", message: "more" });
+    assert.equal(m.isError, false, m.text);
+    assert.equal(t.backend.prompts.at(-1)?.agent, "subharness-reader");
+    for (const id of ["ses_old2", "ses_old3"]) {
+      for (const [tool, args] of [["wait", { task_id: id }], ["send_message", { task_id: id, message: "go on" }]] as const) {
+        const r = await t.call(tool, args);
+        assert.equal(r.isError, true, `${tool} ${id}`);
+        assert.match(r.text, /editing task whose record expired; start a new task/, `${tool} ${id}`);
+      }
+    }
+    assert.equal(t.backend.prompts.filter((p) => p.id !== "ses_old1").length, 0);
+    assert.doesNotMatch((await t.call("list")).text, /ses_old2|ses_old3/);
+  } finally {
+    await t.close();
+  }
+});
+
 test("invalid task ids are refused", async () => {
   const t = await setup();
   try {

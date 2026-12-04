@@ -7256,8 +7256,8 @@ var require_dist = __commonJS({
 });
 
 // src/server.ts
-import { readFileSync as readFileSync4, realpathSync as realpathSync3 } from "node:fs";
-import { join as join5 } from "node:path";
+import { readFileSync as readFileSync4, realpathSync as realpathSync4 } from "node:fs";
+import { join as join6 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // node_modules/zod/v3/helpers/util.js
@@ -37434,6 +37434,12 @@ var OpencodeBackend = class {
     }
     return "";
   }
+  async sessionDirectory(id) {
+    const r = await this.api("GET", `/api/session/${id}`);
+    const dir = r?.data?.location?.directory;
+    if (typeof dir !== "string") throw new Error(`opencode GET /api/session/${id} names no directory`);
+    return dir;
+  }
   async interrupt(id) {
     await this.api("POST", `/api/session/${id}/interrupt`);
   }
@@ -38061,8 +38067,9 @@ Could not list changed files: ${message(e)}`;
 
 // src/tools.ts
 import { randomBytes as randomBytes2 } from "node:crypto";
-import { statSync as statSync4 } from "node:fs";
+import { realpathSync as realpathSync3, statSync as statSync4 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
+import { join as join5, sep as sep3 } from "node:path";
 
 // src/models.ts
 function modelTokens(s) {
@@ -38284,16 +38291,31 @@ ${statusLine(rec)}`);
     const problem = broadDirProblem(dir, [homedir3(), process.env.HOME]);
     if (problem) throw new ToolError(problem);
   };
-  const adopt = (id, description) => ({
-    id,
-    description,
-    agent: READER,
-    cwd: deps.processCwd,
-    mode: "read",
-    status: "interrupted",
-    createdAt: Date.now(),
-    counters: { steps: 0, edits: 0, compactions: 0, nudges: 0 }
-  });
+  const real2 = (p) => {
+    try {
+      return realpathSync3(p);
+    } catch {
+      return p;
+    }
+  };
+  const adopt = async (id, description) => {
+    const dir = await backend.sessionDirectory(id);
+    const worktrees = real2(join5(cfg.stateDir, "worktrees"));
+    const d = real2(dir);
+    if (d === worktrees || d.startsWith(worktrees + sep3)) {
+      throw new ToolError(`task ${id}: this was an editing task whose record expired; start a new task (its session worked in ${dir})`);
+    }
+    return {
+      id,
+      description,
+      agent: READER,
+      cwd: dir,
+      mode: "read",
+      status: "interrupted",
+      createdAt: Date.now(),
+      counters: { steps: 0, edits: 0, compactions: 0, nudges: 0 }
+    };
+  };
   const tool = (fn) => async (args, extra) => {
     try {
       return await fn(args, extra);
@@ -38428,7 +38450,10 @@ ${statusLine(rec)}`);
     let promise2;
     let rec;
     try {
-      rec = registry2.get(id) ?? adopt(id, "adopted opencode session");
+      rec = registry2.get(id) ?? await adopt(id, "adopted opencode session").catch((e) => {
+        if (e instanceof ToolError || e instanceof BackendUnavailable) throw e;
+        throw new ToolError(`unknown task id "${id}": neither this server nor opencode knows it`);
+      });
       if (registry2.ownedByOtherLive(rec)) {
         throw new ToolError(`task ${id} belongs to the subharness server of another Claude Code window (process ${rec.owner}), which is still running; continue it from that window`);
       }
@@ -38460,13 +38485,14 @@ ${statusLine(rec)}`);
     for (const id of ids) {
       if (registry2.get(id)) continue;
       let reply;
+      let rec;
       try {
+        rec = await adopt(id, "adopted opencode session");
         reply = await backend.lastReply(id);
       } catch (e) {
-        if (e instanceof BackendUnavailable) throw e;
+        if (e instanceof BackendUnavailable || e instanceof ToolError) throw e;
         throw new ToolError(`unknown task id "${id}": neither this server nor opencode knows it`);
       }
-      const rec = adopt(id, "adopted opencode session");
       rec.result = reply;
       registry2.upsert(rec);
       notes.set(id, "Adopted an opencode session this server had not seen; its run state is unknown, this is its last reply.");
@@ -38568,7 +38594,7 @@ function defaultBackend(cfg) {
 }
 function createServer2(deps = {}) {
   const cfg = deps.cfg ?? loadConfig(process.env);
-  const registry2 = deps.registry ?? TaskRegistry.load(join5(cfg.stateDir, "tasks.json"));
+  const registry2 = deps.registry ?? TaskRegistry.load(join6(cfg.stateDir, "tasks.json"));
   registry2.markRunningInterrupted();
   checkInterruptedWorktrees(registry2);
   registry2.prune();
@@ -38607,7 +38633,7 @@ async function main() {
 }
 function isMain() {
   try {
-    return realpathSync3(process.argv[1] ?? "") === realpathSync3(fileURLToPath2(import.meta.url));
+    return realpathSync4(process.argv[1] ?? "") === realpathSync4(fileURLToPath2(import.meta.url));
   } catch {
     return false;
   }

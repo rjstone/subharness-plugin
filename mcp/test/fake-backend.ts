@@ -86,6 +86,13 @@ export class FakeBackend implements Backend {
     })();
   }
 
+  async sessionDirectory(id: string): Promise<string> {
+    await this.start();
+    const s = this.sessions.find((x) => x.id === id);
+    if (!s) throw new Error(`opencode GET /api/session/${id} -> HTTP 404`);
+    return s.cwd;
+  }
+
   async lastReply(id: string): Promise<string> {
     return this.#replies.get(id) ?? "";
   }

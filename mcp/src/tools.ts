@@ -1,7 +1,8 @@
 // The MCP tools: agent, send_message, wait, stop, list, models.
 import { randomBytes } from "node:crypto";
-import { statSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
+import { join, sep } from "node:path";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Backend } from "./backend.ts";
@@ -197,11 +198,25 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
     if (problem) throw new ToolError(problem);
   };
 
-  /** A session id the registry has never seen, taken over as a read-only task. */
-  const adopt = (id: string, description: string): TaskRecord => ({
-    id, description, agent: READER, cwd: deps.processCwd, mode: "read", status: "interrupted",
-    createdAt: Date.now(), counters: { steps: 0, edits: 0, compactions: 0, nudges: 0 },
-  });
+  const real = (p: string) => { try { return realpathSync(p); } catch { return p; } };
+
+  /**
+   * A session id the registry has never seen (or no longer has: records are pruned after 7 days), taken over as a
+   * read-only task in its own directory. A session that worked in one of our worktrees was an editing task, whose
+   * session rules a read-only record would not show: refused. Rejects for a session opencode does not know.
+   */
+  const adopt = async (id: string, description: string): Promise<TaskRecord> => {
+    const dir = await backend.sessionDirectory(id);
+    const worktrees = real(join(cfg.stateDir, "worktrees"));
+    const d = real(dir);
+    if (d === worktrees || d.startsWith(worktrees + sep)) {
+      throw new ToolError(`task ${id}: this was an editing task whose record expired; start a new task (its session worked in ${dir})`);
+    }
+    return {
+      id, description, agent: READER, cwd: dir, mode: "read", status: "interrupted",
+      createdAt: Date.now(), counters: { steps: 0, edits: 0, compactions: 0, nudges: 0 },
+    };
+  };
 
   const tool = <A>(fn: (args: A, extra: Extra) => Promise<Result>) => async (args: A, extra: unknown): Promise<Result> => {
     try {
@@ -339,7 +354,10 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
     let promise: Promise<TaskRecord>;
     let rec: TaskRecord;
     try {
-      rec = registry.get(id) ?? adopt(id, "adopted opencode session");
+      rec = registry.get(id) ?? await adopt(id, "adopted opencode session").catch((e) => {
+        if (e instanceof ToolError || e instanceof BackendUnavailable) throw e;
+        throw new ToolError(`unknown task id "${id}": neither this server nor opencode knows it`);
+      });
       if (registry.ownedByOtherLive(rec)) {
         throw new ToolError(`task ${id} belongs to the subharness server of another Claude Code window (process ${rec.owner}), which is still running; continue it from that window`);
       }
@@ -375,13 +393,14 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
       if (registry.get(id)) continue;
       // Never seen: take the opencode session over and show its last reply.
       let reply: string;
+      let rec: TaskRecord;
       try {
+        rec = await adopt(id, "adopted opencode session");
         reply = await backend.lastReply(id);
       } catch (e) {
-        if (e instanceof BackendUnavailable) throw e;
+        if (e instanceof BackendUnavailable || e instanceof ToolError) throw e;
         throw new ToolError(`unknown task id "${id}": neither this server nor opencode knows it`);
       }
-      const rec = adopt(id, "adopted opencode session");
       rec.result = reply;
       registry.upsert(rec);
       notes.set(id, "Adopted an opencode session this server had not seen; its run state is unknown, this is its last reply.");

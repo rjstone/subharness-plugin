@@ -450,6 +450,13 @@ export class OpencodeBackend implements Backend {
     return "";
   }
 
+  async sessionDirectory(id: string): Promise<string> {
+    const r = await this.api<{ data: { location?: { directory?: string } } }>("GET", `/api/session/${id}`);
+    const dir = r?.data?.location?.directory;
+    if (typeof dir !== "string") throw new Error(`opencode GET /api/session/${id} names no directory`);
+    return dir;
+  }
+
   async interrupt(id: string): Promise<void> {
     await this.api("POST", `/api/session/${id}/interrupt`);
   }

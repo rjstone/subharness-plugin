@@ -55,6 +55,7 @@ export function startFake(opts: FakeOptions = {}): Promise<Fake> {
   }
   const persist = () => { if (opts.persistFile) writeFileSync(opts.persistFile, JSON.stringify(Object.fromEntries(messages))); };
   const seen = new Map<string, number>();
+  const dirs = new Map<string, string>(); // session id -> location directory
   const clients = new Set<{ res: http.ServerResponse; types: string[] }>();
   let n = Date.now(); // ids stay unique across restarts
   const auth = opts.password === undefined ? undefined
@@ -108,6 +109,7 @@ export function startFake(opts: FakeOptions = {}): Promise<Fake> {
       if (req.method === "POST" && u.pathname === "/api/session") {
         const id = `ses_${++n}`;
         messages.set(id, []);
+        if (typeof body?.location?.directory === "string") dirs.set(id, body.location.directory);
         persist();
         return send(res, 200, { data: { id, agent: body?.agent ?? "build", location: body?.location, title: body?.title } });
       }
@@ -121,6 +123,9 @@ export function startFake(opts: FakeOptions = {}): Promise<Fake> {
         return;
       }
       if (req.method === "POST" && m(/^\/api\/session\/[^/]+\/(model|agent|interrupt)$/)) return send(res, 204);
+      if (req.method === "GET" && (g = m(/^\/api\/session\/([^/]+)$/)) && messages.has(g[1])) {
+        return send(res, 200, { data: { id: g[1], location: { directory: dirs.get(g[1]) } } });
+      }
       if (req.method === "GET" && (g = m(/^\/api\/session\/([^/]+)\/message$/))) {
         return send(res, 200, { data: messages.get(g[1]) ?? [] });
       }
