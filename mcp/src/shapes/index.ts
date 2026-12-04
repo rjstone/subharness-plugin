@@ -5,7 +5,10 @@ import type { Config } from "../config.ts";
 import type { Ops } from "../ops.ts";
 import { cline } from "./cline.ts";
 import { codex } from "./codex.ts";
+import { augment } from "./augment.ts";
 import { copilot } from "./copilot.ts";
+import { cursor } from "./cursor.ts";
+import { devin } from "./devin.ts";
 import { gemini } from "./gemini.ts";
 import { generic } from "./generic.ts";
 
@@ -17,4 +20,4 @@ export interface Shape {
 }
 
 // Shapes not written yet are missing; later tasks add them.
-export const SHAPES = { generic, gemini, cline, codex, copilot } as Record<ShapeId, Shape>;
+export const SHAPES = { generic, gemini, cline, codex, copilot, cursor, augment, devin } as Record<ShapeId, Shape>;

@@ -496,3 +496,166 @@ test("copilot stop_agent labels the real status line, not one quoted in the resu
     await t.close();
   }
 });
+
+// Cursor, Augment and Devin (harnesses that read .mcp.json)
+const bgId = (text: string, re: RegExp) => re.exec(text)![1];
+
+test("cursor, augment and devin list their tools", async () => {
+  assert.deepEqual((await listShape("cursor")).map((t) => t.name), ["Task", "wait", "stop", "list", "models"]);
+  assert.deepEqual((await listShape("augment")).map((t) => t.name), ["agent", "get-subagent-result", "steer-subagent", "stop", "list", "models"]);
+  assert.deepEqual((await listShape("devin")).map((t) => t.name), ["run_subagent", "read_subagent", "stop", "list", "models"]);
+});
+
+test("cursor Task in the background, then wait returns the report; resume continues the same task", async () => {
+  const t = await codexSession({}, undefined, false, "cursor");
+  try {
+    const r = await t.call("Task", { description: "look", prompt: "look around", run_in_background: true });
+    assert.equal(r.isError, false, r.text);
+    const id = bgId(r.text, /task_id: ([A-Za-z0-9_-]+)/);
+    const w = await t.call("wait", { task_id: id, timeout_seconds: 5 });
+    assert.match(w.text, /the report/);
+    assert.match(w.text, /status: completed/);
+    const again = await t.call("Task", { description: "more", prompt: "and more", resume: id });
+    assert.equal(again.isError, false, again.text);
+    assert.match(again.text, new RegExp(`task_id: ${id}`));
+    assert.equal(t.backend.prompts.at(-1)!.text, "and more");
+    assert.equal(t.backend.sessions.length, 1);
+    const bad = await t.call("Task", { description: "more", prompt: "x", resume: id, isolation: "worktree" });
+    assert.equal(bad.isError, true);
+    assert.match(bad.text, /resume continues the existing task/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("cursor Task isolation worktree runs the editor in a worktree", async () => {
+  const t = await codexSession({}, undefined, true, "cursor");
+  try {
+    const r = await t.call("Task", { description: "edit", prompt: "edit it", subagent_type: "explore", isolation: "worktree" });
+    assert.equal(r.isError, false, r.text);
+    assert.equal(t.backend.prompts[0].agent, "subharness-editor");
+    const wt = t.backend.sessions[0].cwd;
+    assert.ok(wt.startsWith(join(t.stateDir, "worktrees")), wt);
+  } finally {
+    await t.close();
+  }
+});
+
+test("augment agent in the background, get-subagent-result returns the report, resume and steer continue it", async () => {
+  const t = await codexSession({}, undefined, false, "augment");
+  try {
+    const r = await t.call("agent", { prompt: "look around", description: "look", subagent_type: "plan", run_in_background: true });
+    assert.equal(r.isError, false, r.text);
+    assert.match(r.text, /^Agent started in background\.\nAgent ID: /);
+    assert.match(r.text, /Use get-subagent-result to retrieve full results, or steer-subagent to send it messages\./);
+    assert.equal(t.backend.prompts[0].agent, "subharness-reader");
+    const id = bgId(r.text, /Agent ID: ([A-Za-z0-9_-]+)/);
+    const g = await t.call("get-subagent-result", { agent_id: id, wait: true, timeout: 5 });
+    assert.equal(g.isError, false, g.text);
+    assert.match(g.text, /the report/);
+    assert.match(g.text, new RegExp(`agent_id: ${id}`));
+    const again = await t.call("agent", { prompt: "and more", description: "x", subagent_type: "plan", resume: id });
+    assert.equal(again.isError, false, again.text);
+    assert.equal(t.backend.sessions.length, 1);
+    assert.equal(t.backend.prompts.at(-1)!.text, "and more");
+    const s = await t.call("steer-subagent", { agent_id: id, message: "steer" });
+    assert.equal(s.isError, false, s.text);
+    assert.equal(t.backend.prompts.at(-1)!.text, "steer");
+    const bad = await t.call("agent", { prompt: "x", description: "x", subagent_type: "general-purpose", resume: id, isolation: "worktree" });
+    assert.equal(bad.isError, true);
+    assert.match(bad.text, /resume continues the existing task/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("augment get-subagent-result with timeout 0 or no wait shows status at once; stop and list use agent_id", async () => {
+  const t = await codexSession({}, undefined, false, "augment");
+  try {
+    t.backend.stepEveryMs = 20;
+    const r = await t.call("agent", { prompt: "endless", description: "slow", subagent_type: "explore", run_in_background: true });
+    const id = bgId(r.text, /Agent ID: ([A-Za-z0-9_-]+)/);
+    for (const args of [{ agent_id: id }, { agent_id: id, wait: true, timeout: 0 }]) {
+      const started = Date.now();
+      const s = await t.call("get-subagent-result", args);
+      assert.ok(Date.now() - started < 1000);
+      assert.match(s.text, /status: running/);
+    }
+    assert.match((await t.call("list")).text, new RegExp(`agent_id: ${id}`));
+    assert.match((await t.call("stop", { agent_id: id })).text, new RegExp(`agent_id: ${id}`));
+  } finally {
+    await t.close();
+  }
+});
+
+test("augment agent: general-purpose with isolation worktree runs the editor in a worktree", async () => {
+  const t = await codexSession({}, undefined, true, "augment");
+  try {
+    const r = await t.call("agent", { prompt: "edit it", description: "edit", subagent_type: "general-purpose", isolation: "worktree" });
+    assert.equal(r.isError, false, r.text);
+    assert.equal(t.backend.prompts[0].agent, "subharness-editor");
+    assert.ok(t.backend.sessions[0].cwd.startsWith(join(t.stateDir, "worktrees")));
+  } finally {
+    await t.close();
+  }
+});
+
+test("devin run_subagent in the background, read_subagent returns the report; resume continues it", async () => {
+  const t = await codexSession({}, undefined, false, "devin");
+  try {
+    const r = await t.call("run_subagent", { title: "look", prompt: "look around", profile: "subagent_explore", is_background: true });
+    assert.equal(r.isError, false, r.text);
+    assert.match(r.text, /^Background subagent started \(agent_id=[A-Za-z0-9_-]+\)\./);
+    assert.equal(t.backend.prompts[0].agent, "subharness-reader");
+    const id = bgId(r.text, /agent_id=([A-Za-z0-9_-]+)/);
+    const g = await t.call("read_subagent", { agent_id: id, block: true, timeout: 5 });
+    assert.equal(g.isError, false, g.text);
+    assert.match(g.text, /the report/);
+    const again = await t.call("run_subagent", { title: "x", prompt: "and more", resume: id });
+    assert.equal(again.isError, false, again.text);
+    assert.equal(t.backend.sessions.length, 1);
+    assert.equal(t.backend.prompts.at(-1)!.text, "and more");
+    const bad = await t.call("run_subagent", { title: "x", prompt: "x", resume: id, profile: "subharness-editor" });
+    assert.equal(bad.isError, true);
+    assert.match(bad.text, /resume continues the existing task/);
+    const now = await t.call("read_subagent", { agent_id: id });
+    assert.equal(now.isError, false, now.text);
+  } finally {
+    await t.close();
+  }
+});
+
+test("devin run_subagent with isolation worktree runs the editor in a worktree", async () => {
+  const t = await codexSession({}, undefined, true, "devin");
+  try {
+    const r = await t.call("run_subagent", { title: "edit", prompt: "edit it", profile: "subagent_general", isolation: "worktree" });
+    assert.equal(r.isError, false, r.text);
+    assert.equal(t.backend.prompts[0].agent, "subharness-editor");
+    assert.ok(t.backend.sessions[0].cwd.startsWith(join(t.stateDir, "worktrees")));
+  } finally {
+    await t.close();
+  }
+});
+
+test("augment and devin read tools print the interruption note in their own words", async () => {
+  const dead = execFileSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"]).toString();
+  for (const [shape, tool, args, word] of [
+    ["augment", "get-subagent-result", { agent_id: "ses_orphan", wait: true, timeout: 1 }, "steer-subagent resumes it"],
+    ["devin", "read_subagent", { agent_id: "ses_orphan", block: true, timeout: 1 }, "run_subagent with resume resumes it"],
+  ] as const) {
+    const t = await codexSession({}, (stateDir) => {
+      mkdirSync(stateDir, { recursive: true });
+      writeFileSync(join(stateDir, "tasks.json"), JSON.stringify({ tasks: [{
+        id: "ses_orphan", description: "orphaned", agent: "subharness-reader", cwd: tmpdir(), mode: "read", status: "running",
+        createdAt: Date.now() - 1000, counters: { steps: 1, edits: 0, compactions: 0, nudges: 0 }, owner: Number(dead), updatedAt: Date.now() - 1000,
+      }] }));
+    }, false, shape);
+    try {
+      const o = await t.call(tool, args);
+      assert.equal(o.isError, false, o.text);
+      assert.ok(o.text.includes(word), `${shape}: ${o.text}`);
+    } finally {
+      await t.close();
+    }
+  }
+});

@@ -2,7 +2,7 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Config } from "../config.ts";
-import { EDITOR, READER, statusLine, tool } from "../ops.ts";
+import { EDITOR, READER, ToolError, statusLine, tool } from "../ops.ts";
 import type { Ops } from "../ops.ts";
 import type { TaskRecord } from "../registry.ts";
 
@@ -64,6 +64,49 @@ export function registerCompanions(server: McpServer, ops: Ops, cfg: Config, nam
 
   server.registerTool(names.models ?? "models", {
     description: "List the models opencode can use, as provider/model ids for the model argument of the spawn tool.",
+    inputSchema: { filter: z.string().optional().describe("Only models whose id or name contains every word of this") },
+  }, tool(async (a: { filter?: string }) => (await ops.models(a)).text));
+}
+
+
+const RESUME_REFUSAL = "resume continues the existing task; its agent and worktree can't change";
+
+/**
+ * Refuses a resume that also asks for isolation or for another agent type than the task has. A reader-like name is
+ * accepted for any task (some harnesses require a type on every call); the editor's name needs an editor task.
+ */
+export async function checkResume(ops: Ops, id: string, agentType: string | undefined, isolation: string | undefined): Promise<void> {
+  if (isolation) throw new ToolError(RESUME_REFUSAL);
+  if (agentType === undefined) return;
+  const wanted = mapAgentType(agentType, false).subagent_type;
+  const rec = (await ops.list()).records.find((r) => r.id === id);
+  if (wanted !== READER && wanted !== EDITOR) throw new ToolError(RESUME_REFUSAL);
+  if (wanted === EDITOR && rec && rec.agent !== EDITOR) throw new ToolError(RESUME_REFUSAL);
+}
+
+/** Where a started task's worktree is, as one line ("" when it has none). */
+export function worktreeLine(rec: TaskRecord): string {
+  return rec.worktree ? `\nWorktree: ${rec.worktree.path} (${rec.worktree.branch})` : "";
+}
+
+/** stop, list and models for the shapes that label ids `agent_id`; `spawn` names the tool whose agent types list shows. */
+export function registerAgentIdCompanions(server: McpServer, ops: Ops, spawn: string): void {
+  server.registerTool("stop", {
+    description: "Stop a running or queued opencode subagent. Returns what it had written so far.",
+    inputSchema: { agent_id: z.string().describe("The agent_id to stop") },
+  }, tool(async (a: { agent_id: string }) => (await ops.stop({ task_id: a.agent_id }, "agent_id")).text));
+
+  server.registerTool("list", {
+    description: `List opencode subagents (newest first, with status and worktree) and the agent types ${spawn} can use.`,
+    inputSchema: {},
+  }, tool(async () => {
+    const recs = (await ops.list()).records;
+    const lines = recs.length ? taskLines(recs, "agent_id") : ["No agents."];
+    return `Agents:\n${lines.join("\n")}\n\nAgent types: ${READER} (read-only, the default), ${EDITOR} (edits; needs isolation: "worktree").`;
+  }));
+
+  server.registerTool("models", {
+    description: `List the models opencode can use, as provider/model ids for the model argument of ${spawn}.`,
     inputSchema: { filter: z.string().optional().describe("Only models whose id or name contains every word of this") },
   }, tool(async (a: { filter?: string }) => (await ops.models(a)).text));
 }

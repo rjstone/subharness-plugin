@@ -34911,8 +34911,8 @@ var Protocol = class {
           }
         }
       },
-      listTasks: (cursor) => {
-        return taskStore.listTasks(cursor, sessionId);
+      listTasks: (cursor2) => {
+        return taskStore.listTasks(cursor2, sessionId);
       }
     };
   }
@@ -35202,8 +35202,8 @@ var ExperimentalServerTasks = class {
    *
    * @experimental
    */
-  async listTasks(cursor, options) {
-    return this._server.listTasks(cursor ? { cursor } : void 0, options);
+  async listTasks(cursor2, options) {
+    return this._server.listTasks(cursor2 ? { cursor: cursor2 } : void 0, options);
   }
   /**
    * Cancels a running task.
@@ -38875,6 +38875,40 @@ function registerCompanions(server2, ops, cfg, names = {}) {
     inputSchema: { filter: external_exports.string().optional().describe("Only models whose id or name contains every word of this") }
   }, tool(async (a) => (await ops.models(a)).text));
 }
+var RESUME_REFUSAL = "resume continues the existing task; its agent and worktree can't change";
+async function checkResume(ops, id, agentType, isolation) {
+  if (isolation) throw new ToolError(RESUME_REFUSAL);
+  if (agentType === void 0) return;
+  const wanted = mapAgentType(agentType, false).subagent_type;
+  const rec = (await ops.list()).records.find((r) => r.id === id);
+  if (wanted !== READER && wanted !== EDITOR) throw new ToolError(RESUME_REFUSAL);
+  if (wanted === EDITOR && rec && rec.agent !== EDITOR) throw new ToolError(RESUME_REFUSAL);
+}
+function worktreeLine(rec) {
+  return rec.worktree ? `
+Worktree: ${rec.worktree.path} (${rec.worktree.branch})` : "";
+}
+function registerAgentIdCompanions(server2, ops, spawn2) {
+  server2.registerTool("stop", {
+    description: "Stop a running or queued opencode subagent. Returns what it had written so far.",
+    inputSchema: { agent_id: external_exports.string().describe("The agent_id to stop") }
+  }, tool(async (a) => (await ops.stop({ task_id: a.agent_id }, "agent_id")).text));
+  server2.registerTool("list", {
+    description: `List opencode subagents (newest first, with status and worktree) and the agent types ${spawn2} can use.`,
+    inputSchema: {}
+  }, tool(async () => {
+    const recs = (await ops.list()).records;
+    const lines = recs.length ? taskLines(recs, "agent_id") : ["No agents."];
+    return `Agents:
+${lines.join("\n")}
+
+Agent types: ${READER} (read-only, the default), ${EDITOR} (edits; needs isolation: "worktree").`;
+  }));
+  server2.registerTool("models", {
+    description: `List the models opencode can use, as provider/model ids for the model argument of ${spawn2}.`,
+    inputSchema: { filter: external_exports.string().optional().describe("Only models whose id or name contains every word of this") }
+  }, tool(async (a) => (await ops.models(a)).text));
+}
 
 // src/shapes/cline.ts
 function register(server2, ops, cfg) {
@@ -38975,12 +39009,88 @@ ${note ? `${note}
 }
 var codex = { id: "codex", register: register2 };
 
-// src/shapes/copilot.ts
+// src/shapes/augment.ts
 var DEFAULT_WAIT_S = 30;
-var MAX_WAIT_S = 180;
+var MAX_WAIT_S = 300;
 var NOW_S = 1e-3;
-var HINT = "call read_agent with this agent_id";
+var HINT = "call get-subagent-result with this agent_id";
+function started(r) {
+  const rec = r.records[0];
+  if (r.records.length !== 1) return { content: [{ type: "text", text: r.text }], isError: true };
+  if (r.background) {
+    const text2 = `Agent started in background.
+Agent ID: ${rec.id}
+Type: ${rec.agent}
+Description: ${rec.description}${worktreeLine(rec)}
+
+Use get-subagent-result to retrieve full results, or steer-subagent to send it messages.`;
+    return { content: [{ type: "text", text: text2 }] };
+  }
+  return { content: [{ type: "text", text: report(rec, "agent_id", HINT) }], isError: failed(r) ? true : void 0 };
+}
 function register3(server2, ops, _cfg) {
+  server2.registerTool("agent", {
+    description: `Launch a subagent on an opencode model with a complete prompt (it sees nothing of this conversation). plan and explore are read-only (${READER}); general-purpose with isolation: "worktree" works as ${EDITOR} in a new git worktree on its own branch. run_in_background returns an agent ID to follow with get-subagent-result. resume continues an earlier agent.`,
+    inputSchema: {
+      prompt: external_exports.string().min(1).describe("The task for the agent to perform"),
+      description: external_exports.string().min(1).describe("A short (3-5 word) description of the task"),
+      subagent_type: external_exports.string().min(1).describe("explore, plan or general-purpose (read-only); subharness-editor edits"),
+      model: external_exports.string().optional().describe('Model as "provider/model[#variant]" or loose words (see models)'),
+      run_in_background: external_exports.boolean().optional().describe("Run in the background and return the agent ID at once"),
+      resume: external_exports.string().optional().describe("An agent ID to continue; prompt becomes its next message"),
+      isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the agent may edit files")
+    }
+  }, tool(async (a, extra) => {
+    if (a.resume) {
+      await checkResume(ops, a.resume, a.subagent_type === "plan" ? "explore" : a.subagent_type, a.isolation);
+      return started(await ops.sendMessage({ task_id: a.resume, message: a.prompt, run_in_background: a.run_in_background }, extra));
+    }
+    return started(await ops.agent({
+      ...mapAgentType(a.subagent_type === "plan" ? "explore" : a.subagent_type, a.isolation === "worktree"),
+      prompt: a.prompt,
+      description: a.description,
+      model: a.model,
+      run_in_background: a.run_in_background
+    }, extra));
+  }));
+  server2.registerTool("get-subagent-result", {
+    description: "Read an opencode subagent's status and report by agent ID. wait: true blocks until it finishes or the timeout; otherwise it returns the current status at once.",
+    inputSchema: {
+      agent_id: external_exports.string().describe("The agent ID from agent"),
+      wait: external_exports.boolean().optional().describe("Wait for completion; default false returns current status"),
+      timeout: external_exports.number().min(0).optional().describe(`Wait timeout in seconds (default ${DEFAULT_WAIT_S}, max ${MAX_WAIT_S}; 0 = status now)`)
+    }
+  }, tool(async (a, extra) => {
+    const asked = a.wait ? Math.min(a.timeout ?? DEFAULT_WAIT_S, MAX_WAIT_S) : 0;
+    const r = await ops.wait({ task_id: a.agent_id, timeout_seconds: asked > 0 ? asked : NOW_S }, extra);
+    if (r.records.length !== 1) return { content: [{ type: "text", text: r.text }], isError: true };
+    const rec = r.records[0];
+    const note = r.notes[rec.id] && resumeNote(r.notes[rec.id], "steer-subagent");
+    return { content: [{ type: "text", text: `${note ? `${note}
+
+` : ""}${report(rec, "agent_id", HINT)}` }] };
+  }));
+  server2.registerTool("steer-subagent", {
+    description: "Send a message to a finished opencode subagent and run it again in the background. Follow it with get-subagent-result.",
+    inputSchema: {
+      agent_id: external_exports.string().describe("The agent ID"),
+      message: external_exports.string().min(1).describe("The message to send")
+    }
+  }, tool(async (a, extra) => {
+    const r = await ops.sendMessage({ task_id: a.agent_id, message: a.message, run_in_background: true }, extra);
+    const text2 = r.records.length === 1 ? report(r.records[0], "agent_id", HINT) : r.text;
+    return { content: [{ type: "text", text: text2 }], isError: failed(r) ? true : void 0 };
+  }));
+  registerAgentIdCompanions(server2, ops, "agent");
+}
+var augment = { id: "augment", register: register3 };
+
+// src/shapes/copilot.ts
+var DEFAULT_WAIT_S2 = 30;
+var MAX_WAIT_S2 = 180;
+var NOW_S2 = 1e-3;
+var HINT2 = "call read_agent with this agent_id";
+function register4(server2, ops, _cfg) {
   server2.registerTool("task", {
     description: `Launch a subagent on an opencode model with a complete prompt (it sees nothing of this conversation). It is read-only (${READER}) unless isolation: "worktree" is set: it then works as ${EDITOR} in a new git worktree on its own branch. mode sync (default) waits for the answer; background returns an agent_id to follow with read_agent.`,
     inputSchema: {
@@ -39000,7 +39110,7 @@ function register3(server2, ops, _cfg) {
       model: a.model,
       run_in_background: background
     }, extra);
-    const text2 = r.records.length === 1 ? report(r.records[0], "agent_id", HINT) : r.text;
+    const text2 = r.records.length === 1 ? report(r.records[0], "agent_id", HINT2) : r.text;
     return { content: [{ type: "text", text: text2 }], isError: failed(r) || r.records.length !== 1 ? true : void 0 };
   }));
   server2.registerTool("read_agent", {
@@ -39008,17 +39118,17 @@ function register3(server2, ops, _cfg) {
     inputSchema: {
       agent_id: external_exports.string().describe("The agent_id from task"),
       wait: external_exports.boolean().optional().describe("Wait for completion; default false returns current status"),
-      timeout: external_exports.number().positive().optional().describe(`Wait timeout in seconds (default ${DEFAULT_WAIT_S}, max ${MAX_WAIT_S})`)
+      timeout: external_exports.number().positive().optional().describe(`Wait timeout in seconds (default ${DEFAULT_WAIT_S2}, max ${MAX_WAIT_S2})`)
     }
   }, tool(async (a, extra) => {
-    const seconds = a.wait ? Math.min(a.timeout ?? DEFAULT_WAIT_S, MAX_WAIT_S) : NOW_S;
+    const seconds = a.wait ? Math.min(a.timeout ?? DEFAULT_WAIT_S2, MAX_WAIT_S2) : NOW_S2;
     const r = await ops.wait({ task_id: a.agent_id, timeout_seconds: seconds }, extra);
     if (r.records.length !== 1) return { content: [{ type: "text", text: r.text }], isError: true };
     const rec = r.records[0];
     const note = r.notes[rec.id] && resumeNote(r.notes[rec.id], "write_agent");
     return { content: [{ type: "text", text: `${note ? `${note}
 
-` : ""}${report(rec, "agent_id", HINT)}` }] };
+` : ""}${report(rec, "agent_id", HINT2)}` }] };
   }));
   server2.registerTool("write_agent", {
     description: "Send a follow-up message to a finished opencode subagent and run it again in the background. Follow it with read_agent.",
@@ -39028,7 +39138,7 @@ function register3(server2, ops, _cfg) {
     }
   }, tool(async (a, extra) => {
     const r = await ops.sendMessage({ task_id: a.agent_id, message: a.message, run_in_background: true }, extra);
-    const text2 = r.records.length === 1 ? report(r.records[0], "agent_id", HINT) : r.text;
+    const text2 = r.records.length === 1 ? report(r.records[0], "agent_id", HINT2) : r.text;
     return { content: [{ type: "text", text: text2 }], isError: failed(r) ? true : void 0 };
   }));
   server2.registerTool("list_agents", {
@@ -39051,10 +39161,102 @@ Agent types: ${READER} (read-only, the default), ${EDITOR} (edits; needs isolati
     inputSchema: { filter: external_exports.string().optional().describe("Only models whose id or name contains every word of this") }
   }, tool(async (a) => (await ops.models(a)).text));
 }
-var copilot = { id: "copilot", register: register3 };
+var copilot = { id: "copilot", register: register4 };
+
+// src/shapes/cursor.ts
+function register5(server2, ops, cfg) {
+  server2.registerTool("Task", {
+    description: `Launch a subagent on an opencode model with a complete prompt (it sees nothing of this conversation). It is read-only (${READER}) unless isolation: "worktree" is set: it then works as ${EDITOR} in a new git worktree on its own branch. A foreground call waits for the answer; run_in_background returns a task_id to follow with wait. Pass resume with an earlier task_id to continue that task with prompt as the next message.`,
+    inputSchema: {
+      description: external_exports.string().min(1).describe("3-5 word summary of the task"),
+      prompt: external_exports.string().min(1).describe("The full task with all context (with resume, the next message)"),
+      subagent_type: external_exports.string().optional().describe("explore or generalPurpose (read-only); subharness-editor edits"),
+      model: external_exports.string().optional().describe('Model as "provider/model[#variant]" or loose words (see models)'),
+      resume: external_exports.string().optional().describe("A task_id to continue instead of starting a new task"),
+      run_in_background: external_exports.boolean().optional().describe("Return a task_id at once instead of waiting"),
+      isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files")
+    }
+  }, tool(async (a, extra) => {
+    if (a.resume) {
+      await checkResume(ops, a.resume, a.subagent_type === "generalPurpose" ? void 0 : a.subagent_type, a.isolation);
+      const r2 = await ops.sendMessage({ task_id: a.resume, message: a.prompt, run_in_background: a.run_in_background }, extra);
+      return { content: [{ type: "text", text: r2.text }], isError: failed(r2) ? true : void 0 };
+    }
+    const type = a.subagent_type === "generalPurpose" ? "general-purpose" : a.subagent_type;
+    const r = await ops.agent({
+      ...mapAgentType(type, a.isolation === "worktree"),
+      prompt: a.prompt,
+      description: a.description,
+      model: a.model,
+      run_in_background: a.run_in_background
+    }, extra);
+    return { content: [{ type: "text", text: r.text }], isError: failed(r) ? true : void 0 };
+  }));
+  registerCompanions(server2, ops, cfg);
+}
+var cursor = { id: "cursor", register: register5 };
+
+// src/shapes/devin.ts
+var DEFAULT_WAIT_S3 = 30;
+var MAX_WAIT_S3 = 600;
+var NOW_S3 = 1e-3;
+var HINT3 = "call read_subagent with this agent_id";
+function started2(r) {
+  if (r.records.length !== 1) return { content: [{ type: "text", text: r.text }], isError: true };
+  const rec = r.records[0];
+  if (r.background) {
+    return { content: [{ type: "text", text: `Background subagent started (agent_id=${rec.id}).${worktreeLine(rec)}` }] };
+  }
+  return { content: [{ type: "text", text: report(rec, "agent_id", HINT3) }], isError: failed(r) ? true : void 0 };
+}
+function register6(server2, ops, _cfg) {
+  server2.registerTool("run_subagent", {
+    description: `Run a subagent on an opencode model with a complete prompt (it sees nothing of this conversation). subagent_explore is read-only (${READER}); with isolation: "worktree" it works as ${EDITOR} in a new git worktree on its own branch. is_background returns an agent_id to follow with read_subagent. resume continues an earlier subagent.`,
+    inputSchema: {
+      title: external_exports.string().min(1).describe("A short, human-readable title for this subagent"),
+      prompt: external_exports.string().min(1).describe("The task or prompt, specific and detailed (with resume, the next message)"),
+      profile: external_exports.string().optional().describe("subagent_explore or subagent_general (read-only); subharness-editor edits"),
+      is_background: external_exports.boolean().optional().describe("Run in the background and return the agent_id at once"),
+      resume: external_exports.string().optional().describe("An agent_id to continue instead of starting a new subagent"),
+      model: external_exports.string().optional().describe('Model as "provider/model[#variant]" or loose words (see models)'),
+      isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files")
+    }
+  }, tool(async (a, extra) => {
+    if (a.resume) {
+      await checkResume(ops, a.resume, a.profile, a.isolation);
+      return started2(await ops.sendMessage({ task_id: a.resume, message: a.prompt, run_in_background: a.is_background }, extra));
+    }
+    return started2(await ops.agent({
+      ...mapAgentType(a.profile, a.isolation === "worktree"),
+      prompt: a.prompt,
+      description: a.title,
+      model: a.model,
+      run_in_background: a.is_background
+    }, extra));
+  }));
+  server2.registerTool("read_subagent", {
+    description: "Read an opencode subagent's status and report by agent_id. block: true waits until it finishes or the timeout; otherwise it returns the current status at once.",
+    inputSchema: {
+      agent_id: external_exports.string().describe("The agent_id from run_subagent"),
+      block: external_exports.boolean().optional().describe("Block until the subagent finishes or the timeout expires; default false"),
+      timeout: external_exports.number().positive().optional().describe(`Seconds to block (default ${DEFAULT_WAIT_S3}, max ${MAX_WAIT_S3})`)
+    }
+  }, tool(async (a, extra) => {
+    const seconds = a.block ? Math.min(a.timeout ?? DEFAULT_WAIT_S3, MAX_WAIT_S3) : NOW_S3;
+    const r = await ops.wait({ task_id: a.agent_id, timeout_seconds: seconds }, extra);
+    if (r.records.length !== 1) return { content: [{ type: "text", text: r.text }], isError: true };
+    const rec = r.records[0];
+    const note = r.notes[rec.id] && resumeNote(r.notes[rec.id], "run_subagent with resume");
+    return { content: [{ type: "text", text: `${note ? `${note}
+
+` : ""}${report(rec, "agent_id", HINT3)}` }] };
+  }));
+  registerAgentIdCompanions(server2, ops, "run_subagent");
+}
+var devin = { id: "devin", register: register6 };
 
 // src/shapes/gemini.ts
-function register4(server2, ops, cfg) {
+function register7(server2, ops, cfg) {
   server2.registerTool("invoke_agent", {
     description: `Run a subagent on an opencode model and return its result. By default it is read-only (${READER}): it reads, searches and answers. Set isolation: "worktree" to let it change files as ${EDITOR} in a new git worktree on its own branch; your working tree is never touched. A call that outlasts the foreground limit moves to the background and returns a task_id for wait.`,
     inputSchema: {
@@ -39082,11 +39284,11 @@ ${r.text}`;
   }));
   registerCompanions(server2, ops, cfg);
 }
-var gemini = { id: "gemini", register: register4 };
+var gemini = { id: "gemini", register: register7 };
 
 // src/shapes/generic.ts
 var result = (r) => ({ content: [{ type: "text", text: r.text }], isError: failed(r) ? true : void 0 });
-function register5(server2, ops, cfg) {
+function register8(server2, ops, cfg) {
   server2.registerTool("agent", {
     description: `Start a subagent on an opencode model to do a task and return its report. By default it is read-only (${READER}): it reads, searches and answers but cannot change files. To let it change files set isolation: "worktree": it then works as ${EDITOR} in a new git worktree on its own branch and the report lists the changed files; your working tree is never touched. Calls that take longer than the foreground limit move to the background and return a task_id for wait.`,
     inputSchema: {
@@ -39128,10 +39330,10 @@ function register5(server2, ops, cfg) {
     inputSchema: { filter: external_exports.string().optional().describe("Only models whose id or name contains every word of this") }
   }, tool(async (a) => (await ops.models(a)).text));
 }
-var generic = { id: "generic", register: register5 };
+var generic = { id: "generic", register: register8 };
 
 // src/shapes/index.ts
-var SHAPES = { generic, gemini, cline, codex, copilot };
+var SHAPES = { generic, gemini, cline, codex, copilot, cursor, augment, devin };
 
 // src/tools.ts
 function registerTools(server2, deps, shape = "generic") {
