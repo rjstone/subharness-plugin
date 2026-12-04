@@ -11,10 +11,18 @@ git).
   `npx -y subharness-mcp@<version>`, keeping the local bundle as the documented alternative.
   Template changes it needs (a `{version}` placeholder, a publish step) go into the template or
   `plugin-marketplace` first.
-- [ ] **Enable other harnesses**, each after a real install test, in the research order
-  (`docs/research/2026-12-03-harness-subagents.md`): Gemini CLI; Cursor and Antigravity; Codex
-  and Copilot CLI / VS Code; Kiro, Augment, Devin, Cline, Amp; Pi (needs a Pi extension, not
-  MCP); natively capable harnesses last. Re-check the research rows marked [U] for each.
+- [ ] **Enable other harnesses** (in progress, the maintainer, 2026-12-04), in the research order
+  (`docs/research/2026-12-03-harness-subagents.md`), re-checking the rows marked [U]. For each:
+  turn its generator output on, install the plugin in the real harness (diagnostic logs are
+  enough where there is no subscription), then add its native-shaped tools and detection strings.
+  1. Gemini CLI.
+  2. Cursor and Antigravity.
+  3. Codex, Copilot CLI and VS Code.
+  4. Kiro, Augment, Devin, Cline and Amp.
+  - **Pi: out of scope.** It needs a Pi-specific extension rather than MCP, and others already
+    ship such extensions.
+  - **Harnesses with capable native subagents** (Droid, Hermes, Kimi, Qwen, Kilo, opencode):
+    deferred indefinitely.
 - [ ] **Native-shaped tools per harness** (the maintainer, 2026-12-04): the MCP server shows tool
   names, parameters and descriptions shaped like the host harness's own subagent tools (Claude
   Code's `Agent`/`SendMessage`, Gemini CLI's, Codex's, ...), and the generic shape otherwise.
