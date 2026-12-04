@@ -15,6 +15,23 @@ default; editing happens in a separate git worktree that you review and merge yo
 The plugin adds the MCP server `subharness` (tools appear as `mcp__plugin_subharness_subharness__agent`
 and so on) and the skill `subharness:subharness`, which tells the model when and how to use them.
 
+### Cline and Amp (manual MCP setup, untested)
+
+Cline and Amp have no plugin form for subharness yet, so add its MCP server by hand. Clone this
+repo (`git clone https://github.com/rjstone/subharness-plugin`) and use the full path to its
+`mcp/dist/server.js`. The skill is not installed this way; the tools' own descriptions still
+explain how to use them.
+
+- **Cline CLI:** `cline mcp add subharness --yes -- node <repo>/mcp/dist/server.js`. Cline gives
+  an MCP call 60 seconds by default, so set `"timeout": 600` on the `subharness` entry in
+  `~/.cline/data/settings/cline_mcp_settings.json`. Cline's own subagents get no MCP tools, so
+  only the main agent can use subharness.
+- **Amp:** `amp mcp add subharness -- node <repo>/mcp/dist/server.js` (needs an Amp account).
+  Amp offers MCP tools through its tool search rather than as separate tools.
+
+Each server keeps its tasks in `$XDG_STATE_HOME/subharness` (else `~/.local/state/subharness`);
+set `SUBHARNESS_STATE_DIR` in the server's environment to change that.
+
 ## Requirements
 
 - Node 22.18 or later.

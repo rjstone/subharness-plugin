@@ -25,16 +25,29 @@ git).
     deferred indefinitely.
 - [ ] **Native-shaped tools per harness** (the maintainer, 2026-12-04): the MCP server shows tool
   names, parameters and descriptions shaped like the host harness's own subagent tools (Claude
-  Code's `Agent`/`SendMessage`, Gemini CLI's, Codex's, ...), and the generic shape otherwise.
-  Detecting the harness, first match wins:
-  1. An explicit `--client-type <claude|gemini|...>` argument or `SUBHARNESS_CLIENT_TYPE`, for
-     overrides and harnesses that are misdetected (the generator could write it per MCP file).
-  2. MCP's own `initialize` request: its `clientInfo.name` arrives before `tools/list`, so the
-     server can pick the schema per connection. Claude Code 2.1.336 sends `name: "claude-code"`
-     (checked 2026-12-04); record each harness's value as it is enabled.
-  3. Environment markers the harness sets for the server (Claude Code: `CLAUDECODE`,
-     `CLAUDE_PROJECT_DIR`).
+  Code's `Agent`/`SendMessage`, Gemini CLI's `invoke_agent`, Codex's `spawn_agent`, ...), and the
+  generic shape otherwise. The Phase A install tests and native schemas (2026-12-04) go into
+  `docs/research/` with the Phase B plan. Detecting the harness,
+  most reliable first (the maintainer: `clientInfo` can change without warning):
+  1. **Set by us:** `--client-type <claude|gemini|...>` or `SUBHARNESS_CLIENT_TYPE`, written by
+     the generator into each harness's own MCP file. Files shared by several harnesses
+     (`.mcp.json`: Claude, Cursor, Augment, Devin, Droid; `mcp.json`: Codex, Copilot, VS Code,
+     Kiro) can't name one harness, so those fall through to 2.
+  2. **Environment markers** the harness sets for the server (Claude Code `CLAUDECODE`, Gemini
+     `GEMINI_CLI`, Copilot `COPILOT_PLUGIN_ROOT`, Cline `CLINE_CONNECTOR_CLI_LAUNCH`, ...), or
+     which variables a shared file's values were expanded from.
+  3. **`clientInfo.name`**, exact match only (Augment sends `hermes-mcp-client`; `gemini mcp
+     list` sends `mcp-test-client`, which is not a session).
   `clientInfo` is self-reported: use it only to choose the shape, never for permissions.
+- [ ] **Cline plugin form.** Generate a `cline/index.js` entry exporting an `AgentPlugin` whose
+  `setup(api, ctx)` registers the MCP server, and a `package.json` `cline.plugins` key pointing
+  at it (without that key `cline plugin install` tries to load every `.js`/`.ts` file in the
+  repo). Skills would need `.cline/skills/` or `.claude/skills/`. Until then: manual
+  `cline mcp add` (README).
+- [ ] **Amp plugin form.** Generate one `amp/subharness.ts` (`export default function (amp)`,
+  `amp.registerTool` with `defer: false` so the tools aren't hidden behind tool search) that
+  proxies to the MCP server, served from a raw GitHub URL; Amp notarizes plugins server-side,
+  so testing needs an Amp account. Until then: manual `amp mcp add` (README).
 - [ ] **Host agent translation**: accept host agent definitions (`.claude/agents/*.md` first) as
   `subagent_type`, dropping metadata that doesn't apply and mapping `model` and `tools`.
 - [ ] **Direct edits of the host tree**, with a guarantee that a subagent never gets more power
