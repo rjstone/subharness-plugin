@@ -3,6 +3,8 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Config } from "../config.ts";
 import type { Ops } from "../ops.ts";
+import { cline } from "./cline.ts";
+import { gemini } from "./gemini.ts";
 import { generic } from "./generic.ts";
 
 export type ShapeId = "generic" | "gemini" | "codex" | "copilot" | "cursor" | "augment" | "devin" | "antigravity" | "cline";
@@ -13,4 +15,4 @@ export interface Shape {
 }
 
 // Shapes not written yet are missing; later tasks add them.
-export const SHAPES = { generic } as Record<ShapeId, Shape>;
+export const SHAPES = { generic, gemini, cline } as Record<ShapeId, Shape>;

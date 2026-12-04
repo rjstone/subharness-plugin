@@ -38814,9 +38814,109 @@ Agent types: ${READER} (read-only, the default), ${EDITOR} (edits; needs isolati
   };
 }
 
+// src/shapes/common.ts
+var READER_TYPES = /* @__PURE__ */ new Set([
+  "explore",
+  "subagent_explore",
+  "research",
+  "codebase_investigator",
+  "generalist",
+  "general-purpose",
+  "subagent_general",
+  READER
+]);
+function mapAgentType(name, editing) {
+  if (name === EDITOR || editing && (name === void 0 || READER_TYPES.has(name))) return { subagent_type: EDITOR, isolation: "worktree" };
+  if (name === void 0 || READER_TYPES.has(name)) return { subagent_type: READER };
+  return { subagent_type: name };
+}
+function firstWords(prompt) {
+  const w = prompt.trim().split(/\s+/).filter(Boolean).slice(0, 5).join(" ");
+  return w || "subagent task";
+}
+function registerCompanions(server2, ops, cfg, names = {}) {
+  server2.registerTool(names.wait ?? "wait", {
+    description: `Wait for one or more opencode subagent tasks and return their reports. Waits at most ${cfg.foregroundSeconds} s; a task still running then shows status running: call wait again.`,
+    inputSchema: {
+      task_id: external_exports.union([external_exports.string(), external_exports.array(external_exports.string()).min(1)]).describe("A task_id or a list of them"),
+      timeout_seconds: external_exports.number().positive().optional().describe(`At most ${cfg.foregroundSeconds}`)
+    }
+  }, tool(async (a, extra) => (await ops.wait(a, extra)).text));
+  server2.registerTool(names.stop ?? "stop", {
+    description: "Stop a running or queued opencode subagent task. Returns what it had written so far.",
+    inputSchema: { task_id: external_exports.string().describe("The task_id to stop") }
+  }, tool(async (a) => (await ops.stop(a)).text));
+  server2.registerTool(names.list ?? "list", {
+    description: "List opencode subagent tasks (newest first, with status and worktree) and the two agent types the spawn tool can use.",
+    inputSchema: {}
+  }, tool(async () => (await ops.list()).text));
+  server2.registerTool(names.models ?? "models", {
+    description: "List the models opencode can use, as provider/model ids for the model argument of the spawn tool.",
+    inputSchema: { filter: external_exports.string().optional().describe("Only models whose id or name contains every word of this") }
+  }, tool(async (a) => (await ops.models(a)).text));
+}
+
+// src/shapes/cline.ts
+function register(server2, ops, cfg) {
+  server2.registerTool("spawn_agent", {
+    description: `Run a subagent on an opencode model with its own system prompt and task, and return its report. It is read-only (${READER}) unless isolation: "worktree" is set: it then works as ${EDITOR} in a new git worktree on its own branch. A call that outlasts the foreground limit moves to the background and returns a task_id for wait.`,
+    inputSchema: {
+      systemPrompt: external_exports.string().describe("The subagent's role and rules"),
+      task: external_exports.string().min(1).describe("The full task: the subagent sees nothing of this conversation"),
+      model: external_exports.string().optional().describe('Model as "provider/model[#variant]" or loose words (see models)'),
+      isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files"),
+      run_in_background: external_exports.boolean().optional().describe("Return a task_id at once instead of waiting")
+    }
+  }, tool(async (a, extra) => {
+    const r = await ops.agent({
+      ...mapAgentType(void 0, a.isolation === "worktree"),
+      prompt: `${a.systemPrompt}
+
+${a.task}`,
+      description: firstWords(a.task),
+      model: a.model,
+      run_in_background: a.run_in_background
+    }, extra);
+    return { content: [{ type: "text", text: r.text }], isError: failed(r) ? true : void 0 };
+  }));
+  registerCompanions(server2, ops, cfg);
+}
+var cline = { id: "cline", register };
+
+// src/shapes/gemini.ts
+function register2(server2, ops, cfg) {
+  server2.registerTool("invoke_agent", {
+    description: `Run a subagent on an opencode model and return its result. By default it is read-only (${READER}): it reads, searches and answers. Set isolation: "worktree" to let it change files as ${EDITOR} in a new git worktree on its own branch; your working tree is never touched. A call that outlasts the foreground limit moves to the background and returns a task_id for wait.`,
+    inputSchema: {
+      agent_name: external_exports.string().min(1).describe("The agent to run, e.g. codebase_investigator or generalist"),
+      prompt: external_exports.string().min(1).describe("The full task: the subagent sees nothing of this conversation"),
+      model: external_exports.string().optional().describe('Model as "provider/model[#variant]" or loose words (see models)'),
+      isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files"),
+      run_in_background: external_exports.boolean().optional().describe("Return a task_id at once instead of waiting")
+    }
+  }, tool(async (a, extra) => {
+    const r = await ops.agent({
+      ...mapAgentType(a.agent_name, a.isolation === "worktree"),
+      prompt: a.prompt,
+      description: firstWords(a.prompt),
+      model: a.model,
+      run_in_background: a.run_in_background
+    }, extra);
+    const isError = failed(r) ? true : void 0;
+    if (r.background || r.records.length !== 1) return { content: [{ type: "text", text: r.text }], isError };
+    const text = `Subagent '${a.agent_name}' finished.
+Termination Reason: ${r.records[0].status}
+Result:
+${r.text}`;
+    return { content: [{ type: "text", text }], isError };
+  }));
+  registerCompanions(server2, ops, cfg);
+}
+var gemini = { id: "gemini", register: register2 };
+
 // src/shapes/generic.ts
 var result = (r) => ({ content: [{ type: "text", text: r.text }], isError: failed(r) ? true : void 0 });
-function register(server2, ops, cfg) {
+function register3(server2, ops, cfg) {
   server2.registerTool("agent", {
     description: `Start a subagent on an opencode model to do a task and return its report. By default it is read-only (${READER}): it reads, searches and answers but cannot change files. To let it change files set isolation: "worktree": it then works as ${EDITOR} in a new git worktree on its own branch and the report lists the changed files; your working tree is never touched. Calls that take longer than the foreground limit move to the background and return a task_id for wait.`,
     inputSchema: {
@@ -38858,10 +38958,10 @@ function register(server2, ops, cfg) {
     inputSchema: { filter: external_exports.string().optional().describe("Only models whose id or name contains every word of this") }
   }, tool(async (a) => (await ops.models(a)).text));
 }
-var generic = { id: "generic", register };
+var generic = { id: "generic", register: register3 };
 
 // src/shapes/index.ts
-var SHAPES = { generic };
+var SHAPES = { generic, gemini, cline };
 
 // src/tools.ts
 function registerTools(server2, deps, shape = "generic") {
