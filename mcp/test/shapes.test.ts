@@ -153,3 +153,131 @@ test("gemini's description is the first five words of the prompt", async () => {
   assert.match(r.listText, /one two three four five(?! six)/);
   assert.doesNotMatch(r.listText, /six/);
 });
+
+async function codexSession(env: Record<string, string> = {}, seed?: (stateDir: string) => void, gitProject = false) {
+  const root = mkdtempSync(join(tmpdir(), "subharness-codex-"));
+  const project = join(root, "project");
+  mkdirSync(project);
+  if (gitProject) {
+    const git = (...a: string[]) => execFileSync("git", ["-C", project, ...a], { stdio: "pipe" });
+    git("init", "-q");
+    writeFileSync(join(project, "a.txt"), "a\n");
+    git("add", ".");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
+  }
+  const stateDir = join(root, "state");
+  seed?.(stateDir);
+  const cfg = loadConfig({ SUBHARNESS_STATE_DIR: stateDir, ...env });
+  const backend = new FakeBackend();
+  const server = new McpServer({ name: "subharness", version: "0.0.0" }, { capabilities: { tools: {} } });
+  registerTools(server, {
+    cfg, backend, registry: TaskRegistry.load(join(stateDir, "tasks.json")), limiter: new Limiter(1), processCwd: project,
+  }, "codex");
+  const client = new Client({ name: "test", version: "0.0.0" });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(a), client.connect(b)]);
+  return {
+    backend, stateDir, project,
+    async call(name: string, args: Record<string, unknown> = {}) {
+      const r = (await client.callTool({ name, arguments: args })) as { content: { text: string }[]; isError?: boolean };
+      return { text: r.content.map((c) => c.text).join("\n"), isError: r.isError === true };
+    },
+    async close() {
+      await client.close();
+      await server.close();
+      rmSync(root, { recursive: true, force: true });
+    },
+  };
+}
+
+test("codex lists its five tools and models", async () => {
+  assert.deepEqual((await listShape("codex")).map((t) => t.name), ["spawn_agent", "send_input", "wait_agent", "close_agent", "list_agents", "models"]);
+});
+
+test("codex spawn_agent returns JSON with the task id and runs in the background", async () => {
+  const t = await codexSession();
+  try {
+    const r = await t.call("spawn_agent", { message: "one two three four five six seven" });
+    assert.equal(r.isError, false, r.text);
+    const j = JSON.parse(r.text);
+    assert.equal(j.nickname, "one two three four five");
+    const l = await t.call("list_agents");
+    assert.ok(l.text.includes(j.agent_id), l.text);
+    assert.equal(t.backend.prompts[0].agent, "subharness-reader");
+  } finally {
+    await t.close();
+  }
+});
+
+test("codex wait_agent reports each status, timed_out while one still runs, then the report", async () => {
+  const t = await codexSession();
+  try {
+    const a = JSON.parse((await t.call("spawn_agent", { message: "fast task" })).text).agent_id;
+    await t.call("wait_agent", { targets: [a], timeout_ms: 5000 });
+    t.backend.stepEveryMs = 20; // the next task never finishes on its own
+    const b = JSON.parse((await t.call("spawn_agent", { message: "endless task" })).text).agent_id;
+    const r = await t.call("wait_agent", { targets: [a, b], timeout_ms: 300 });
+    assert.equal(r.isError, false, r.text);
+    const first = r.text.split("\n")[0];
+    assert.deepEqual(JSON.parse(first), { status: { [a]: "completed", [b]: "running" }, timed_out: true });
+    assert.match(r.text, /the report/);
+    const done = await t.call("wait_agent", { targets: [a], timeout_ms: 300 });
+    assert.deepEqual(JSON.parse(done.text.split("\n")[0]), { status: { [a]: "completed" }, timed_out: false });
+    const c = await t.call("close_agent", { target: b });
+    assert.equal(c.isError, false, c.text);
+    assert.match(c.text, /status: (interrupted|stopped|cancelled|failed|completed)/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("codex send_input and close_agent keep today's ownership errors for another window's task", async () => {
+  const t = await codexSession({}, (stateDir) => {
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(join(stateDir, "tasks.json"), JSON.stringify({ tasks: [{
+      id: "ses_other", description: "elsewhere", agent: "subharness-reader", cwd: tmpdir(), mode: "read", status: "running",
+      createdAt: Date.now() - 1000, counters: { steps: 1, edits: 0, compactions: 0, nudges: 0 }, owner: process.ppid, updatedAt: Date.now() - 1000,
+    }] }));
+  });
+  try {
+    const s = await t.call("send_input", { target: "ses_other", message: "carry on" });
+    assert.equal(s.isError, true, s.text);
+    assert.match(s.text, /another Claude Code window/);
+    const c = await t.call("close_agent", { target: "ses_other" });
+    assert.equal(c.isError, true, c.text);
+    assert.match(c.text, /another Claude Code window/);
+    assert.equal(t.backend.prompts.length, 0);
+  } finally {
+    await t.close();
+  }
+});
+
+test("codex send_input resumes a finished task in the background", async () => {
+  const t = await codexSession();
+  try {
+    const a = JSON.parse((await t.call("spawn_agent", { message: "first task" })).text).agent_id;
+    await t.call("wait_agent", { targets: [a], timeout_ms: 5000 });
+    const s = await t.call("send_input", { target: a, message: "and more" });
+    assert.equal(s.isError, false, s.text);
+    assert.deepEqual(JSON.parse(s.text), { agent_id: a });
+    assert.equal(t.backend.prompts.at(-1)!.text, "and more");
+  } finally {
+    await t.close();
+  }
+});
+
+test("codex spawn_agent with isolation worktree runs the editor in a worktree", async () => {
+  const t = await codexSession({}, undefined, true);
+  try {
+    const r = await t.call("spawn_agent", { message: "edit it", agent_type: "explore", isolation: "worktree" });
+    assert.equal(r.isError, false, r.text);
+    const id = JSON.parse(r.text).agent_id;
+    await t.call("wait_agent", { targets: [id], timeout_ms: 5000 });
+    assert.equal(t.backend.prompts[0].agent, "subharness-editor");
+    const wt = t.backend.sessions[0].cwd;
+    assert.ok(wt.startsWith(join(t.stateDir, "worktrees")), wt);
+    assert.ok(!wt.startsWith(t.project));
+  } finally {
+    await t.close();
+  }
+});

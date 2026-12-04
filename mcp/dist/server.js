@@ -4681,7 +4681,7 @@ var require_core = __commonJS({
       errorsText(errors = this.errors, { separator = ", ", dataVar = "data" } = {}) {
         if (!errors || errors.length === 0)
           return "No errors";
-        return errors.map((e) => `${dataVar}${e.instancePath} ${e.message}`).reduce((text, msg) => text + separator + msg);
+        return errors.map((e) => `${dataVar}${e.instancePath} ${e.message}`).reduce((text2, msg) => text2 + separator + msg);
       }
       $dataMetaSchema(metaSchema, keywordsJsonPointers) {
         const rules = this.RULES.all;
@@ -20242,8 +20242,8 @@ function ko_default() {
 }
 
 // node_modules/zod/v4/locales/lt.js
-var capitalizeFirstCharacter = (text) => {
-  return text.charAt(0).toUpperCase() + text.slice(1);
+var capitalizeFirstCharacter = (text2) => {
+  return text2.charAt(0).toUpperCase() + text2.slice(1);
 };
 function getUnitTypeFromNumber(number4) {
   const abs = Math.abs(number4);
@@ -37394,7 +37394,7 @@ var OpencodeBackend = class {
     );
     const signal = AbortSignal.timeout(ms);
     let r;
-    let text;
+    let text2;
     try {
       r = await fetch(this.url + path, {
         method,
@@ -37407,13 +37407,13 @@ var OpencodeBackend = class {
       throw new BackendUnavailable(`opencode at ${this.url} did not answer ${method} ${path}: ${e.message}`);
     }
     try {
-      text = await r.text();
+      text2 = await r.text();
     } catch (e) {
       if (signal.aborted) throw timedOut();
       throw new BackendUnavailable(`opencode at ${this.url} broke off its answer to ${method} ${path}: ${e.message}`);
     }
-    if (!r.ok) throw new Error(`opencode ${method} ${path} -> HTTP ${r.status}: ${text.slice(0, 300)}`);
-    return text ? JSON.parse(text) : void 0;
+    if (!r.ok) throw new Error(`opencode ${method} ${path} -> HTTP ${r.status}: ${text2.slice(0, 300)}`);
+    return text2 ? JSON.parse(text2) : void 0;
   }
   loc(dir) {
     return `location[directory]=${encodeURIComponent(dir)}`;
@@ -37556,8 +37556,8 @@ var OpencodeBackend = class {
     const r = await this.api("GET", `/api/session/${id}/message`);
     for (const m of r.data ?? []) {
       if (m.type !== "assistant") continue;
-      const text = (m.content ?? []).filter((c) => c.type === "text" && c.text).map((c) => c.text).join("");
-      if (text) return text;
+      const text2 = (m.content ?? []).filter((c) => c.type === "text" && c.text).map((c) => c.text).join("");
+      if (text2) return text2;
     }
     return "";
   }
@@ -38055,15 +38055,15 @@ function checkInterruptedWorktrees(registry2, now = Date.now) {
   }
   return failed2;
 }
-function truncate(text, max) {
-  if (max <= 0 || text.length <= max) return text;
-  return `${text.slice(0, max)}
-[truncated: ${text.length - max} more characters]`;
+function truncate(text2, max) {
+  if (max <= 0 || text2.length <= max) return text2;
+  return `${text2.slice(0, max)}
+[truncated: ${text2.length - max} more characters]`;
 }
 function message(e) {
   return e instanceof Error ? e.message : String(e);
 }
-async function runTask(deps, rec, text, signal) {
+async function runTask(deps, rec, text2, signal) {
   const { cfg, backend, registry: registry2 } = deps;
   const now = deps.now ?? Date.now;
   const tickMs = deps.tickMs ?? 1e3;
@@ -38118,7 +38118,7 @@ async function runTask(deps, rec, text, signal) {
   const interval = setInterval(() => wake("tick"), tickMs);
   interval.unref();
   try {
-    await backend.prompt(rec.id, { text, agent: rec.agent, model: rec.model });
+    await backend.prompt(rec.id, { text: text2, agent: rec.agent, model: rec.model });
     while (!outcome) {
       const r = await Promise.race([next, tick, aborted2]);
       if (r === "abort") {
@@ -38177,13 +38177,13 @@ async function runTask(deps, rec, text, signal) {
     ac.abort();
   }
   sync();
-  let report = "";
+  let report2 = "";
   try {
-    report = await backend.lastReply(rec.id);
+    report2 = await backend.lastReply(rec.id);
   } catch (e) {
     if (outcome.status === "completed") outcome = { status: "failed", error: `could not read the reply: ${message(e)}` };
   }
-  report = truncate(report, cfg.maxOutputChars);
+  report2 = truncate(report2, cfg.maxOutputChars);
   if (rec.mode === "edit" && rec.worktree?.dotGit) {
     try {
       if (restoreDotGit({ path: rec.worktree.path, dotGit: rec.worktree.dotGit })) {
@@ -38198,19 +38198,19 @@ async function runTask(deps, rec, text, signal) {
       const { path, gitDir } = rec.worktree;
       if (!gitDir) throw new Error("this task's record has no stored git dir, and the worktree's own .git is not trusted");
       const files = await changedFiles({ path, gitDir });
-      report += files.length ? `
+      report2 += files.length ? `
 
 Changed files in ${rec.worktree.path} (branch ${rec.worktree.branch}):
 ${files.map((f) => `- ${f}`).join("\n")}` : `
 
 No files changed in ${rec.worktree.path}.`;
     } catch (e) {
-      report += `
+      report2 += `
 
 Could not list changed files: ${message(e)}`;
     }
   }
-  rec.result = report;
+  rec.result = report2;
   return finish(outcome.status, outcome.error);
 }
 
@@ -38400,6 +38400,12 @@ function finalReport(rec, idLabel = "task_id") {
   parts.push(statusLine(rec, idLabel));
   return parts.join("\n\n");
 }
+function report(rec, idLabel = "task_id", waitHint = WAIT_HINT) {
+  if (rec.status === "running" || rec.status === "queued") return `Moved to the background; ${waitHint}.
+
+${statusLine(rec, idLabel)}`;
+  return finalReport(rec, idLabel);
+}
 function pathForms(p) {
   const abs = resolve3(p);
   let head = abs;
@@ -38474,7 +38480,7 @@ function createOps(server2, deps) {
       if (progress) clearInterval(progress);
     }
   };
-  const opResult = (text, records, background = false) => ({ text, records, background });
+  const opResult = (text2, records, background = false) => ({ text: text2, records, background });
   const foreground = async (rec, promise2, background, extra, warning) => {
     const w = warning ? `${warning}
 
@@ -38883,8 +38889,75 @@ ${a.task}`,
 }
 var cline = { id: "cline", register };
 
-// src/shapes/gemini.ts
+// src/shapes/codex.ts
+var DEFAULT_WAIT_MS = 3e4;
+function text(t, isError) {
+  return { content: [{ type: "text", text: t }], isError: isError ? true : void 0 };
+}
 function register2(server2, ops, cfg) {
+  server2.registerTool("spawn_agent", {
+    description: `Start a subagent on an opencode model in the background and return its agent_id. It is read-only (${READER}) unless isolation: "worktree" is set: it then works as ${EDITOR} in a new git worktree on its own branch. Follow it with wait_agent.`,
+    inputSchema: {
+      message: external_exports.string().min(1).describe("The full task: the subagent sees nothing of this conversation"),
+      agent_type: external_exports.string().optional().describe("explore or default (read-only); subharness-editor edits"),
+      model: external_exports.string().optional().describe('Model as "provider/model[#variant]" or loose words (see models)'),
+      isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files")
+    }
+  }, tool(async (a, extra) => {
+    const r = await ops.agent({
+      ...mapAgentType(a.agent_type, a.isolation === "worktree"),
+      prompt: a.message,
+      description: firstWords(a.message),
+      model: a.model,
+      run_in_background: true
+    }, extra);
+    if (failed(r) || r.records.length !== 1) return text(r.text, true);
+    return text(JSON.stringify({ agent_id: r.records[0].id, nickname: r.records[0].description }));
+  }));
+  server2.registerTool("send_input", {
+    description: "Send a follow-up message to a finished opencode subagent and run it again in the background. Follow it with wait_agent.",
+    inputSchema: {
+      target: external_exports.string().describe("The agent_id"),
+      message: external_exports.string().min(1).describe("The follow-up message")
+    }
+  }, tool(async (a, extra) => {
+    const r = await ops.sendMessage({ task_id: a.target, message: a.message, run_in_background: true }, extra);
+    if (failed(r)) return text(r.text, true);
+    return text(JSON.stringify({ agent_id: r.records[0]?.id ?? a.target }));
+  }));
+  server2.registerTool("wait_agent", {
+    description: `Wait for opencode subagents and return their status and the reports of those that finished. Waits at most ${cfg.foregroundSeconds} s; timed_out true means one is still running: call again.`,
+    inputSchema: {
+      targets: external_exports.array(external_exports.string()).min(1).describe("The agent_ids to wait for"),
+      timeout_ms: external_exports.number().positive().optional().describe(`Default ${DEFAULT_WAIT_MS}`)
+    }
+  }, tool(async (a, extra) => {
+    const r = await ops.wait({ task_id: a.targets, timeout_seconds: (a.timeout_ms ?? DEFAULT_WAIT_MS) / 1e3 }, extra);
+    if (failed(r)) return text(r.text, true);
+    const status = {};
+    for (const rec of r.records) status[rec.id] = rec.status;
+    const timedOut = r.records.some((rec) => rec.status === "running" || rec.status === "queued");
+    const reports = r.records.filter((rec) => rec.status !== "running" && rec.status !== "queued").map((rec) => `${rec.description}
+${report(rec, "agent_id")}`);
+    return text([JSON.stringify({ status, timed_out: timedOut }), ...reports].join("\n\n"));
+  }));
+  server2.registerTool("close_agent", {
+    description: "Stop a running or queued opencode subagent. Returns what it had written so far.",
+    inputSchema: { target: external_exports.string().describe("The agent_id to stop") }
+  }, tool(async (a) => (await ops.stop({ task_id: a.target })).text));
+  server2.registerTool("list_agents", {
+    description: "List opencode subagents (newest first, with status and worktree) and the two agent types spawn_agent can use.",
+    inputSchema: {}
+  }, tool(async () => (await ops.list()).text));
+  server2.registerTool("models", {
+    description: "List the models opencode can use, as provider/model ids for the model argument of spawn_agent.",
+    inputSchema: { filter: external_exports.string().optional().describe("Only models whose id or name contains every word of this") }
+  }, tool(async (a) => (await ops.models(a)).text));
+}
+var codex = { id: "codex", register: register2 };
+
+// src/shapes/gemini.ts
+function register3(server2, ops, cfg) {
   server2.registerTool("invoke_agent", {
     description: `Run a subagent on an opencode model and return its result. By default it is read-only (${READER}): it reads, searches and answers. Set isolation: "worktree" to let it change files as ${EDITOR} in a new git worktree on its own branch; your working tree is never touched. A call that outlasts the foreground limit moves to the background and returns a task_id for wait.`,
     inputSchema: {
@@ -38904,19 +38977,19 @@ function register2(server2, ops, cfg) {
     }, extra);
     const isError = failed(r) ? true : void 0;
     if (r.background || r.records.length !== 1) return { content: [{ type: "text", text: r.text }], isError };
-    const text = `Subagent '${a.agent_name}' finished.
+    const text2 = `Subagent '${a.agent_name}' finished.
 Termination Reason: ${r.records[0].status}
 Result:
 ${r.text}`;
-    return { content: [{ type: "text", text }], isError };
+    return { content: [{ type: "text", text: text2 }], isError };
   }));
   registerCompanions(server2, ops, cfg);
 }
-var gemini = { id: "gemini", register: register2 };
+var gemini = { id: "gemini", register: register3 };
 
 // src/shapes/generic.ts
 var result = (r) => ({ content: [{ type: "text", text: r.text }], isError: failed(r) ? true : void 0 });
-function register3(server2, ops, cfg) {
+function register4(server2, ops, cfg) {
   server2.registerTool("agent", {
     description: `Start a subagent on an opencode model to do a task and return its report. By default it is read-only (${READER}): it reads, searches and answers but cannot change files. To let it change files set isolation: "worktree": it then works as ${EDITOR} in a new git worktree on its own branch and the report lists the changed files; your working tree is never touched. Calls that take longer than the foreground limit move to the background and return a task_id for wait.`,
     inputSchema: {
@@ -38958,10 +39031,10 @@ function register3(server2, ops, cfg) {
     inputSchema: { filter: external_exports.string().optional().describe("Only models whose id or name contains every word of this") }
   }, tool(async (a) => (await ops.models(a)).text));
 }
-var generic = { id: "generic", register: register3 };
+var generic = { id: "generic", register: register4 };
 
 // src/shapes/index.ts
-var SHAPES = { generic, gemini, cline };
+var SHAPES = { generic, gemini, cline, codex };
 
 // src/tools.ts
 function registerTools(server2, deps, shape = "generic") {
