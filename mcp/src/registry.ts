@@ -134,15 +134,35 @@ export class TaskRegistry {
       for (const t of this.#tasks.values()) {
         if (t.status !== "running" && t.status !== "queued") continue;
         if (t.owner !== undefined && t.owner !== this.#pid && this.#isAlive(t.owner)) continue;
-        t.status = "interrupted";
-        t.finishedAt = now;
-        t.owner = this.#pid;
-        t.updatedAt = Math.max(now, (t.updatedAt ?? 0) + 1);
+        this.#interrupt(t, now);
         ids.push(t.id);
       }
       return ids.length > 0;
     });
     return ids;
+  }
+
+  /**
+   * While running: marks one running or queued task interrupted, as markRunningInterrupted does at startup, when
+   * another process owned it and has exited (or no owner was recorded). Returns whether it did.
+   */
+  markOrphanInterrupted(id: string): boolean {
+    let done = false;
+    this.#transact(() => {
+      const t = this.#tasks.get(id);
+      if (!t || (t.status !== "running" && t.status !== "queued")) return false;
+      if (t.owner === this.#pid || (t.owner !== undefined && this.#isAlive(t.owner))) return false;
+      this.#interrupt(t, this.#now());
+      done = true;
+    });
+    return done;
+  }
+
+  #interrupt(t: TaskRecord, now: number): void {
+    t.status = "interrupted";
+    t.finishedAt = now;
+    t.owner = this.#pid;
+    t.updatedAt = Math.max(now, (t.updatedAt ?? 0) + 1);
   }
 
   prune(maxAgeMs: number = DEFAULT_MAX_AGE_MS): number {

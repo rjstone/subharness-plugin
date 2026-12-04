@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -398,6 +398,37 @@ test("an expired editing session is refused whether the state dir or the session
     }
   } finally {
     rmSync(outer, { recursive: true, force: true });
+  }
+});
+
+test("wait stops following a task whose window's server has died and reports it interrupted, as a restart would", async () => {
+  const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+  const t = await setup({}, (stateDir) => {
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(join(stateDir, "tasks.json"), JSON.stringify({ tasks: [{
+      id: "ses_gone", description: "elsewhere", agent: "subharness-reader", cwd: tmpdir(), mode: "read", status: "running",
+      createdAt: Date.now() - 1000, counters: { steps: 1, edits: 0, compactions: 0, nudges: 0 }, owner: child.pid, updatedAt: Date.now() - 1000,
+    }] }));
+  });
+  try {
+    const started = Date.now();
+    const pending = t.call("wait", { task_id: "ses_gone", timeout_seconds: 20 });
+    await sleep(300);
+    const exited = new Promise((r) => child.once("exit", r));
+    child.kill("SIGKILL");
+    await exited;
+    const w = await pending;
+    assert.ok(Date.now() - started < 5000, "wait kept polling a dead window's task");
+    assert.match(w.text, /status: interrupted/);
+    assert.match(w.text, /no longer running/);
+    const disk = JSON.parse(readFileSync(join(t.stateDir, "tasks.json"), "utf8")).tasks;
+    const rec = disk.find((x: { id: string }) => x.id === "ses_gone");
+    assert.equal(rec.status, "interrupted");
+    assert.equal(rec.owner, process.pid);
+    assert.equal(typeof rec.finishedAt, "number");
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    await t.close();
   }
 });
 

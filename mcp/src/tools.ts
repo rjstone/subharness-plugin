@@ -13,7 +13,7 @@ import { resolveModel } from "./models.ts";
 import { BackendUnavailable } from "./opencode.ts";
 import { broadDirProblem, resolveProjectDir } from "./project.ts";
 import type { TaskRecord, TaskRegistry } from "./registry.ts";
-import { runTask } from "./runner.ts";
+import { checkInterruptedWorktrees, runTask } from "./runner.ts";
 import { createWorktree, isGitWorkTree, outwardSymlinks, projectOutwardSymlinks, removeWorktree } from "./worktree.ts";
 import type { Worktree } from "./worktree.ts";
 
@@ -442,8 +442,19 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
     }
     const seconds = Math.min(args.timeout_seconds ?? cfg.foregroundSeconds, cfg.foregroundSeconds);
     const pending: Promise<unknown>[] = ids.map((id) => running.get(id)?.promise).filter((p): p is Promise<TaskRecord> => p !== undefined);
-    // A task another window's server runs: follow it through the shared task list.
-    const active = (id: string) => { const st = registry.get(id)?.status; return st === "running" || st === "queued"; };
+    // A task another window's server runs: follow it through the shared task list. If that server has exited, the
+    // task is marked interrupted as a restart would (its run state is unknown) and no longer followed.
+    const gone = new Map<string, number | undefined>();
+    const active = (id: string) => {
+      const rec = registry.get(id);
+      if (rec?.status !== "running" && rec?.status !== "queued") return false;
+      if (running.has(id)) return true;
+      const owner = rec.owner;
+      if (!registry.markOrphanInterrupted(id)) return true;
+      gone.set(id, owner);
+      checkInterruptedWorktrees(registry); // as at startup: an editing run cut short skipped its .git check
+      return false;
+    };
     const timers: NodeJS.Timeout[] = [];
     for (const id of ids) {
       if (running.has(id) || !active(id)) continue;
@@ -460,6 +471,10 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
     const out = ids.map((id) => {
       const rec = registry.get(id)!;
       const body = rec.status === "running" || rec.status === "queued" ? statusLine(rec) : report(rec);
+      if (gone.has(id)) {
+        notes.set(id, `The subharness server that ran this task (process ${gone.get(id) ?? "unknown"}) is no longer running, so it was ` +
+          "marked interrupted, as a restart would mark it; its run state is unknown. send_message resumes it.");
+      }
       return notes.has(id) ? `${notes.get(id)}\n\n${body}` : body;
     });
     return text(out.join("\n\n---\n\n"));

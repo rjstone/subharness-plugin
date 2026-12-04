@@ -37574,15 +37574,33 @@ var TaskRegistry = class _TaskRegistry {
       for (const t of this.#tasks.values()) {
         if (t.status !== "running" && t.status !== "queued") continue;
         if (t.owner !== void 0 && t.owner !== this.#pid && this.#isAlive(t.owner)) continue;
-        t.status = "interrupted";
-        t.finishedAt = now;
-        t.owner = this.#pid;
-        t.updatedAt = Math.max(now, (t.updatedAt ?? 0) + 1);
+        this.#interrupt(t, now);
         ids.push(t.id);
       }
       return ids.length > 0;
     });
     return ids;
+  }
+  /**
+   * While running: marks one running or queued task interrupted, as markRunningInterrupted does at startup, when
+   * another process owned it and has exited (or no owner was recorded). Returns whether it did.
+   */
+  markOrphanInterrupted(id) {
+    let done = false;
+    this.#transact(() => {
+      const t = this.#tasks.get(id);
+      if (!t || t.status !== "running" && t.status !== "queued") return false;
+      if (t.owner === this.#pid || t.owner !== void 0 && this.#isAlive(t.owner)) return false;
+      this.#interrupt(t, this.#now());
+      done = true;
+    });
+    return done;
+  }
+  #interrupt(t, now) {
+    t.status = "interrupted";
+    t.finishedAt = now;
+    t.owner = this.#pid;
+    t.updatedAt = Math.max(now, (t.updatedAt ?? 0) + 1);
   }
   prune(maxAgeMs = DEFAULT_MAX_AGE_MS) {
     let n = 0;
@@ -38526,9 +38544,16 @@ ${statusLine(rec)}`);
     }
     const seconds = Math.min(args.timeout_seconds ?? cfg.foregroundSeconds, cfg.foregroundSeconds);
     const pending = ids.map((id) => running.get(id)?.promise).filter((p) => p !== void 0);
+    const gone = /* @__PURE__ */ new Map();
     const active = (id) => {
-      const st = registry2.get(id)?.status;
-      return st === "running" || st === "queued";
+      const rec = registry2.get(id);
+      if (rec?.status !== "running" && rec?.status !== "queued") return false;
+      if (running.has(id)) return true;
+      const owner = rec.owner;
+      if (!registry2.markOrphanInterrupted(id)) return true;
+      gone.set(id, owner);
+      checkInterruptedWorktrees(registry2);
+      return false;
     };
     const timers = [];
     for (const id of ids) {
@@ -38551,6 +38576,9 @@ ${statusLine(rec)}`);
     const out = ids.map((id) => {
       const rec = registry2.get(id);
       const body = rec.status === "running" || rec.status === "queued" ? statusLine(rec) : report(rec);
+      if (gone.has(id)) {
+        notes.set(id, `The subharness server that ran this task (process ${gone.get(id) ?? "unknown"}) is no longer running, so it was marked interrupted, as a restart would mark it; its run state is unknown. send_message resumes it.`);
+      }
       return notes.has(id) ? `${notes.get(id)}
 
 ${body}` : body;
