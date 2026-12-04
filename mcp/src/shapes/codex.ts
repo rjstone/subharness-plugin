@@ -4,7 +4,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Config } from "../config.ts";
 import { EDITOR, READER, failed, report, tool } from "../ops.ts";
 import type { Ops, ToolResult } from "../ops.ts";
-import { firstWords, mapAgentType } from "./common.ts";
+import { firstWords, mapAgentType, resumeNote } from "./common.ts";
 import type { Shape } from "./index.ts";
 
 const DEFAULT_WAIT_MS = 30_000;
@@ -63,7 +63,7 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
     const reports = r.records
       .filter((rec) => rec.status !== "running" && rec.status !== "queued")
       .map((rec) => {
-        const note = r.notes[rec.id]?.replace("A follow-up message resumes it.", "send_input resumes it.");
+        const note = r.notes[rec.id] && resumeNote(r.notes[rec.id], "send_input");
         return `${rec.description}\n${note ? `${note}\n\n` : ""}${report(rec, "agent_id")}`;
       });
     return text([JSON.stringify({ status, timed_out: timedOut }), ...reports].join("\n\n"));

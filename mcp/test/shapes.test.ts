@@ -154,7 +154,7 @@ test("gemini's description is the first five words of the prompt", async () => {
   assert.doesNotMatch(r.listText, /six/);
 });
 
-async function codexSession(env: Record<string, string> = {}, seed?: (stateDir: string) => void, gitProject = false) {
+async function codexSession(env: Record<string, string> = {}, seed?: (stateDir: string) => void, gitProject = false, shape: ShapeId = "codex") {
   const root = mkdtempSync(join(tmpdir(), "subharness-codex-"));
   const project = join(root, "project");
   mkdirSync(project);
@@ -172,7 +172,7 @@ async function codexSession(env: Record<string, string> = {}, seed?: (stateDir: 
   const server = new McpServer({ name: "subharness", version: "0.0.0" }, { capabilities: { tools: {} } });
   registerTools(server, {
     cfg, backend, registry: TaskRegistry.load(join(stateDir, "tasks.json")), limiter: new Limiter(1), processCwd: project,
-  }, "codex");
+  }, shape);
   const client = new Client({ name: "test", version: "0.0.0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -301,6 +301,142 @@ test("codex wait_agent keeps the adoption and interruption notes", async () => {
     const a = await t.call("wait_agent", { targets: ["ses_old1"], timeout_ms: 1000 });
     assert.equal(a.isError, false, a.text);
     assert.match(a.text, /run state is unknown/);
+  } finally {
+    await t.close();
+  }
+});
+
+const copilotSession = (env: Record<string, string> = {}, seed?: (stateDir: string) => void, gitProject = false) =>
+  codexSession(env, seed, gitProject, "copilot");
+
+test("copilot lists task, read_agent, write_agent, list_agents, stop_agent and models", async () => {
+  assert.deepEqual((await listShape("copilot")).map((t) => t.name), ["task", "read_agent", "write_agent", "list_agents", "stop_agent", "models"]);
+});
+
+test("copilot task in the background returns the agent_id at once; read_agent wait false shows running", async () => {
+  const t = await copilotSession();
+  try {
+    t.backend.stepEveryMs = 20; // never finishes on its own
+    const r = await t.call("task", { description: "slow", prompt: "endless task", mode: "background" });
+    assert.equal(r.isError, false, r.text);
+    const id = /agent_id: ([A-Za-z0-9_-]+)/.exec(r.text)![1];
+    const started = Date.now();
+    const s = await t.call("read_agent", { agent_id: id, wait: false });
+    assert.ok(Date.now() - started < 1000);
+    assert.equal(s.isError, false, s.text);
+    assert.match(s.text, /status: running/);
+    await t.call("stop_agent", { agent_id: id });
+  } finally {
+    await t.close();
+  }
+});
+
+test("copilot task in sync mode runs the reader and returns the report", async () => {
+  const t = await copilotSession();
+  try {
+    const r = await t.call("task", { description: "look", prompt: "look around", agent_type: "explore" });
+    assert.equal(r.isError, false, r.text);
+    assert.match(r.text, /the report/);
+    assert.match(r.text, /agent_id: /);
+    assert.equal(t.backend.prompts[0].agent, "subharness-reader");
+  } finally {
+    await t.close();
+  }
+});
+
+test("copilot task refuses rubber-duck", async () => {
+  const t = await copilotSession();
+  try {
+    const r = await t.call("task", { description: "x", prompt: "x", agent_type: "rubber-duck" });
+    assert.equal(r.isError, true, r.text);
+    assert.match(r.text, /not available/);
+    assert.equal(t.backend.prompts.length, 0);
+  } finally {
+    await t.close();
+  }
+});
+
+test("copilot list_agents hides finished tasks unless include_completed", async () => {
+  const t = await copilotSession();
+  try {
+    const done = /agent_id: ([A-Za-z0-9_-]+)/.exec((await t.call("task", { description: "a", prompt: "fast task" })).text)![1];
+    t.backend.stepEveryMs = 20;
+    const live = /agent_id: ([A-Za-z0-9_-]+)/.exec((await t.call("task", { description: "b", prompt: "endless", mode: "background" })).text)![1];
+    const some = await t.call("list_agents");
+    assert.ok(some.text.includes(live), some.text);
+    assert.ok(!some.text.includes(done), some.text);
+    assert.match(some.text, /Agent types:/);
+    const all = await t.call("list_agents", { include_completed: true });
+    assert.ok(all.text.includes(live) && all.text.includes(done), all.text);
+    await t.call("stop_agent", { agent_id: live });
+  } finally {
+    await t.close();
+  }
+});
+
+test("copilot write_agent resumes a finished task; read_agent waits for it", async () => {
+  const t = await copilotSession();
+  try {
+    const id = /agent_id: ([A-Za-z0-9_-]+)/.exec((await t.call("task", { description: "a", prompt: "first" })).text)![1];
+    const w = await t.call("write_agent", { agent_id: id, message: "and more" });
+    assert.equal(w.isError, false, w.text);
+    assert.equal(t.backend.prompts.at(-1)!.text, "and more");
+    const r = await t.call("read_agent", { agent_id: id, wait: true, timeout: 5 });
+    assert.equal(r.isError, false, r.text);
+    assert.match(r.text, /status: completed/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("copilot write_agent and stop_agent keep the ownership errors for another window's task", async () => {
+  const t = await copilotSession({}, (stateDir) => {
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(join(stateDir, "tasks.json"), JSON.stringify({ tasks: [{
+      id: "ses_other", description: "elsewhere", agent: "subharness-reader", cwd: tmpdir(), mode: "read", status: "running",
+      createdAt: Date.now() - 1000, counters: { steps: 1, edits: 0, compactions: 0, nudges: 0 }, owner: process.ppid, updatedAt: Date.now() - 1000,
+    }] }));
+  });
+  try {
+    const w = await t.call("write_agent", { agent_id: "ses_other", message: "carry on" });
+    assert.equal(w.isError, true, w.text);
+    assert.match(w.text, /another Claude Code window/);
+    const s = await t.call("stop_agent", { agent_id: "ses_other" });
+    assert.equal(s.isError, true, s.text);
+  } finally {
+    await t.close();
+  }
+});
+
+test("copilot read_agent prints the interruption note naming write_agent", async () => {
+  const dead = execFileSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"]).toString();
+  const t = await copilotSession({}, (stateDir) => {
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(join(stateDir, "tasks.json"), JSON.stringify({ tasks: [{
+      id: "ses_orphan", description: "orphaned", agent: "subharness-reader", cwd: tmpdir(), mode: "read", status: "running",
+      createdAt: Date.now() - 1000, counters: { steps: 1, edits: 0, compactions: 0, nudges: 0 }, owner: Number(dead), updatedAt: Date.now() - 1000,
+    }] }));
+  });
+  try {
+    const o = await t.call("read_agent", { agent_id: "ses_orphan", wait: true, timeout: 1 });
+    assert.equal(o.isError, false, o.text);
+    assert.match(o.text, /marked interrupted/);
+    assert.match(o.text, /write_agent resumes it/);
+    assert.doesNotMatch(o.text, /send_message|follow-up message resumes/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("copilot task with isolation worktree runs the editor in a worktree", async () => {
+  const t = await copilotSession({}, undefined, true);
+  try {
+    const r = await t.call("task", { description: "edit", prompt: "edit it", agent_type: "explore", isolation: "worktree" });
+    assert.equal(r.isError, false, r.text);
+    assert.equal(t.backend.prompts[0].agent, "subharness-editor");
+    const wt = t.backend.sessions[0].cwd;
+    assert.ok(wt.startsWith(join(t.stateDir, "worktrees")), wt);
+    assert.ok(!wt.startsWith(t.project));
   } finally {
     await t.close();
   }

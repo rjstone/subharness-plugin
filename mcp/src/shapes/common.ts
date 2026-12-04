@@ -26,6 +26,11 @@ export function firstWords(prompt: string): string {
   return w || "subagent task";
 }
 
+/** `note` (an ops.wait remark) with its neutral "A follow-up message resumes it." worded as `tool` resumes it. */
+export function resumeNote(note: string, tool: string): string {
+  return note.replace("A follow-up message resumes it.", `${tool} resumes it.`);
+}
+
 type Names = Partial<Record<"wait" | "stop" | "list" | "models", string>>;
 
 /** The generic wait/stop/list/models tools under the given names, for shapes whose harness lacks them. */

@@ -38848,6 +38848,9 @@ function firstWords(prompt) {
   const w = prompt.trim().split(/\s+/).filter(Boolean).slice(0, 5).join(" ");
   return w || "subagent task";
 }
+function resumeNote(note, tool2) {
+  return note.replace("A follow-up message resumes it.", `${tool2} resumes it.`);
+}
 function registerCompanions(server2, ops, cfg, names = {}) {
   server2.registerTool(names.wait ?? "wait", {
     description: `Wait for one or more opencode subagent tasks and return their reports. Waits at most ${cfg.foregroundSeconds} s; a task still running then shows status running: call wait again.`,
@@ -38946,7 +38949,7 @@ function register2(server2, ops, cfg) {
     for (const rec of r.records) status[rec.id] = rec.status;
     const timedOut = r.records.some((rec) => rec.status === "running" || rec.status === "queued");
     const reports = r.records.filter((rec) => rec.status !== "running" && rec.status !== "queued").map((rec) => {
-      const note = r.notes[rec.id]?.replace("A follow-up message resumes it.", "send_input resumes it.");
+      const note = r.notes[rec.id] && resumeNote(r.notes[rec.id], "send_input");
       return `${rec.description}
 ${note ? `${note}
 
@@ -38969,8 +38972,85 @@ ${note ? `${note}
 }
 var codex = { id: "codex", register: register2 };
 
+// src/shapes/copilot.ts
+var DEFAULT_WAIT_S = 30;
+var MAX_WAIT_S = 180;
+var NOW_S = 1e-3;
+var HINT = "call read_agent with this agent_id";
+function register3(server2, ops, _cfg) {
+  server2.registerTool("task", {
+    description: `Launch a subagent on an opencode model with a complete prompt (it sees nothing of this conversation). It is read-only (${READER}) unless isolation: "worktree" is set: it then works as ${EDITOR} in a new git worktree on its own branch. mode sync (default) waits for the answer; background returns an agent_id to follow with read_agent.`,
+    inputSchema: {
+      description: external_exports.string().min(1).describe("3-5 word summary of the task"),
+      prompt: external_exports.string().min(1).describe("The full task with all context"),
+      agent_type: external_exports.string().optional().describe("explore or general-purpose (read-only); subharness-editor edits"),
+      model: external_exports.string().optional().describe('Model as "provider/model[#variant]" or loose words (see models)'),
+      mode: external_exports.enum(["sync", "background"]).optional().describe("sync (default) or background"),
+      isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files")
+    }
+  }, tool(async (a, extra) => {
+    const background = a.mode === "background";
+    const r = await ops.agent({
+      ...mapAgentType(a.agent_type, a.isolation === "worktree"),
+      prompt: a.prompt,
+      description: a.description,
+      model: a.model,
+      run_in_background: background
+    }, extra);
+    const text2 = r.records.length === 1 ? report(r.records[0], "agent_id", HINT) : r.text;
+    return { content: [{ type: "text", text: text2 }], isError: failed(r) || r.records.length !== 1 ? true : void 0 };
+  }));
+  server2.registerTool("read_agent", {
+    description: "Read an opencode subagent's status and report by agent_id. wait: true blocks until it finishes or the timeout; otherwise it returns the current status at once.",
+    inputSchema: {
+      agent_id: external_exports.string().describe("The agent_id from task"),
+      wait: external_exports.boolean().optional().describe("Wait for completion; default false returns current status"),
+      timeout: external_exports.number().positive().optional().describe(`Wait timeout in seconds (default ${DEFAULT_WAIT_S}, max ${MAX_WAIT_S})`)
+    }
+  }, tool(async (a, extra) => {
+    const seconds = a.wait ? Math.min(a.timeout ?? DEFAULT_WAIT_S, MAX_WAIT_S) : NOW_S;
+    const r = await ops.wait({ task_id: a.agent_id, timeout_seconds: seconds }, extra);
+    if (r.records.length !== 1) return { content: [{ type: "text", text: r.text }], isError: true };
+    const rec = r.records[0];
+    const note = r.notes[rec.id] && resumeNote(r.notes[rec.id], "write_agent");
+    return { content: [{ type: "text", text: `${note ? `${note}
+
+` : ""}${report(rec, "agent_id", HINT)}` }] };
+  }));
+  server2.registerTool("write_agent", {
+    description: "Send a follow-up message to a finished opencode subagent and run it again in the background. Follow it with read_agent.",
+    inputSchema: {
+      agent_id: external_exports.string().describe("The agent_id"),
+      message: external_exports.string().min(1).describe("The follow-up message")
+    }
+  }, tool(async (a, extra) => {
+    const r = await ops.sendMessage({ task_id: a.agent_id, message: a.message, run_in_background: true }, extra);
+    const text2 = r.records.length === 1 ? report(r.records[0], "agent_id", HINT) : r.text;
+    return { content: [{ type: "text", text: text2 }], isError: failed(r) ? true : void 0 };
+  }));
+  server2.registerTool("list_agents", {
+    description: "List opencode subagents with status and worktree (newest first) and the agent types task can use. Only queued and running ones unless include_completed is true.",
+    inputSchema: { include_completed: external_exports.boolean().optional().describe("Also list finished agents; default false") }
+  }, tool(async (a) => {
+    const text2 = (await ops.list()).text;
+    if (a.include_completed) return text2;
+    const lines = text2.split("\n");
+    const active = lines.filter((l) => !l.startsWith("- ") || /\| status: (running|queued) \|/.test(l));
+    return (active.some((l) => l.startsWith("- ")) ? active : active.flatMap((l) => l === "Tasks:" ? [l, "No active agents."] : [l])).join("\n");
+  }));
+  server2.registerTool("stop_agent", {
+    description: "Stop a running or queued opencode subagent. Returns what it had written so far.",
+    inputSchema: { agent_id: external_exports.string().describe("The agent_id to stop") }
+  }, tool(async (a) => (await ops.stop({ task_id: a.agent_id })).text));
+  server2.registerTool("models", {
+    description: "List the models opencode can use, as provider/model ids for the model argument of task.",
+    inputSchema: { filter: external_exports.string().optional().describe("Only models whose id or name contains every word of this") }
+  }, tool(async (a) => (await ops.models(a)).text));
+}
+var copilot = { id: "copilot", register: register3 };
+
 // src/shapes/gemini.ts
-function register3(server2, ops, cfg) {
+function register4(server2, ops, cfg) {
   server2.registerTool("invoke_agent", {
     description: `Run a subagent on an opencode model and return its result. By default it is read-only (${READER}): it reads, searches and answers. Set isolation: "worktree" to let it change files as ${EDITOR} in a new git worktree on its own branch; your working tree is never touched. A call that outlasts the foreground limit moves to the background and returns a task_id for wait.`,
     inputSchema: {
@@ -38998,11 +39078,11 @@ ${r.text}`;
   }));
   registerCompanions(server2, ops, cfg);
 }
-var gemini = { id: "gemini", register: register3 };
+var gemini = { id: "gemini", register: register4 };
 
 // src/shapes/generic.ts
 var result = (r) => ({ content: [{ type: "text", text: r.text }], isError: failed(r) ? true : void 0 });
-function register4(server2, ops, cfg) {
+function register5(server2, ops, cfg) {
   server2.registerTool("agent", {
     description: `Start a subagent on an opencode model to do a task and return its report. By default it is read-only (${READER}): it reads, searches and answers but cannot change files. To let it change files set isolation: "worktree": it then works as ${EDITOR} in a new git worktree on its own branch and the report lists the changed files; your working tree is never touched. Calls that take longer than the foreground limit move to the background and return a task_id for wait.`,
     inputSchema: {
@@ -39044,10 +39124,10 @@ function register4(server2, ops, cfg) {
     inputSchema: { filter: external_exports.string().optional().describe("Only models whose id or name contains every word of this") }
   }, tool(async (a) => (await ops.models(a)).text));
 }
-var generic = { id: "generic", register: register4 };
+var generic = { id: "generic", register: register5 };
 
 // src/shapes/index.ts
-var SHAPES = { generic, gemini, cline, codex };
+var SHAPES = { generic, gemini, cline, codex, copilot };
 
 // src/tools.ts
 function registerTools(server2, deps, shape = "generic") {
