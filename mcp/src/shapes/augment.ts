@@ -43,7 +43,7 @@ function register(server: McpServer, ops: Ops, _cfg: Config): void {
     resume?: string; isolation?: "worktree";
   }, extra): Promise<ToolResult> => {
     if (a.resume) {
-      await checkResume(ops, a.resume, a.subagent_type === "plan" ? "explore" : a.subagent_type, a.isolation);
+      await checkResume(ops, a.resume, a.subagent_type === "plan" ? "explore" : a.subagent_type, a.isolation, a.model);
       return started(await ops.sendMessage({ task_id: a.resume, message: a.prompt, run_in_background: a.run_in_background }, extra));
     }
     return started(await ops.agent({

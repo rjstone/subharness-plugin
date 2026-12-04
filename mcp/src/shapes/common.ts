@@ -68,20 +68,20 @@ export function registerCompanions(server: McpServer, ops: Ops, cfg: Config, nam
   }, tool(async (a: { filter?: string }) => (await ops.models(a)).text));
 }
 
-
 const RESUME_REFUSAL = "resume continues the existing task; its agent and worktree can't change";
 
 /**
  * Refuses a resume that also asks for isolation or for another agent type than the task has. A reader-like name is
- * accepted for any task (some harnesses require a type on every call); the editor's name needs an editor task.
+ * accepted for any task (some harnesses require a type on every call); the editor's name needs an editor task (an unknown id can only be adopted read-only).
  */
-export async function checkResume(ops: Ops, id: string, agentType: string | undefined, isolation: string | undefined): Promise<void> {
+export async function checkResume(ops: Ops, id: string, agentType: string | undefined, isolation: string | undefined, model?: string): Promise<void> {
   if (isolation) throw new ToolError(RESUME_REFUSAL);
+  if (model !== undefined) throw new ToolError("resume keeps the task's model; model can't change");
   if (agentType === undefined) return;
   const wanted = mapAgentType(agentType, false).subagent_type;
   const rec = (await ops.list()).records.find((r) => r.id === id);
   if (wanted !== READER && wanted !== EDITOR) throw new ToolError(RESUME_REFUSAL);
-  if (wanted === EDITOR && rec && rec.agent !== EDITOR) throw new ToolError(RESUME_REFUSAL);
+  if (wanted === EDITOR && rec?.agent !== EDITOR) throw new ToolError(RESUME_REFUSAL);
 }
 
 /** Where a started task's worktree is, as one line ("" when it has none). */

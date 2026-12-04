@@ -38876,13 +38876,14 @@ function registerCompanions(server2, ops, cfg, names = {}) {
   }, tool(async (a) => (await ops.models(a)).text));
 }
 var RESUME_REFUSAL = "resume continues the existing task; its agent and worktree can't change";
-async function checkResume(ops, id, agentType, isolation) {
+async function checkResume(ops, id, agentType, isolation, model) {
   if (isolation) throw new ToolError(RESUME_REFUSAL);
+  if (model !== void 0) throw new ToolError("resume keeps the task's model; model can't change");
   if (agentType === void 0) return;
   const wanted = mapAgentType(agentType, false).subagent_type;
   const rec = (await ops.list()).records.find((r) => r.id === id);
   if (wanted !== READER && wanted !== EDITOR) throw new ToolError(RESUME_REFUSAL);
-  if (wanted === EDITOR && rec && rec.agent !== EDITOR) throw new ToolError(RESUME_REFUSAL);
+  if (wanted === EDITOR && rec?.agent !== EDITOR) throw new ToolError(RESUME_REFUSAL);
 }
 function worktreeLine(rec) {
   return rec.worktree ? `
@@ -39042,7 +39043,7 @@ function register3(server2, ops, _cfg) {
     }
   }, tool(async (a, extra) => {
     if (a.resume) {
-      await checkResume(ops, a.resume, a.subagent_type === "plan" ? "explore" : a.subagent_type, a.isolation);
+      await checkResume(ops, a.resume, a.subagent_type === "plan" ? "explore" : a.subagent_type, a.isolation, a.model);
       return started(await ops.sendMessage({ task_id: a.resume, message: a.prompt, run_in_background: a.run_in_background }, extra));
     }
     return started(await ops.agent({
@@ -39178,7 +39179,7 @@ function register5(server2, ops, cfg) {
     }
   }, tool(async (a, extra) => {
     if (a.resume) {
-      await checkResume(ops, a.resume, a.subagent_type === "generalPurpose" ? void 0 : a.subagent_type, a.isolation);
+      await checkResume(ops, a.resume, a.subagent_type === "generalPurpose" ? void 0 : a.subagent_type, a.isolation, a.model);
       const r2 = await ops.sendMessage({ task_id: a.resume, message: a.prompt, run_in_background: a.run_in_background }, extra);
       return { content: [{ type: "text", text: r2.text }], isError: failed(r2) ? true : void 0 };
     }
@@ -39223,7 +39224,7 @@ function register6(server2, ops, _cfg) {
     }
   }, tool(async (a, extra) => {
     if (a.resume) {
-      await checkResume(ops, a.resume, a.profile, a.isolation);
+      await checkResume(ops, a.resume, a.profile, a.isolation, a.model);
       return started2(await ops.sendMessage({ task_id: a.resume, message: a.prompt, run_in_background: a.is_background }, extra));
     }
     return started2(await ops.agent({

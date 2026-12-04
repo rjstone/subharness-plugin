@@ -28,7 +28,7 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
     run_in_background?: boolean; isolation?: "worktree";
   }, extra): Promise<ToolResult> => {
     if (a.resume) {
-      await checkResume(ops, a.resume, a.subagent_type === "generalPurpose" ? undefined : a.subagent_type, a.isolation);
+      await checkResume(ops, a.resume, a.subagent_type === "generalPurpose" ? undefined : a.subagent_type, a.isolation, a.model);
       const r = await ops.sendMessage({ task_id: a.resume, message: a.prompt, run_in_background: a.run_in_background }, extra);
       return { content: [{ type: "text", text: r.text }], isError: failed(r) ? true : undefined };
     }

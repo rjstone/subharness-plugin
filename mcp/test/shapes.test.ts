@@ -659,3 +659,35 @@ test("augment and devin read tools print the interruption note in their own word
     }
   }
 });
+
+test("cursor, augment and devin refuse a model on resume", async () => {
+  for (const [shape, tool, base, extra] of [
+    ["cursor", "Task", { description: "d", prompt: "p" }, {}],
+    ["augment", "agent", { description: "d", prompt: "p", subagent_type: "explore" }, {}],
+    ["devin", "run_subagent", { title: "d", prompt: "p" }, {}],
+  ] as const) {
+    const t = await codexSession({}, undefined, false, shape);
+    try {
+      const first = await t.call(tool, base);
+      const id = /(?:task_id: |agent_id: |agent_id=)([A-Za-z0-9_-]+)/.exec(first.text)![1];
+      const n = t.backend.prompts.length;
+      const r = await t.call(tool, { ...base, ...extra, resume: id, model: "some/model" });
+      assert.equal(r.isError, true, `${shape}: ${r.text}`);
+      assert.match(r.text, /resume keeps the task's model; model can't change/, shape);
+      assert.equal(t.backend.prompts.length, n, shape);
+    } finally {
+      await t.close();
+    }
+  }
+});
+
+test("resume of an unknown id with the editor type is refused", async () => {
+  const t = await codexSession({}, undefined, true, "augment");
+  try {
+    const r = await t.call("agent", { prompt: "x", description: "x", subagent_type: "subharness-editor", resume: "ses_unknown" });
+    assert.equal(r.isError, true, r.text);
+    assert.match(r.text, /resume continues the existing task/);
+  } finally {
+    await t.close();
+  }
+});

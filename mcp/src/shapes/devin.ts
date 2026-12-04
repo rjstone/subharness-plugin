@@ -40,7 +40,7 @@ function register(server: McpServer, ops: Ops, _cfg: Config): void {
     title: string; prompt: string; profile?: string; is_background?: boolean; resume?: string; model?: string; isolation?: "worktree";
   }, extra): Promise<ToolResult> => {
     if (a.resume) {
-      await checkResume(ops, a.resume, a.profile, a.isolation);
+      await checkResume(ops, a.resume, a.profile, a.isolation, a.model);
       return started(await ops.sendMessage({ task_id: a.resume, message: a.prompt, run_in_background: a.is_background }, extra));
     }
     return started(await ops.agent({
