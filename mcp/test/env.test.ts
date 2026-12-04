@@ -17,6 +17,7 @@ test("opencodeEnv keeps the basics, network, opencode config and provider creden
     CLOUDFLARE_API_TOKEN: "cf", OPENAI_BASE_URL: "https://o",
     AWS_ACCESS_KEY_ID: "i", AWS_SECRET_ACCESS_KEY: "s", AWS_SESSION_TOKEN: "t", AWS_REGION: "eu", AWS_DEFAULT_REGION: "eu",
     AWS_PROFILE: "p", AWS_BEARER_TOKEN_BEDROCK: "b", AZURE_RESOURCE_NAME: "az", AZURE_API_KEY: "azk",
+    AZURE_COGNITIVE_SERVICES_RESOURCE_NAME: "azc",
     GOOGLE_APPLICATION_CREDENTIALS: "/gc.json", GOOGLE_CLOUD_PROJECT: "gp", GOOGLE_CLOUD_LOCATION: "us", VERTEX_LOCATION: "us",
     GOOGLE_VERTEX_PROJECT: "vp", GOOGLE_VERTEX_LOCATION: "vl", HF_TOKEN: "hf", COPILOT_GITHUB_TOKEN: "cp",
   };
@@ -29,6 +30,7 @@ test("opencodeEnv drops host tokens, unknown variables and subharness's own sett
     CLAUDE_CODE_MESSAGING_TOKEN: "x", CLAUDE_SESSION_INGRESS_TOKEN_FILE: "/f", CLAUDE_CODE_USER_EMAIL: "e",
     CLAUDE_CODE_ACCOUNT_UUID: "u", CLAUDECODE: "1", CLAUDE_API_KEY: "c", CCR_TOKEN: "c", CCR_SOME_API_KEY: "c",
     MCP_PROXY_API_KEY: "m", SUBHARNESS_SERVER: "private", SUBHARNESS_X_API_KEY: "s",
+    AZURE_CLIENT_SECRET: "a", AZURE_DEVOPS_EXT_PAT: "a", SSH_AUTH_SOCK: "/s",
     FOO_TOKEN: "f", GITHUB_TOKEN: "gh", SECRET: "s", NODE_OPTIONS: "--require x", GIT_DIR: "/g", XDG_DATA_HOME: "/d",
     claude_code_lower_token: "l", Ccr_mixed_api_key: "l", undefinedOne: undefined,
   }, none);
@@ -46,6 +48,9 @@ test("opencodeEnv matches Windows names in any case", () => {
   const parent = {
     Path: "C:\\bin", SystemRoot: "C:\\Windows", SYSTEMROOT: "C:\\Windows", ComSpec: "cmd.exe", PATHEXT: ".EXE", windir: "C:\\Windows",
     USERPROFILE: "C:\\Users\\u", APPDATA: "a", LocalAppData: "l", ProgramData: "pd", ProgramFiles: "pf", TEMP: "t", Tmp: "t",
+    SystemDrive: "C:", USERNAME: "u", HOMEDRIVE: "C:", HOMEPATH: "\\Users\\u", COMPUTERNAME: "pc",
+    PROCESSOR_ARCHITECTURE: "AMD64", NUMBER_OF_PROCESSORS: "8", "ProgramFiles(x86)": "pf86", CommonProgramFiles: "cpf",
+    "CommonProgramFiles(x86)": "cpf86", ProgramW6432: "pw",
     Http_Proxy: "http://p", OneDrive: "o", SESSIONNAME: "Console",
   };
   const out = opencodeEnv(parent, none);

@@ -10,6 +10,8 @@ const NAMES = new Set([
   "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TMP", "TEMP", "TZ", "TERM", "COLORTERM", "LANG", "LANGUAGE",
   // Windows basics
   "SYSTEMROOT", "COMSPEC", "PATHEXT", "WINDIR", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES",
+  "PROGRAMFILES(X86)", "PROGRAMW6432", "COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)", "SYSTEMDRIVE", "USERNAME",
+  "HOMEDRIVE", "HOMEPATH", "COMPUTERNAME", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS",
   // network
   "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR",
   "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "NODE_USE_ENV_PROXY",
@@ -17,6 +19,7 @@ const NAMES = new Set([
   "XDG_CONFIG_HOME",
   // provider settings
   "AWS_SESSION_TOKEN", "AWS_REGION", "AWS_DEFAULT_REGION", "AWS_PROFILE",
+  "AZURE_RESOURCE_NAME", "AZURE_COGNITIVE_SERVICES_RESOURCE_NAME",
   "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION", "VERTEX_LOCATION",
   // provider credentials that fit no pattern below: the `env` names of opencode 2.4.4's built-in providers
   // (models.dev catalog) and the names its binary reads. GITHUB_TOKEN is not here: no provider reads it
@@ -28,7 +31,9 @@ const NAMES = new Set([
   "WATSONX_AI_PROJECT_ID", "AICORE_SERVICE_KEY", "AICORE_DEPLOYMENT_ID", "AICORE_RESOURCE_GROUP", "ABLIT_KEY",
   "INFOMANIAK_PRODUCT_ID", "RUNINFRA_GATEWAY_KEY", "SUBMODEL_INSTAGEN_ACCESS_KEY", "ZENIFRA_AI_KEY",
 ]);
-const PREFIXES = ["LC_", "OPENCODE_", "AZURE_"];
+// No AZURE_ prefix: it would pass AZURE_CLIENT_SECRET and Azure DevOps tokens; opencode 2.4.4 reads only the
+// resource names above and *_API_KEY names.
+const PREFIXES = ["LC_", "OPENCODE_"];
 const SUFFIXES = ["_API_KEY", "_API_TOKEN", "_ACCESS_KEY_ID", "_SECRET_ACCESS_KEY", "_BASE_URL"];
 /** Never passed by the rules above, whatever they match; only an exact name in SUBHARNESS_PASS_ENV overrides this. */
 const EXCLUDED = ["CLAUDE", "CCR_", "SUBHARNESS_", "MCP_"];

@@ -125,14 +125,17 @@ The private server gets **only part of the MCP server's environment**, because o
 its environment to the shell tool, where a subagent could read it: the basics (`PATH`, `HOME`,
 `USER`, `SHELL`, temp folders, `TZ`, `TERM`, `LANG`, `LC_*` and the Windows equivalents), proxy
 and CA settings, `OPENCODE_*` and `XDG_CONFIG_HOME`, and provider settings: names ending in
-`_API_KEY`, `_API_TOKEN`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY` or `_BASE_URL`, `AZURE_*`, the AWS
-and Google Cloud settings, and the other variables opencode's built-in providers read (for example
+`_API_KEY`, `_API_TOKEN`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY` or `_BASE_URL`, the Azure
+resource names, the AWS and Google Cloud settings, and the other variables opencode's built-in providers read (for example
 `HF_TOKEN`, `GITLAB_TOKEN`, `COPILOT_GITHUB_TOKEN`). Names starting with `CLAUDE`, `CCR_`, `MCP_`
 or `SUBHARNESS_` are never passed by these rules, so the host's session tokens stay out; so are
 `GITHUB_TOKEN` and any other variable not listed. To pass more, set `SUBHARNESS_PASS_ENV` to a
 comma-separated list of names, each optionally ending in `*` for a prefix (`MY_KEY,CORP_*`). An
 exact name there is passed even if it starts with an excluded prefix (for example
 `CLAUDE_CODE_USE_BEDROCK`, which opencode reads); a `*` entry never matches excluded names.
+Every passed variable, provider keys and all `OPENCODE_*` included, can be read by an editor
+whose shell is turned on (`SUBHARNESS_EDITOR_SHELL`). SSH agent forwarding (`SSH_AUTH_SOCK`) and
+git's environment settings are not passed, so git over SSH does not work in that shell.
 
 ### Free models
 
