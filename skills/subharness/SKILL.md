@@ -1,32 +1,36 @@
 ---
 name: subharness
-description: Use when delegating a task to another model or provider through the subharness MCP tools (agent, send_message, wait, stop, list, models) - offloading grunt work to a free or cheap opencode model, getting a second opinion from a different model, or running several subagents in parallel - and when reviewing or merging the worktree an editing subagent left behind.
+description: Use when delegating a task to another model or provider through the subharness MCP tools - offloading grunt work to a free or cheap opencode model, getting a second opinion from a different model, or running several subagents in parallel - and when reviewing or merging the worktree an editing subagent left behind.
 license: MIT
 metadata:
   author: rjstone
   source: https://github.com/rjstone/subharness-plugin
-  version: "0.1.0"
+  version: "0.2.0"
 ---
 
 # subharness
 
-The subharness tools start subagents on any model opencode can reach. The subagent runs in
-opencode, not in your harness: it sees nothing of your conversation, and its report comes back
-as the tool result.
+The subharness tools start subagents on any model opencode can reach. They are named like your
+harness's own subagent tools (for example `agent`, `invoke_agent`, `spawn_agent` or `task`), with
+companions to continue, wait for, stop and list tasks and to list models; their descriptions say
+they run on an opencode model. This skill names them by what they do ("the start tool", "the
+wait tool"); take the exact tool and parameter names from the tool descriptions. The subagent
+runs in opencode, not in your harness: it sees nothing of your conversation, and its report
+comes back as the tool result.
 
 ## When to delegate
 
 - Grunt work with a clear finish line: summarizing files, finding where something is defined,
   drafting a small change, checking a list of files against a rule.
 - A second opinion from a different model family on a plan, a diff or a bug theory.
-- Several independent questions at once: start each with `run_in_background: true`, then
-  `wait` for all of them with a list of task ids.
+- Several independent questions at once: start each in the background, then wait for all of
+  them with the wait tool and a list of their ids.
 
 Keep work that needs your judgment, your conversation's context or secrets in your own hands.
 
 ## Write a self-contained brief
 
-The `prompt` is everything the subagent knows. Include:
+The prompt is everything the subagent knows. Include:
 
 - the goal and what "done" looks like;
 - the files, paths or names involved (it can read the project, but tell it where to start);
@@ -44,7 +48,8 @@ Ask for a concise answer; you pay for long reports in your own context.
   file tools follow symlinks, so a link in the project that points elsewhere lets it read there;
   the result warns about tracked links like that. `/`, the home folder and folders above it are
   refused as project directory.
-- Editing: set `isolation: "worktree"` (type `subharness-editor`). The subagent works in a
+- Editing: ask for worktree isolation or the type `subharness-editor` (in most shapes
+  `isolation: "worktree"`; Antigravity `Workspace: "branch"`). The subagent works in a
   new git worktree on its own branch; your working tree is never touched. By default it has no
   shell, so it cannot run builds or tests. The project must be a git repository, and repos that
   track symlinks pointing outside the repo are refused.
@@ -54,22 +59,23 @@ Ask for a concise answer; you pay for long reports in your own context.
 
 ## Choose a model
 
-Call `models` (optionally with a `filter` of words from the id or name, such as a provider) and
-pass the `provider/model` id, or loose words like `"kimi k3"`. Models marked `free` cost nothing but have
-usage limits: a 429 / free-limit error fails the task with the provider's message. There is no
-automatic fallback: pick another model and call `send_message` or start again. Without a
-`model`, the server's configured default is used, if any.
+Call the models tool (optionally with a filter of words from the id or name, such as a provider)
+and pass the `provider/model` id, or loose words like `"kimi k3"`, as the start tool's model.
+Models marked `free` cost nothing but have usage limits: a 429 / free-limit error fails the task
+with the provider's message. There is no automatic fallback: pick another model and continue the
+task or start again. Without a model, the server's configured default is used, if any.
 
 ## Long runs and follow-ups
 
-- A foreground call that runs past the server's limit moves to the background and returns a
-  `task_id`. Collect it with `wait` (it waits a bounded time; if the status is still
-  `running`, call `wait` again).
-- `send_message` continues a finished, stopped or interrupted task with its earlier context
+- A foreground call that runs past the server's limit moves to the background and returns the
+  task's id. Collect it with the wait tool (it waits a bounded time; if the status is still
+  `running`, wait again). Some harnesses' shapes always run in the background.
+- Continuing (a separate tool, or the start tool's resume parameter; Gemini CLI and Cline have
+  neither) sends a finished, stopped or interrupted task a new message with its earlier context
   (and the same worktree). Use it for follow-up questions or "now fix what you found".
-- `stop` interrupts a task and returns what it produced so far.
-- `list` shows tasks with status and worktree paths, also those of other Claude Code windows.
-- A task cut off by a restart shows `interrupted`; `send_message` resumes it. A task another
+- The stop tool interrupts a task and returns what it produced so far.
+- The list tool shows tasks with status and worktree paths, also those of other windows.
+- A task cut off by a restart shows `interrupted`; continuing it resumes it. A task another
   window's server is running can only be continued or stopped from that window.
 
 ## Review and merge a worktree

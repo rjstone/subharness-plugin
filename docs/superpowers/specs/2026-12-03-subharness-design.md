@@ -388,6 +388,10 @@ Rulings made while building v0.1 (the build ledger has the reasons). They amend 
 - **Version** comes from `plugin.config.json` at bundle time; `mcp/package.json` has none.
 - **Platforms.** Tested on Linux only; macOS and Windows are untested.
 - Live tests report a free-model 429 as skipped, not failed.
+- **Other harnesses and native tool shapes** (2026-12-04). The plugin now also installs into
+  Gemini CLI, Antigravity, Cursor and the Agent Plugins harnesses (Codex, Copilot CLI, VS Code,
+  Kiro), and the MCP server shows its tools shaped like the host harness's own subagent tools.
+  See `2026-12-04-native-tool-shapes-design.md`.
 
 ## Credits
 

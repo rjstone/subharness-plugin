@@ -5,17 +5,59 @@ server starts subagent sessions on any model that opencode can reach, so a task 
 cheaper or different model while Claude stays the orchestrator. Subagents are read-only by
 default; editing happens in a separate git worktree that you review and merge yourself.
 
-## Install (Claude Code)
+## Install
 
-```
-/plugin marketplace add rjstone/subharness-plugin
-/plugin install subharness@subharness
-```
+One plugin installs into several harnesses from this repository. Status: **tested** = installed
+and used; **install tested** = the plugin installs (in Gemini CLI and Codex its MCP server also
+started and listed its tools; a real run needs a model key or account, and in Antigravity,
+Copilot CLI and Kiro the MCP server needs a login, so runtime is untested there); **untested** =
+generated from the harness's docs, not yet installed; **manual** = add the MCP server by hand
+(below).
 
-The plugin adds the MCP server `subharness` (tools appear as `mcp__plugin_subharness_subharness__agent`
-and so on) and the skill `subharness:subharness`, which tells the model when and how to use them.
+| Harness | Status | Install |
+|---|---|---|
+| Claude Code | tested | `/plugin marketplace add rjstone/subharness-plugin`, then `/plugin install subharness@subharness` |
+| Gemini CLI | install tested | `gemini extensions install https://github.com/rjstone/subharness-plugin` (non-interactive installs need `GEMINI_CLI_TRUST_WORKSPACE=true` and `--consent`) |
+| Antigravity | install tested | `agy plugin install https://github.com/rjstone/subharness-plugin` |
+| Codex | install tested | `codex plugin marketplace add rjstone/subharness-plugin`, then `codex plugin add subharness@subharness` |
+| Copilot CLI | install tested | `copilot plugin marketplace add rjstone/subharness-plugin`, then `copilot plugin install subharness@subharness` |
+| Kiro | install tested | Powers panel > Add Custom Power > `https://github.com/rjstone/subharness-plugin` (CLI: `kiro-cli powers install <path to a clone>`) |
+| Cursor | untested | copy a clone to `~/.cursor/plugins/local/subharness` |
+| Augment Auggie | untested | `auggie plugin marketplace add rjstone/subharness-plugin`, then enable it with `"enabledPlugins": {"subharness@subharness": true}` in Auggie's `settings.json` |
+| Devin | untested | `devin plugins install rjstone/subharness-plugin` |
+| VS Code | untested | setting `chat.plugins.marketplaces`: `["rjstone/subharness-plugin"]` |
+| Cline, Amp | manual | see "Cline and Amp" below |
 
-### Cline and Amp (manual MCP setup, untested)
+The plugin adds the MCP server `subharness` and the skill `subharness`, which tells the model when
+and how to use the tools. In Claude Code the tools appear as
+`mcp__plugin_subharness_subharness__agent` and so on, and the skill as `subharness:subharness`.
+
+### Tool names by harness
+
+The server shows its tools in the shape of the host harness's own subagent tools, so the model
+uses them the way it uses its native subagents. Every shape keeps subharness's abilities (choosing
+a model, read-only or worktree editing, background runs, waiting, stopping, listing, models), and
+every description says that the subagent runs on an opencode model. The shape is chosen by
+`SUBHARNESS_CLIENT_TYPE` (set by the plugin for Gemini CLI and Antigravity), else by Copilot's
+plugin environment, else by the name the client sends when it connects, else `generic` (see
+"Configuration").
+
+| Shape | Harnesses | Tools |
+|---|---|---|
+| `generic` | Claude Code, Kiro, Amp, anything else | `agent`, `send_message`, `wait`, `stop`, `list`, `models` |
+| `gemini` | Gemini CLI | `invoke_agent`, `wait`, `stop`, `list`, `models` |
+| `codex` | Codex | `spawn_agent`, `send_input`, `wait_agent`, `close_agent`, `list_agents`, `models` |
+| `copilot` | Copilot CLI, VS Code | `task`, `read_agent`, `write_agent`, `list_agents`, `stop_agent`, `models` |
+| `cursor` | Cursor | `Task`, `wait`, `stop`, `list`, `models` |
+| `augment` | Augment Auggie | `agent`, `get-subagent-result`, `steer-subagent`, `stop`, `list`, `models` |
+| `devin` | Devin | `run_subagent`, `read_subagent`, `stop`, `list`, `models` |
+| `antigravity` | Antigravity | `invoke_subagent`, `send_message`, `manage_subagents`, `wait`, `models` |
+| `cline` | Cline | `spawn_agent`, `wait`, `stop`, `list`, `models` |
+
+The "Tools" section below describes the `generic` shape; the others map their parameters onto
+the same operations.
+
+### Cline and Amp (manual MCP setup)
 
 Cline and Amp have no plugin form for subharness yet, so add its MCP server by hand. Clone this
 repo (`git clone https://github.com/rjstone/subharness-plugin`) and use the full path to its

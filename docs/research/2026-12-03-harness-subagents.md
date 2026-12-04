@@ -9,7 +9,7 @@ on a row: these products change monthly.
 | Harness | Subagent tool | Other model / other provider per subagent | Background, resume, stop, list | Verdict |
 |---|---|---|---|---|
 | Claude Code | `Agent` (`description`, `prompt`, `subagent_type`, `model`, `run_in_background`, `isolation`, `effort`) | model yes (aliases/IDs); provider no (gateway is session-wide) | yes: `SendMessage`, `TaskStop`, `ListAgents` | **needs** |
-| Gemini CLI | one tool per agent (`@name`) | Gemini models only; base URL is global | blocks; no resume/list [U] | **needs** |
+| Gemini CLI | one `invoke_agent{agent_name, prompt}` tool for every agent (corrected 2026-12-04 from Gemini CLI 0.72.0, see `2026-12-04-harness-phase-a/gemini.md`; users still address agents as `@name`) | Gemini models only; base URL is global | blocks; no resume/list | **needs** |
 | Cursor (Grok Build) | Task (`.cursor/agents/*.md`) | hosted set + BYOK keys; no custom base URL | `is_background`, resume by id | **needs** |
 | Antigravity | `invoke_subagent` | `inherit`/`flash`/`pro` only | always async, re-wake, kill | **needs** |
 | Kiro | `subagent` | Kiro catalog only | workflows only [U] | **needs** |
@@ -34,7 +34,7 @@ on a row: these products change monthly.
 | Harness | Default tool-call timeout | Progress keeps a call alive | Sends roots |
 |---|---|---|---|
 | Claude Code | stdio idle 30 min (`CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT`); per-server `timeout` is a hard wall | yes (extends idle window) | partial |
-| Gemini CLI | 600 s | progress tokens tracked | yes |
+| Gemini CLI | 600 s | no: progress is only displayed (2026-12-04, `2026-12-04-harness-phase-a/gemini.md`) | yes |
 | Codex | 300 s (`tool_timeout_sec`) | logged only | not found |
 | Copilot CLI | 180 s; cancelled at 10x with progress | yes | [U] |
 | Antigravity | 180 s (`timeoutSeconds`, -1 off) | [U] | [U] |

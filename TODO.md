@@ -11,35 +11,21 @@ git).
   `npx -y subharness-mcp@<version>`, keeping the local bundle as the documented alternative.
   Template changes it needs (a `{version}` placeholder, a publish step) go into the template or
   `plugin-marketplace` first.
-- [ ] **Enable other harnesses** (in progress, the maintainer, 2026-12-04), in the research order
-  (`docs/research/2026-12-03-harness-subagents.md`), re-checking the rows marked [U]. For each:
-  turn its generator output on, install the plugin in the real harness (diagnostic logs are
-  enough where there is no subscription), then add its native-shaped tools and detection strings.
-  1. Gemini CLI.
-  2. Cursor and Antigravity.
-  3. Codex, Copilot CLI and VS Code.
-  4. Kiro, Augment, Devin, Cline and Amp.
+- [ ] **Confirm `clientInfo` for Cursor, Antigravity, Copilot, Kiro, Devin and Amp with a
+  logged-in probe**, and add exact names to the detection list (`mcp/src/client.ts`). Native
+  shapes and install outputs are done for Gemini CLI, Antigravity, Cursor, Codex, Copilot CLI,
+  VS Code and Kiro (the maintainer, 2026-12-04; `docs/superpowers/specs/2026-12-04-native-tool-shapes-design.md`).
+  Until then Cursor and Devin (which read the shared `.mcp.json`) get the `generic` shape unless
+  the user sets `SUBHARNESS_CLIENT_TYPE`.
+- [ ] **Runtime tests with accounts**: a real subagent run from Gemini CLI, Codex, Antigravity,
+  Copilot CLI, Kiro, Cursor, Augment, Devin and VS Code (only the install and, for Gemini CLI and
+  Codex, the tool listing are tested; README "Install"). Augment: check that a plugin's
+  `.mcp.json` server starts once a model session runs.
+- Not planned:
   - **Pi: out of scope.** It needs a Pi-specific extension rather than MCP, and others already
     ship such extensions.
   - **Harnesses with capable native subagents** (Droid, Hermes, Kimi, Qwen, Kilo, opencode):
     deferred indefinitely.
-- [ ] **Native-shaped tools per harness** (the maintainer, 2026-12-04): the MCP server shows tool
-  names, parameters and descriptions shaped like the host harness's own subagent tools (Claude
-  Code's `Agent`/`SendMessage`, Gemini CLI's `invoke_agent`, Codex's `spawn_agent`, ...), and the
-  generic shape otherwise. The Phase A install tests and native schemas are in
-  `docs/research/2026-12-04-harness-phase-a/`. Detecting the harness,
-  most reliable first (the maintainer: `clientInfo` can change without warning):
-  1. **Set by us:** `--client-type <claude|gemini|...>` or `SUBHARNESS_CLIENT_TYPE`, written by
-     the generator into each harness's own MCP file. Files shared by several harnesses
-     (`.mcp.json`: Claude, Cursor, Augment, Devin, Droid; `mcp.json`: Codex, Copilot, VS Code,
-     Kiro) can't name one harness, so those fall through to 2.
-  2. **Environment markers** scoped to the plugin's server: only Copilot's `COPILOT_PLUGIN_ROOT`
-     (or which variables a shared file's values were expanded from). Session-wide markers
-     (`CLAUDECODE`, `GEMINI_CLI`, `CLINE_CONNECTOR_CLI_LAUNCH`) are inherited by every shell the
-     harness starts, so another harness run from there would carry them: not used.
-  3. **`clientInfo.name`**, exact match only (Augment sends `hermes-mcp-client`; `gemini mcp
-     list` sends `mcp-test-client`, which is not a session).
-  `clientInfo` is self-reported: use it only to choose the shape, never for permissions.
 - [ ] **Cline plugin form.** Generate a `cline/index.js` entry exporting an `AgentPlugin` whose
   `setup(api, ctx)` registers the MCP server, and a `package.json` `cline.plugins` key pointing
   at it (without that key `cline plugin install` tries to load every `.js`/`.ts` file in the
