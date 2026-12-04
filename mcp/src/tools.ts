@@ -1,6 +1,7 @@
 // The MCP tools: agent, send_message, wait, stop, list, models.
 import { randomBytes } from "node:crypto";
 import { statSync } from "node:fs";
+import { homedir } from "node:os";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Backend } from "./backend.ts";
@@ -9,7 +10,7 @@ import type { Limiter } from "./limiter.ts";
 import { isolationRules } from "./agents.ts";
 import { resolveModel } from "./models.ts";
 import { BackendUnavailable } from "./opencode.ts";
-import { resolveProjectDir } from "./project.ts";
+import { broadDirProblem, resolveProjectDir } from "./project.ts";
 import type { TaskRecord, TaskRegistry } from "./registry.ts";
 import { runTask } from "./runner.ts";
 import { createWorktree, isGitWorkTree, outwardSymlinks, removeWorktree } from "./worktree.ts";
@@ -169,6 +170,13 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
     );
   };
 
+  /** Refuses `/`, the home directory and folders above it, unless SUBHARNESS_ALLOW_BROAD_DIR is set. */
+  const checkNotBroad = (dir: string) => {
+    if (cfg.allowBroadDir) return;
+    const problem = broadDirProblem(dir, [homedir(), process.env.HOME]);
+    if (problem) throw new ToolError(problem);
+  };
+
   /** A session id the registry has never seen, taken over as a read-only task. */
   const adopt = (id: string, description: string): TaskRecord => ({
     id, description, agent: READER, cwd: deps.processCwd, mode: "read", status: "interrupted",
@@ -224,6 +232,7 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
     }
     const dir = resolveProjectDir(args.cwd, await roots(), deps.processCwd);
     if (!dir) throw new ToolError("no usable project directory: pass cwd");
+    checkNotBroad(dir);
     if (args.isolation && !(await isGitWorkTree(dir))) {
       throw new ToolError(`isolation: "worktree" needs a git work tree, and ${dir} is not inside one; run read-only (no isolation) or pick a git repository as cwd`);
     }
@@ -319,6 +328,7 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
       if (rec.agent === EDITOR && !rec.worktree) {
         throw new ToolError(`task ${id} uses ${rec.agent} without a worktree; only ${READER} runs outside one, so start a new task with isolation: "worktree"`);
       }
+      if (!rec.worktree) checkNotBroad(rec.cwd);
       await backend.start();
       await checkAgentAvailable(rec.agent, rec.cwd);
       delete rec.result;

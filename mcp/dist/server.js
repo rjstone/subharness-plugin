@@ -2984,7 +2984,7 @@ var require_compile = __commonJS({
       const schOrFunc = root.refs[ref];
       if (schOrFunc)
         return schOrFunc;
-      let _sch = resolve2.call(this, root, ref);
+      let _sch = resolve3.call(this, root, ref);
       if (_sch === void 0) {
         const schema = (_a3 = root.localRefs) === null || _a3 === void 0 ? void 0 : _a3[ref];
         const { schemaId } = this.opts;
@@ -3011,7 +3011,7 @@ var require_compile = __commonJS({
     function sameSchemaEnv(s1, s2) {
       return s1.schema === s2.schema && s1.root === s2.root && s1.baseId === s2.baseId;
     }
-    function resolve2(root, ref) {
+    function resolve3(root, ref) {
       let sch;
       while (typeof (sch = this.refs[ref]) == "string")
         ref = sch;
@@ -3871,11 +3871,11 @@ var require_fast_uri = __commonJS({
         normalizeString(uri, options);
       } else if (typeof uri === "object") {
         uri = /** @type {T} */
-        parse3(serialize(uri, options), options);
+        parse4(serialize(uri, options), options);
       }
       return uri;
     }
-    function resolve2(baseURI, relativeURI, options) {
+    function resolve3(baseURI, relativeURI, options) {
       const schemelessOptions = options ? Object.assign({ scheme: "null" }, options) : { scheme: "null" };
       const {
         parsed: baseParsed,
@@ -3914,8 +3914,8 @@ var require_fast_uri = __commonJS({
     function resolveComponent(base, relative2, options, skipNormalization) {
       const target = {};
       if (!skipNormalization) {
-        base = parse3(serialize(base, options), options);
-        relative2 = parse3(serialize(relative2, options), options);
+        base = parse4(serialize(base, options), options);
+        relative2 = parse4(serialize(relative2, options), options);
       }
       options = options || {};
       if (!options.tolerant && relative2.scheme) {
@@ -4233,7 +4233,7 @@ var require_fast_uri = __commonJS({
       }
       return { parsed, malformedAuthorityOrPort, malformedPercentEncoding, malformedSchemeSpecific, malformedHost, malformedScheme };
     }
-    function parse3(uri, opts) {
+    function parse4(uri, opts) {
       return parseWithStatus(uri, opts).parsed;
     }
     function normalizeString(uri, opts) {
@@ -4266,11 +4266,11 @@ var require_fast_uri = __commonJS({
     var fastUri = {
       SCHEMES,
       normalize,
-      resolve: resolve2,
+      resolve: resolve3,
       resolveComponent,
       equal,
       serialize,
-      parse: parse3
+      parse: parse4
     };
     module.exports = fastUri;
     module.exports.default = fastUri;
@@ -7256,7 +7256,7 @@ var require_dist = __commonJS({
 });
 
 // src/server.ts
-import { readFileSync as readFileSync4, realpathSync as realpathSync2 } from "node:fs";
+import { readFileSync as readFileSync4, realpathSync as realpathSync3 } from "node:fs";
 import { join as join5 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
@@ -12750,18 +12750,18 @@ var validateAsync = async (schema, value, _ctx) => {
   return result.issues.length === 0;
 };
 var _encode = (_Err) => {
-  const parse3 = _parse(_Err);
+  const parse4 = _parse(_Err);
   const fn = (schema, value, _ctx, _params) => {
     const ctx = _ctx ? { ..._ctx, direction: "backward" } : { direction: "backward" };
-    return parse3(schema, value, ctx, finalizeParams(fn, _params));
+    return parse4(schema, value, ctx, finalizeParams(fn, _params));
   };
   return fn;
 };
 var encode = /* @__PURE__ */ _encode($ZodRealError);
 var _decode = (_Err) => {
-  const parse3 = _parse(_Err);
+  const parse4 = _parse(_Err);
   const fn = (schema, value, _ctx, _params) => {
-    return parse3(schema, value, _ctx, finalizeParams(fn, _params));
+    return parse4(schema, value, _ctx, finalizeParams(fn, _params));
   };
   return fn;
 };
@@ -14256,7 +14256,7 @@ function capSize(inst, size) {
   if (!caps.length)
     return;
   const cap = Math.min(...caps.map((c) => c[0]));
-  const parse3 = inst._zod.parse;
+  const parse4 = inst._zod.parse;
   inst._zod.parse = (payload, ctx) => {
     const n = size(payload.value);
     if (n > cap && !ctx?.skipChecks && ctx?.direction !== "backward") {
@@ -14270,7 +14270,7 @@ function capSize(inst, size) {
         }
       }
     }
-    return parse3(payload, ctx);
+    return parse4(payload, ctx);
   };
 }
 var arraySize = (input2) => Array.isArray(input2) ? input2.length : -1;
@@ -15959,7 +15959,7 @@ var recursive = /* @__PURE__ */ new WeakMap();
 var NONE = 0;
 var ASSUMED = 1;
 var PROVEN = 2;
-function isRecursive(inst, stack, resolve2) {
+function isRecursive(inst, stack, resolve3) {
   const cached2 = recursive.get(inst);
   if (cached2 !== void 0)
     return cached2 ? PROVEN : NONE;
@@ -15969,7 +15969,7 @@ function isRecursive(inst, stack, resolve2) {
   let result = NONE;
   const check2 = (child) => {
     if (result !== PROVEN && child?._zod) {
-      const answer = isRecursive(child, stack, resolve2);
+      const answer = isRecursive(child, stack, resolve3);
       if (answer > result)
         result = answer;
     }
@@ -15980,7 +15980,7 @@ function isRecursive(inst, stack, resolve2) {
       const desc = Object.getOwnPropertyDescriptor(sh, key);
       if (spread && !desc.enumerable)
         continue;
-      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve2) : NONE;
+      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve3) : NONE;
       if (child > answer)
         answer = child;
     }
@@ -16044,7 +16044,7 @@ function isRecursive(inst, stack, resolve2) {
       break;
     // `$ZodLazy` caches its inner on the def, so a resolved edge is followed exactly
     case "lazy": {
-      const inner = def._cachedInner ?? (resolve2 ? inst._zod.innerType : void 0);
+      const inner = def._cachedInner ?? (resolve3 ? inst._zod.innerType : void 0);
       merge2(inner ? isRecursive(inner, stack, false) : ASSUMED);
       break;
     }
@@ -34482,7 +34482,7 @@ var Protocol = class {
           return;
         }
         const pollInterval = task2.pollInterval ?? this._options?.defaultTaskPollInterval ?? 1e3;
-        await new Promise((resolve2) => setTimeout(resolve2, pollInterval));
+        await new Promise((resolve3) => setTimeout(resolve3, pollInterval));
         options?.signal?.throwIfAborted();
       }
     } catch (error62) {
@@ -34499,7 +34499,7 @@ var Protocol = class {
    */
   request(request, resultSchema, options) {
     const { relatedRequestId, resumptionToken, onresumptiontoken, task, relatedTask } = options ?? {};
-    return new Promise((resolve2, reject) => {
+    return new Promise((resolve3, reject) => {
       const earlyReject = (error62) => {
         reject(error62);
       };
@@ -34577,7 +34577,7 @@ var Protocol = class {
           if (!parseResult.success) {
             reject(parseResult.error);
           } else {
-            resolve2(parseResult.data);
+            resolve3(parseResult.data);
           }
         } catch (error62) {
           reject(error62);
@@ -34839,12 +34839,12 @@ var Protocol = class {
       }
     } catch {
     }
-    return new Promise((resolve2, reject) => {
+    return new Promise((resolve3, reject) => {
       if (signal.aborted) {
         reject(new McpError(ErrorCode.InvalidRequest, "Request cancelled"));
         return;
       }
-      const timeoutId = setTimeout(resolve2, interval);
+      const timeoutId = setTimeout(resolve3, interval);
       signal.addEventListener("abort", () => {
         clearTimeout(timeoutId);
         reject(new McpError(ErrorCode.InvalidRequest, "Request cancelled"));
@@ -35984,7 +35984,7 @@ var McpServer = class {
     let task = createTaskResult.task;
     const pollInterval = task.pollInterval ?? 5e3;
     while (task.status !== "completed" && task.status !== "failed" && task.status !== "cancelled") {
-      await new Promise((resolve2) => setTimeout(resolve2, pollInterval));
+      await new Promise((resolve3) => setTimeout(resolve3, pollInterval));
       const updatedTask = await extra.taskStore.getTask(taskId);
       if (!updatedTask) {
         throw new McpError(ErrorCode.InternalError, `Task ${taskId} not found during polling`);
@@ -36648,12 +36648,12 @@ var StdioServerTransport = class {
     this.onclose?.();
   }
   send(message2) {
-    return new Promise((resolve2) => {
+    return new Promise((resolve3) => {
       const json2 = serializeMessage(message2);
       if (this._stdout.write(json2)) {
-        resolve2();
+        resolve3();
       } else {
-        this._stdout.once("drain", resolve2);
+        this._stdout.once("drain", resolve3);
       }
     });
   }
@@ -36878,8 +36878,8 @@ var Limiter = class {
    */
   async run(fn, onQueued) {
     if (this.#active >= this.#max) {
-      await new Promise((resolve2) => {
-        this.#waiting.push(resolve2);
+      await new Promise((resolve3) => {
+        this.#waiting.push(resolve3);
         onQueued?.();
       });
     } else {
@@ -36930,7 +36930,7 @@ function spawnGroup(bin, args, o) {
 var hasExited = (c) => c.exitCode !== null || c.signalCode !== null;
 function exited(c) {
   if (hasExited(c)) return Promise.resolve();
-  return new Promise((resolve2) => c.once("exit", () => resolve2()));
+  return new Promise((resolve3) => c.once("exit", () => resolve3()));
 }
 function signalGroup(c, sig, platform) {
   if (c.pid === void 0) return;
@@ -37035,14 +37035,14 @@ function errorText(e) {
   return JSON.stringify(e);
 }
 function freePort() {
-  return new Promise((resolve2, reject) => {
+  return new Promise((resolve3, reject) => {
     const s = createServer();
     s.unref();
     s.once("error", reject);
     s.listen(0, "127.0.0.1", () => {
       const a = s.address();
       const port = typeof a === "object" && a ? a.port : 0;
-      s.close(() => resolve2(port));
+      s.close(() => resolve3(port));
     });
   });
 }
@@ -37725,10 +37725,10 @@ import { lstatSync, mkdirSync as mkdirSync2, readdirSync, readFileSync as readFi
 import { basename, isAbsolute as isAbsolute2, join as join4, relative, resolve, sep } from "node:path";
 var devNull = process.platform === "win32" ? "NUL" : "/dev/null";
 function git(dir, args) {
-  return new Promise((resolve2, reject) => {
+  return new Promise((resolve3, reject) => {
     execFile("git", ["-C", dir, ...args], { maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err) reject(new Error(`git ${args[0]} failed: ${String(stderr).trim() || err.message}`));
-      else resolve2(stdout);
+      else resolve3(stdout);
     });
   });
 }
@@ -37837,10 +37837,10 @@ async function outwardSymlinks(wt) {
     try {
       const target = readlinkSync(link);
       if (isAbsolute2(target) || target.split(/[\\/]+/).includes("..")) throw new Error("absolute or ..");
-      const real = realpathSync(link);
-      const r = relative(root, real);
+      const real2 = realpathSync(link);
+      const r = relative(root, real2);
       const inside = r !== "" && r !== ".." && !r.startsWith(`..${sep}`) && !isAbsolute2(r);
-      if (!inside || real === dotGit || real.startsWith(dotGit + sep)) throw new Error("outside");
+      if (!inside || real2 === dotGit || real2.startsWith(dotGit + sep)) throw new Error("outside");
     } catch {
       bad.push(rel);
     }
@@ -37916,9 +37916,9 @@ async function runTask(deps, rec, text2, signal) {
     return p;
   };
   let next = pull();
-  const aborted2 = new Promise((resolve2) => {
-    if (signal.aborted) resolve2("abort");
-    else signal.addEventListener("abort", () => resolve2("abort"), { once: true });
+  const aborted2 = new Promise((resolve3) => {
+    if (signal.aborted) resolve3("abort");
+    else signal.addEventListener("abort", () => resolve3("abort"), { once: true });
   });
   const interrupt = () => backend.interrupt(rec.id).catch(() => {
   });
@@ -37926,8 +37926,8 @@ async function runTask(deps, rec, text2, signal) {
   let providerError;
   let pendingNudge;
   let wake;
-  let tick = new Promise((resolve2) => {
-    wake = resolve2;
+  let tick = new Promise((resolve3) => {
+    wake = resolve3;
   });
   const interval = setInterval(() => wake("tick"), tickMs);
   interval.unref();
@@ -37941,8 +37941,8 @@ async function runTask(deps, rec, text2, signal) {
         break;
       }
       if (r === "tick") {
-        tick = new Promise((resolve2) => {
-          wake = resolve2;
+        tick = new Promise((resolve3) => {
+          wake = resolve3;
         });
       } else if (r.done) {
         outcome = { status: "failed", error: "the opencode event stream ended before the task finished" };
@@ -38031,6 +38031,7 @@ Could not list changed files: ${message(e)}`;
 // src/tools.ts
 import { randomBytes as randomBytes2 } from "node:crypto";
 import { statSync as statSync4 } from "node:fs";
+import { homedir as homedir3 } from "node:os";
 
 // src/models.ts
 function modelTokens(s) {
@@ -38073,7 +38074,8 @@ function resolveModel(query, models, preferred) {
 }
 
 // src/project.ts
-import { statSync as statSync3 } from "node:fs";
+import { realpathSync as realpathSync2, statSync as statSync3 } from "node:fs";
+import { parse as parse3, resolve as resolve2, sep as sep2 } from "node:path";
 import { fileURLToPath } from "node:url";
 function isDir(p) {
   try {
@@ -38093,6 +38095,26 @@ function rootPath(uri) {
 function resolveProjectDir(argCwd, roots, processCwd) {
   const candidates = [argCwd, ...roots.map(rootPath), processCwd];
   return candidates.find((p) => typeof p === "string" && p !== "" && isDir(p));
+}
+function real(p) {
+  try {
+    return realpathSync2(p);
+  } catch {
+    return void 0;
+  }
+}
+function broadDirProblem(dir, homes) {
+  const d = real(dir) ?? resolve2(dir);
+  const why = (what) => `project directory ${dir} is too broad (${what}): a subagent there could read your whole home folder. Pass a project folder as cwd, or set SUBHARNESS_ALLOW_BROAD_DIR=true to allow it`;
+  if (parse3(d).root === d) return why("the file system root");
+  for (const h of homes) {
+    if (!h) continue;
+    const home = real(h);
+    if (!home) continue;
+    if (home === d) return why("your home directory");
+    if (home.startsWith(d.endsWith(sep2) ? d : d + sep2)) return why("a folder above your home directory");
+  }
+  return void 0;
 }
 
 // src/tools.ts
@@ -38174,8 +38196,8 @@ function registerTools(server2, deps) {
     let timer;
     try {
       const done = Promise.all(promises).then(() => true);
-      const timeout = new Promise((resolve2) => {
-        timer = setTimeout(() => resolve2(false), seconds * 1e3);
+      const timeout = new Promise((resolve3) => {
+        timer = setTimeout(() => resolve3(false), seconds * 1e3);
       });
       return await Promise.race([done, timeout]);
     } finally {
@@ -38210,6 +38232,11 @@ ${statusLine(rec)}`);
     throw new ToolError(
       `the ${agent} agent is not defined on this opencode server (SUBHARNESS_SERVER=${cfg.server.kind === "url" ? cfg.server.url : "shared"}). Read-only enforcement needs it: use private mode (SUBHARNESS_SERVER=private), or define ${PLUGIN_AGENTS.join(" and ")} in your opencode config.`
     );
+  };
+  const checkNotBroad = (dir) => {
+    if (cfg.allowBroadDir) return;
+    const problem = broadDirProblem(dir, [homedir3(), process.env.HOME]);
+    if (problem) throw new ToolError(problem);
   };
   const adopt = (id, description) => ({
     id,
@@ -38263,6 +38290,7 @@ ${statusLine(rec)}`);
     }
     const dir = resolveProjectDir(args.cwd, await roots(), deps.processCwd);
     if (!dir) throw new ToolError("no usable project directory: pass cwd");
+    checkNotBroad(dir);
     if (args.isolation && !await isGitWorkTree(dir)) {
       throw new ToolError(`isolation: "worktree" needs a git work tree, and ${dir} is not inside one; run read-only (no isolation) or pick a git repository as cwd`);
     }
@@ -38363,6 +38391,7 @@ ${statusLine(rec)}`);
       if (rec.agent === EDITOR && !rec.worktree) {
         throw new ToolError(`task ${id} uses ${rec.agent} without a worktree; only ${READER} runs outside one, so start a new task with isolation: "worktree"`);
       }
+      if (!rec.worktree) checkNotBroad(rec.cwd);
       await backend.start();
       await checkAgentAvailable(rec.agent, rec.cwd);
       delete rec.result;
@@ -38436,8 +38465,8 @@ ${report(rec)}`);
     let timer;
     const settled = await Promise.race([
       entry.promise,
-      new Promise((resolve2) => {
-        timer = setTimeout(() => resolve2(void 0), stopGraceMs);
+      new Promise((resolve3) => {
+        timer = setTimeout(() => resolve3(void 0), stopGraceMs);
       })
     ]);
     clearTimeout(timer);
@@ -38531,7 +38560,7 @@ async function main() {
 }
 function isMain() {
   try {
-    return realpathSync2(process.argv[1] ?? "") === realpathSync2(fileURLToPath2(import.meta.url));
+    return realpathSync3(process.argv[1] ?? "") === realpathSync3(fileURLToPath2(import.meta.url));
   } catch {
     return false;
   }

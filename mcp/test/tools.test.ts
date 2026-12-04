@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -184,6 +184,28 @@ test("an explicit cwd that does not exist is an error", async () => {
     assert.match(r.text, /does not exist/);
   } finally {
     await t.close();
+  }
+});
+
+test("a project directory of `/` or the home directory is refused unless SUBHARNESS_ALLOW_BROAD_DIR=true", async () => {
+  const t = await setup();
+  try {
+    for (const cwd of ["/", homedir()]) {
+      const r = await t.call("agent", { prompt: "x", description: "x", cwd });
+      assert.equal(r.isError, true, cwd);
+      assert.match(r.text, /too broad/, cwd);
+    }
+    assert.equal(t.backend.sessions.length, 0);
+  } finally {
+    await t.close();
+  }
+  const ok = await setup({ SUBHARNESS_ALLOW_BROAD_DIR: "true" });
+  try {
+    const r = await ok.call("agent", { prompt: "x", description: "x", cwd: homedir() });
+    assert.equal(r.isError, false, r.text);
+    assert.equal(ok.backend.sessions[0].cwd, homedir());
+  } finally {
+    await ok.close();
   }
 });
 
