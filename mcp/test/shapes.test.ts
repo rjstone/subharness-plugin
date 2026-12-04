@@ -14,6 +14,7 @@ import { SHAPES } from "../src/shapes/index.ts";
 import type { ShapeId } from "../src/shapes/index.ts";
 import { registerTools } from "../src/tools.ts";
 import { mapAgentType } from "../src/shapes/common.ts";
+import { BackendUnavailable } from "../src/opencode.ts";
 import { FakeBackend } from "./fake-backend.ts";
 
 async function listShape(shape: ShapeId) {
@@ -924,6 +925,31 @@ test("codex close_agent and list_agents label ids agent_id; spawn_agent JSON nam
     assert.doesNotMatch(c.text, /task_id/);
     const plain = JSON.parse((await t.call("spawn_agent", { message: "read it" })).text);
     assert.equal(plain.worktree, undefined);
+  } finally {
+    await t.close();
+  }
+});
+
+test("antigravity invoke_subagent keeps started entries when a later one fails with a backend error", async () => {
+  const t = await codexSession({}, undefined, false, "antigravity");
+  try {
+    const create = t.backend.createSession.bind(t.backend);
+    let n = 0;
+    t.backend.createSession = async (o) => {
+      if (++n === 2) throw new BackendUnavailable("opencode went away");
+      return create(o);
+    };
+    const r = await t.call("invoke_subagent", { Subagents: [
+      { TypeName: "research", Role: "One", Prompt: "look" },
+      { TypeName: "generalist", Role: "Two", Prompt: "look" },
+    ] });
+    assert.equal(r.isError, false, r.text);
+    assert.match(r.text, /^research: conversation id [A-Za-z0-9_-]+$/m);
+    assert.match(r.text, /^generalist: failed: .*opencode went away/m);
+    t.backend.createError = new BackendUnavailable("still gone");
+    const none = await t.call("invoke_subagent", { Subagents: [{ TypeName: "research", Role: "One", Prompt: "look" }] });
+    assert.equal(none.isError, true, none.text);
+    assert.match(none.text, /research: failed: .*still gone/);
   } finally {
     await t.close();
   }

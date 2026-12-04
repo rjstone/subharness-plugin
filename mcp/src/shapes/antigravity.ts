@@ -48,8 +48,8 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
         lines.push(`${s.TypeName}: ${ID_LABEL} ${r.records[0].id}`);
         started++;
       } catch (e) {
-        if (!(e instanceof ToolError)) throw e;
-        lines.push(`${s.TypeName}: refused: ${reason(e)}`);
+        // A refusal is that entry's alone; any other error (opencode unavailable) must not hide entries already started.
+        lines.push(`${s.TypeName}: ${e instanceof ToolError ? "refused" : "failed"}: ${reason(e)}`);
       }
     }
     return text([...warnings, ...lines].join("\n"), started === 0);

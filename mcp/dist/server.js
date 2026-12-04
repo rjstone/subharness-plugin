@@ -39103,8 +39103,7 @@ function register3(server2, ops, cfg) {
         lines.push(`${s.TypeName}: ${ID_LABEL} ${r.records[0].id}`);
         started4++;
       } catch (e) {
-        if (!(e instanceof ToolError)) throw e;
-        lines.push(`${s.TypeName}: refused: ${reason(e)}`);
+        lines.push(`${s.TypeName}: ${e instanceof ToolError ? "refused" : "failed"}: ${reason(e)}`);
       }
     }
     return text2([...warnings, ...lines].join("\n"), started4 === 0);
