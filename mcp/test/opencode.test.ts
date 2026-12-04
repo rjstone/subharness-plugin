@@ -286,6 +286,35 @@ test("private mode: two backends get their own port and state dir; env, agents a
   }
 });
 
+test("private mode: opencode gets only the allowlisted environment (plus SUBHARNESS_PASS_ENV)", async () => {
+  const bin = fakeBin();
+  const planted = { CLAUDE_CODE_TEST_SECRET: "s", FOO_TOKEN: "f", SUBHARNESS_TEST_SETTING: "x", TEST_PROVIDER_API_KEY: "k" };
+  const old = Object.fromEntries(Object.keys(planted).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, planted);
+  let spawnedEnv: NodeJS.ProcessEnv | undefined;
+  const spawnImpl = ((cmd: string, args: readonly string[], opts: SpawnOptions) => {
+    spawnedEnv = opts.env;
+    return spawn(cmd, args, opts);
+  }) as typeof spawn;
+  const b1 = new OpencodeBackend(loadConfig({ SUBHARNESS_OPENCODE_BIN: bin, SUBHARNESS_STATE_DIR: tmp() }), {}, spawnImpl);
+  const b2 = new OpencodeBackend(loadConfig({ SUBHARNESS_OPENCODE_BIN: bin, SUBHARNESS_STATE_DIR: tmp(), SUBHARNESS_PASS_ENV: "FOO_TOKEN" }), {});
+  try {
+    await b1.start();
+    await b2.start();
+    assert.equal(spawnedEnv?.CLAUDE_CODE_TEST_SECRET, undefined);
+    const e1 = await (await fetch(b1.baseUrl + "/fake/env")).json();
+    const e2 = await (await fetch(b2.baseUrl + "/fake/env")).json();
+    for (const k of ["CLAUDE_CODE_TEST_SECRET", "FOO_TOKEN", "SUBHARNESS_TEST_SETTING"]) assert.ok(!e1.envKeys.includes(k), k);
+    for (const k of ["PATH", "TEST_PROVIDER_API_KEY", "XDG_DATA_HOME", "OPENCODE_DISABLE_PROJECT_CONFIG"]) assert.ok(e1.envKeys.includes(k), k);
+    assert.ok(e2.envKeys.includes("FOO_TOKEN"));
+    assert.ok(!e2.envKeys.includes("CLAUDE_CODE_TEST_SECRET"));
+  } finally {
+    for (const [k, v] of Object.entries(old)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    await b1.stop();
+    await b2.stop();
+  }
+});
+
 test("private mode: backends on the same stateDir share the state dir, get their own ports, and see earlier sessions after a restart", async () => {
   const bin = fakeBin();
   const state = tmp();

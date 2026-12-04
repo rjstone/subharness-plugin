@@ -121,6 +121,19 @@ private server has its own data folder, so it **does not see those keys**. Give 
 keys through environment variables (the ones opencode reads, for example `OPENROUTER_API_KEY`) or
 in your opencode config as `"apiKey": "{env:MY_KEY}"`. opencode's own models need no key.
 
+The private server gets **only part of the MCP server's environment**, because opencode hands
+its environment to the shell tool, where a subagent could read it: the basics (`PATH`, `HOME`,
+`USER`, `SHELL`, temp folders, `TZ`, `TERM`, `LANG`, `LC_*` and the Windows equivalents), proxy
+and CA settings, `OPENCODE_*` and `XDG_CONFIG_HOME`, and provider settings: names ending in
+`_API_KEY`, `_API_TOKEN`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY` or `_BASE_URL`, `AZURE_*`, the AWS
+and Google Cloud settings, and the other variables opencode's built-in providers read (for example
+`HF_TOKEN`, `GITLAB_TOKEN`, `COPILOT_GITHUB_TOKEN`). Names starting with `CLAUDE`, `CCR_`, `MCP_`
+or `SUBHARNESS_` are never passed by these rules, so the host's session tokens stay out; so are
+`GITHUB_TOKEN` and any other variable not listed. To pass more, set `SUBHARNESS_PASS_ENV` to a
+comma-separated list of names, each optionally ending in `*` for a prefix (`MY_KEY,CORP_*`). An
+exact name there is passed even if it starts with an excluded prefix (for example
+`CLAUDE_CODE_USE_BEDROCK`, which opencode reads); a `*` entry never matches excluded names.
+
 ### Free models
 
 opencode's free models are rate-limited. A `free-limit` / HTTP 429 error fails the task with the
@@ -149,6 +162,7 @@ Set these in the MCP server's environment (for Claude Code, the shell you start 
 | `SUBHARNESS_EDITOR_SHELL` | `false` | give editing agents a shell (not sandboxed, see above) |
 | `SUBHARNESS_MAX_OUTPUT` | `40000` | characters of a report returned (0 = no cap) |
 | `SUBHARNESS_HTTP_TIMEOUT_MS` | `60000` | limit on each request to opencode's API (not the event stream of a run) |
+| `SUBHARNESS_PASS_ENV` | none | extra variables for the private opencode server (names, or prefixes ending in `*`; see "Keys") |
 | `SUBHARNESS_ALLOW_BROAD_DIR` | `false` | allow `/`, your home folder or a folder above it as the project directory |
 | `SUBHARNESS_STATE_DIR` | set by the plugin to its data folder (`${CLAUDE_PLUGIN_DATA}` in Claude Code); unset: `$XDG_STATE_HOME/subharness`, `~/.local/state/subharness` or `%LOCALAPPDATA%\subharness` | registry, worktrees and the private server's state |
 

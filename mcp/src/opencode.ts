@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ChildProcess } from "node:child_process";
 import type { Config } from "./config.ts";
+import { opencodeEnv } from "./env.ts";
 import type { Backend, BackendEvent, ModelInfo, PermissionRule } from "./backend.ts";
 import { exited, findExecutable, hasExited, killGroup, killGroupNow, spawnGroup } from "./process.ts";
 import type { SpawnFn } from "./process.ts";
@@ -219,8 +220,9 @@ export class OpencodeBackend implements Backend {
     // opencode.json into this server, so a file an agent wrote there could run code on the host (live-checked
     // with 2.4.4: plugins present at load and plugins added mid-run both stop loading; our agents still load).
     // opencode reads OPENCODE_CONFIG_PROJECT_DISABLE first, so a user's value of it must not override ours.
+    // Only an allowlist of our own environment is passed (env.ts): opencode hands it to the shell tool.
     const env: NodeJS.ProcessEnv = {
-      ...process.env, ...dirs, OPENCODE_PASSWORD: password, OPENCODE_DISABLE_PROJECT_CONFIG: "1", OPENCODE_CONFIG_PROJECT_DISABLE: "1",
+      ...opencodeEnv(process.env, this.cfg), ...dirs, OPENCODE_PASSWORD: password, OPENCODE_DISABLE_PROJECT_CONFIG: "1", OPENCODE_CONFIG_PROJECT_DISABLE: "1",
     };
     const content = mergeConfigContent(process.env.OPENCODE_CONFIG_CONTENT, this.extraAgents, PRIVATE_SETTINGS);
     if (content !== undefined) env.OPENCODE_CONFIG_CONTENT = content;

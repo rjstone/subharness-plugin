@@ -73,3 +73,11 @@ test("stateDir resolution", () => {
   assert.equal(loadConfig({ SUBHARNESS_STATE_DIR: "${CLAUDE_PLUGIN_DATA}", XDG_STATE_HOME: "/xdg" }, "linux", "/h").stateDir, "/xdg/subharness");
   assert.equal(loadConfig({ LOCALAPPDATA: "C:\\L" }, "win32", "C:\\u").stateDir, "C:\\L\\subharness");
 });
+
+test("SUBHARNESS_PASS_ENV: names and prefix globs", () => {
+  assert.deepEqual(loadConfig({}).passEnv, []);
+  assert.deepEqual(loadConfig({ SUBHARNESS_PASS_ENV: " FOO_TOKEN, MY_* ,," }).passEnv, ["FOO_TOKEN", "MY_*"]);
+  assert.throws(() => loadConfig({ SUBHARNESS_PASS_ENV: "*" }), /SUBHARNESS_PASS_ENV/);
+  assert.throws(() => loadConfig({ SUBHARNESS_PASS_ENV: "A*B" }), /SUBHARNESS_PASS_ENV/);
+  assert.throws(() => loadConfig({ SUBHARNESS_PASS_ENV: "BAD-NAME" }), /SUBHARNESS_PASS_ENV/);
+});

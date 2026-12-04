@@ -36858,6 +36858,15 @@ function stateDir(env, platform, home) {
   const xdg = str(env, "XDG_STATE_HOME");
   return xdg ? join(xdg, "subharness") : join(home, ".local", "state", "subharness");
 }
+function passEnv(env) {
+  const list = (str(env, "SUBHARNESS_PASS_ENV") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  for (const n of list) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*\*?$/.test(n)) {
+      throw new Error(`SUBHARNESS_PASS_ENV must list variable names, each optionally ending in *, got "${n}"`);
+    }
+  }
+  return list;
+}
 function loadConfig(env, platform = process.platform, home = homedir()) {
   return {
     server: server(env),
@@ -36878,6 +36887,7 @@ function loadConfig(env, platform = process.platform, home = homedir()) {
     httpTimeoutMs: positive(env, "SUBHARNESS_HTTP_TIMEOUT_MS", 6e4),
     allowBroadDir: bool(env, "SUBHARNESS_ALLOW_BROAD_DIR", false),
     preferredProviders: (str(env, "SUBHARNESS_PREFERRED_PROVIDERS") ?? "").split(",").map((s) => s.trim()).filter(Boolean),
+    passEnv: passEnv(env),
     stateDir: stateDir(env, platform, home)
   };
 }
@@ -36932,6 +36942,109 @@ import { mkdir } from "node:fs/promises";
 import { createServer } from "node:net";
 import { homedir as homedir2 } from "node:os";
 import { join as join3 } from "node:path";
+
+// src/env.ts
+var NAMES = /* @__PURE__ */ new Set([
+  // basics
+  "PATH",
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+  "TMPDIR",
+  "TMP",
+  "TEMP",
+  "TZ",
+  "TERM",
+  "COLORTERM",
+  "LANG",
+  "LANGUAGE",
+  // Windows basics
+  "SYSTEMROOT",
+  "COMSPEC",
+  "PATHEXT",
+  "WINDIR",
+  "USERPROFILE",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "PROGRAMDATA",
+  "PROGRAMFILES",
+  // network
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "NO_PROXY",
+  "ALL_PROXY",
+  "NODE_EXTRA_CA_CERTS",
+  "SSL_CERT_FILE",
+  "SSL_CERT_DIR",
+  "REQUESTS_CA_BUNDLE",
+  "CURL_CA_BUNDLE",
+  "NODE_USE_ENV_PROXY",
+  // the user's opencode config folder (the private server's data, state and cache folders are set by the caller)
+  "XDG_CONFIG_HOME",
+  // provider settings
+  "AWS_SESSION_TOKEN",
+  "AWS_REGION",
+  "AWS_DEFAULT_REGION",
+  "AWS_PROFILE",
+  "GOOGLE_APPLICATION_CREDENTIALS",
+  "GOOGLE_CLOUD_PROJECT",
+  "GOOGLE_CLOUD_LOCATION",
+  "VERTEX_LOCATION",
+  // provider credentials that fit no pattern below: the `env` names of opencode 2.4.4's built-in providers
+  // (models.dev catalog) and the names its binary reads. GITHUB_TOKEN is not here: no provider reads it
+  // (Copilot reads COPILOT_GITHUB_TOKEN), and hosts and CI set it for other purposes.
+  "AWS_BEARER_TOKEN_BEDROCK",
+  "GOOGLE_VERTEX_PROJECT",
+  "GOOGLE_VERTEX_LOCATION",
+  "COPILOT_GITHUB_TOKEN",
+  "CLOUDFLARE_ACCOUNT_ID",
+  "CLOUDFLARE_GATEWAY_ID",
+  "DATABRICKS_HOST",
+  "DATABRICKS_TOKEN",
+  "DIGITALOCEAN_ACCESS_TOKEN",
+  "FRIENDLI_TOKEN",
+  "GITLAB_TOKEN",
+  "GITLAB_INSTANCE_URL",
+  "GITLAB_AI_GATEWAY_URL",
+  "HF_TOKEN",
+  "MODAL_PROXY_TOKEN",
+  "NEON_AI_GATEWAY_TOKEN",
+  "SNOWFLAKE_ACCOUNT",
+  "SNOWFLAKE_CORTEX_PAT",
+  "SNOWFLAKE_CORTEX_TOKEN",
+  "WATSONX_AI_APIKEY",
+  "WATSONX_AI_PROJECT_ID",
+  "AICORE_SERVICE_KEY",
+  "AICORE_DEPLOYMENT_ID",
+  "AICORE_RESOURCE_GROUP",
+  "ABLIT_KEY",
+  "INFOMANIAK_PRODUCT_ID",
+  "RUNINFRA_GATEWAY_KEY",
+  "SUBMODEL_INSTAGEN_ACCESS_KEY",
+  "ZENIFRA_AI_KEY"
+]);
+var PREFIXES = ["LC_", "OPENCODE_", "AZURE_"];
+var SUFFIXES = ["_API_KEY", "_API_TOKEN", "_ACCESS_KEY_ID", "_SECRET_ACCESS_KEY", "_BASE_URL"];
+var EXCLUDED = ["CLAUDE", "CCR_", "SUBHARNESS_", "MCP_"];
+function allowed(upper) {
+  return NAMES.has(upper) || PREFIXES.some((p) => upper.startsWith(p)) || SUFFIXES.some((s) => upper.endsWith(s));
+}
+function opencodeEnv(parent, cfg) {
+  const exact = /* @__PURE__ */ new Set(), globs = [];
+  for (const p of cfg.passEnv) {
+    if (p.endsWith("*")) globs.push(p.slice(0, -1).toUpperCase());
+    else exact.add(p.toUpperCase());
+  }
+  const out = {};
+  for (const [name, value] of Object.entries(parent)) {
+    if (value === void 0) continue;
+    const upper = name.toUpperCase();
+    const excluded = EXCLUDED.some((p) => upper.startsWith(p));
+    if (exact.has(upper) || !excluded && (allowed(upper) || globs.some((g) => upper.startsWith(g)))) out[name] = value;
+  }
+  return out;
+}
 
 // src/process.ts
 import { spawn } from "node:child_process";
@@ -37189,7 +37302,7 @@ var OpencodeBackend = class {
     const password = randomBytes(24).toString("hex");
     const port = await freePort();
     const env = {
-      ...process.env,
+      ...opencodeEnv(process.env, this.cfg),
       ...dirs,
       OPENCODE_PASSWORD: password,
       OPENCODE_DISABLE_PROJECT_CONFIG: "1",

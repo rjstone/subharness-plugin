@@ -343,6 +343,13 @@ Rulings made while building v0.1 (the build ledger has the reasons). They amend 
   server with `OPENCODE_DISABLE_PROJECT_CONFIG=1`, so project formatters, LSP servers, plugins and
   `opencode.json` don't run inside it (a plugin written into a worktree's `.opencode/plugin/`
   would otherwise run on the host).
+- **Environment allowlist.** The private server no longer inherits the MCP server's whole
+  environment (in Claude Code, session and messaging tokens), since opencode passes it to the shell
+  tool. `opencodeEnv` (`mcp/src/env.ts`) keeps the basics, locale, proxy and CA settings,
+  `OPENCODE_*`, `XDG_CONFIG_HOME` and provider credentials (key-like suffixes, AWS, Azure and
+  Google Cloud settings, the other names opencode 2.4.4's providers read); names starting with
+  `CLAUDE`, `CCR_`, `SUBHARNESS_` or `MCP_` are excluded. `SUBHARNESS_PASS_ENV` adds names or
+  prefixes; only an exact name overrides the exclusions.
 - **Model, agent and variant** are set on the session, not per prompt; the server waits for a
   directory's lazily loaded models and agents before creating a session.
 - **Runs.** A nudge is an interrupt followed by a prompt; a guard stop ends `stopped` with the

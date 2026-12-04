@@ -27,10 +27,6 @@ git).
   3. Environment markers the harness sets for the server (Claude Code: `CLAUDECODE`,
      `CLAUDE_PROJECT_DIR`).
   `clientInfo` is self-reported: use it only to choose the shape, never for permissions.
-- [ ] **Pass opencode only the environment it needs.** The MCP server inherits the host's
-  environment (in Claude Code that includes session and messaging tokens) and hands
-  `process.env` to `opencode serve`. Use an allowlist: `PATH`, `HOME`, locale, proxy and CA
-  settings, provider key variables, `OPENCODE_*`.
 - [ ] **Host agent translation**: accept host agent definitions (`.claude/agents/*.md` first) as
   `subagent_type`, dropping metadata that doesn't apply and mapping `model` and `tools`.
 - [ ] **Direct edits of the host tree**, with a guarantee that a subagent never gets more power

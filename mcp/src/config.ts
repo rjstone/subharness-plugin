@@ -25,6 +25,8 @@ export interface Config {
   /** Allow `/`, the home directory or an ancestor of it as a task's project directory. */
   allowBroadDir: boolean;
   preferredProviders: string[];
+  /** Extra variables passed to the private opencode server: exact names, or a prefix ending in `*`. */
+  passEnv: string[];
   stateDir: string;
 }
 
@@ -76,6 +78,16 @@ function stateDir(env: Env, platform: NodeJS.Platform, home: string): string {
   return xdg ? join(xdg, "subharness") : join(home, ".local", "state", "subharness");
 }
 
+function passEnv(env: Env): string[] {
+  const list = (str(env, "SUBHARNESS_PASS_ENV") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  for (const n of list) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*\*?$/.test(n)) {
+      throw new Error(`SUBHARNESS_PASS_ENV must list variable names, each optionally ending in *, got "${n}"`);
+    }
+  }
+  return list;
+}
+
 export function loadConfig(
   env: Env,
   platform: NodeJS.Platform = process.platform,
@@ -101,6 +113,7 @@ export function loadConfig(
     allowBroadDir: bool(env, "SUBHARNESS_ALLOW_BROAD_DIR", false),
     preferredProviders: (str(env, "SUBHARNESS_PREFERRED_PROVIDERS") ?? "")
       .split(",").map((s) => s.trim()).filter(Boolean),
+    passEnv: passEnv(env),
     stateDir: stateDir(env, platform, home),
   };
 }
