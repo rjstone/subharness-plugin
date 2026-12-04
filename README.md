@@ -30,7 +30,7 @@ and so on) and the skill `subharness:subharness`, which tells the model when and
 | `agent` | `prompt`, `description`, `subagent_type`, `model`, `run_in_background`, `isolation: "worktree"`, `cwd`, `max_turns` | Starts a subagent and returns its report (foreground) or a `task_id` (background). A foreground call that runs past `SUBHARNESS_FOREGROUND_SECONDS` moves to the background. |
 | `send_message` | `task_id`, `message`, `run_in_background` | Continues a finished, stopped or interrupted task with its history (and worktree). |
 | `wait` | `task_id` (one or a list), `timeout_seconds` | Returns the reports of finished tasks; a task still running shows `running`, so call `wait` again. Also waits for tasks another window runs. |
-| `stop` | `task_id` | Interrupts a task and returns what it produced so far. A run that has not settled after 10 s is marked `stopped` and given up on. |
+| `stop` | `task_id` | Interrupts a task and returns what it produced so far. A run that has not settled after 10 s is marked `stopped` and given up on; it may keep running inside opencode for a while, so with its slot already freed more runs than `SUBHARNESS_MAX_TASKS` can briefly be active, and a `send_message` to it right away may find the session still busy. |
 | `list` | none | Tasks (newest first) with status and worktree path, and the two agent types `agent` accepts. |
 | `models` | `filter` | Models opencode can use, as `provider/model` ids; free ones are marked. |
 
@@ -53,7 +53,7 @@ days; worktrees are never deleted automatically.
   untracked links are not checked). `.env` files (any case, any folder; `.env.example` excepted)
   are refused to the read tool, and well-known key folders and files (`.ssh`, `.aws`,
   `.gnupg`, `.netrc`, `.config/gh`, `.claude/.credentials*`, `.docker/config.json`, `.kube`) and
-  `/proc/*/environ` and `cmdline` to the read and glob tools. The shell runs
+  `/proc/*/environ` and `cmdline` to the read tool (and to glob patterns that name them). The shell runs
   only `ls`, `cat`, `head`, `wc`, `pwd`, `git status`, `git log`, `git diff` and `git show`, with
   plain arguments: quotes, `\`, `$`, `=`, `~`, braces, brackets, redirects, pipes and command
   chaining are refused; so are arguments that are absolute paths or start with a dot (`..`, `./x`,
@@ -64,7 +64,10 @@ days; worktrees are never deleted automatically.
   Known gaps: opencode's grep tool can't be limited by path (its permission rules match the
   search pattern, not the files searched), and it searches hidden files, so a `.env` or a key
   folder inside the project that no ignore file excludes (a project that isn't a git repo, or a
-  `.env` missing from `.gitignore`) can show up in grep results; and a `.env` committed to git shows up in `git diff`, `git log -p` and
+  `.env` missing from `.gitignore`) can show up in grep results. The glob tool's rules likewise
+  match its pattern, so a broad pattern still lists the file names (names only, not contents)
+  inside such a key folder within the project; outside the project the outside-directory check
+  still applies. And a `.env` committed to git shows up in `git diff`, `git log -p` and
   `git show` output.
 - **Editing (`isolation: "worktree"`, type `subharness-editor`).** subharness creates a
   git worktree from the project's HEAD on a new `subharness/...` branch, in the plugin's data

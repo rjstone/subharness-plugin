@@ -36,7 +36,8 @@ Details and reasons are in `docs/superpowers/plans/2026-12-03-subharness-v0.1-le
 
 - [ ] After a reboot, a reused process id can make a dead window's task look owned and running.
 - [ ] Stale-lock removal is check-then-delete: two servers can race on a stale registry lock.
-- [ ] Tasks of a window that died show as running until some server restarts.
+- [ ] Tasks of a window that died show as running until some server restarts (`wait` on one
+  now marks it interrupted; `list` still shows it running).
 - [ ] `cat /dev/zero` (and similar) runs until the guards stop it.
 - [ ] An in-repo symlink pointing at `.opencode` gets past the string-based path denies.
 - [ ] Orphan worktree when session creation fails after the worktree is made; startup `.git`
@@ -56,6 +57,9 @@ Details and reasons are in `docs/superpowers/plans/2026-12-03-subharness-v0.1-le
 - [ ] The registry re-reads the whole `tasks.json` on every get and blocks on `Atomics.wait`
   while locked.
 - [ ] Reader shell gap: a bundled short option such as `git diff -pO/abs/file`.
+- [ ] `stop`: a run that settles just after the 10 s grace could have its final record replaced
+  by the "abandoned" one. Microtasks drain before the grace timer fires, so no window was found;
+  a guard would be untestable.
 
 ## Follow-ups from the first build
 

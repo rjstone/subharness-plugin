@@ -54,8 +54,9 @@ const allow = (action: string, resource = "*"): Rule => ({ action, resource, eff
 /**
  * `.env` files hold keys, which must not reach a third-party model. opencode's defaults `ask` before the read tool
  * opens one, and nobody answers a subagent's question, so deny instead: every case spelling (a case-insensitive
- * file system maps `.ENV` to `.env`), for the read and grep tools, any path. `.env.example` stays readable. The
- * reader's shell is kept off them by SHELL_PATH_DENY.
+ * file system maps `.ENV` to `.env`), for the read tool, any path. `.env.example` stays readable. The grep rules only
+ * refuse a search pattern that names a `.env` file: grep's resource is its pattern, not the files it searches, so they
+ * don't keep it out of `.env` files. The reader's shell is kept off them by SHELL_PATH_DENY.
  */
 const ENV_FILES: Rule[] = [
   ...["read", "grep"].flatMap((tool) => caseVariants(".env").flatMap((e) => [deny(tool, `*${e}`), deny(tool, `*${e}.*`)])),
@@ -86,11 +87,12 @@ function secretSpellings(loc: string): string[] {
 }
 
 /**
- * The reader's read and glob tools never touch a secret location: the location itself, anything below it, anywhere
- * in the path (read's resource is the file's path; glob's is its pattern), and `/proc/<pid>/environ` and
- * `cmdline` (a process's environment and arguments). opencode's grep tool takes its search pattern as the
- * resource, not the path it searches, so no rule can keep it out of a folder; external_directory still stops it
- * outside the project.
+ * The reader's read tool never opens a file in a secret location: the location itself, anything below it, anywhere
+ * in the path (read's resource is the file's path), and `/proc/<pid>/environ` and `cmdline` (a process's
+ * environment and arguments). glob's resource is its pattern, so its rules refuse a pattern that names such a
+ * location, but a broad pattern (every file in the project) still lists the file names inside one in the project
+ * (names only). opencode's grep tool likewise takes its search pattern as the resource, not the path it searches,
+ * so no rule can keep it out of a folder. external_directory still stops both outside the project.
  */
 const SECRET_FILES: Rule[] = ["read", "glob"].flatMap((tool) => [
   ...SECRET_LOCATIONS.flatMap(secretSpellings).flatMap((x) => [x, `${x}/*`, `*/${x}`, `*/${x}/*`].map((p) => deny(tool, p))),

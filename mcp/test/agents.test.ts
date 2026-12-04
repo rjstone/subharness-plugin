@@ -111,7 +111,7 @@ test("reader: shell arguments that leave the project or name a dotfile are denie
   }
 });
 
-test("reader and editor: .env files are denied to the read and grep tools in every case spelling", () => {
+test("reader and editor: .env files are denied to the read tool, and grep patterns naming them, in every case spelling", () => {
   for (const [name, rules] of ALL_RULE_SETS) {
     for (const p of [".env", "/w/.env", "/w/.ENV", "/w/.Env", "sub/.eNv", "/w/.env.local", "/w/.ENV.LOCAL", "/w/.env.", "/w/prod.env"]) {
       for (const tool of ["read", "grep"]) assert.equal(evaluate(effective(rules), tool, p), "deny", `${name} ${tool} ${p}`);
@@ -121,7 +121,7 @@ test("reader and editor: .env files are denied to the read and grep tools in eve
   }
 });
 
-test("reader: well-known secret locations are denied to the read and glob tools, in any case spelling", () => {
+test("reader: well-known secret locations are denied to the read tool, and glob patterns naming them, in any case spelling", () => {
   const rules = effective(reader.permissions);
   for (const p of ["/home/u/.ssh/id_ed25519", ".ssh/id_rsa", ".ssh", "/home/u/.ssh", "/home/u/.SSH/config", "/h/.Ssh/known_hosts",
     "/h/.aws/credentials", ".AWS/config", ".gnupg/private-keys-v1.d/x.key", "/h/.GnuPG/pubring.kbx", "/h/.netrc", ".NETRC",
