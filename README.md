@@ -51,7 +51,7 @@ days; worktrees are never deleted automatically.
   without checking where they lead, so a symlink in the project that points elsewhere is a way
   out (when the project is a git repository, `agent` warns about tracked links that leave it;
   untracked links are not checked). `.env` files (any case, any folder; `.env.example` excepted)
-  are refused to the read and grep tools, and well-known key folders and files (`.ssh`, `.aws`,
+  are refused to the read tool, and well-known key folders and files (`.ssh`, `.aws`,
   `.gnupg`, `.netrc`, `.config/gh`, `.claude/.credentials*`, `.docker/config.json`, `.kube`) and
   `/proc/*/environ` and `cmdline` to the read and glob tools. The shell runs
   only `ls`, `cat`, `head`, `wc`, `pwd`, `git status`, `git log`, `git diff` and `git show`, with
@@ -61,9 +61,10 @@ days; worktrees are never deleted automatically.
   (`--output`, `--ext-diff`, `--textconv`, `-c`, `-C`, `--no-index`, pager options and a few more;
   their long prefixes, so for example `git log --oneline` and `git status --short` are refused
   too, use `-s`). Searching uses opencode's glob and grep tools.
-  Known gaps: opencode's grep tool searches hidden files, so a `.env` that no ignore file
-  excludes (a project that isn't a git repo, or a `.env` missing from `.gitignore`) can show up
-  in grep results; and a `.env` committed to git shows up in `git diff`, `git log -p` and
+  Known gaps: opencode's grep tool can't be limited by path (its permission rules match the
+  search pattern, not the files searched), and it searches hidden files, so a `.env` or a key
+  folder inside the project that no ignore file excludes (a project that isn't a git repo, or a
+  `.env` missing from `.gitignore`) can show up in grep results; and a `.env` committed to git shows up in `git diff`, `git log -p` and
   `git show` output.
 - **Editing (`isolation: "worktree"`, type `subharness-editor`).** subharness creates a
   git worktree from the project's HEAD on a new `subharness/...` branch, in the plugin's data
