@@ -84,3 +84,4 @@ Copilot live check (controller, BYOK via OpenRouter, no GitHub login): PASS — 
 Final fix wave: DONE (2473213, e69e229, cfde5c1, b9ce6b5); 209 pass.
 Ruling: refuseNative lets false/null/[] through (e.g. fork_context:false) — those request what subharness does anyway — cost: none.
 Final re-review (4bb4a62..b9ce6b5, opus): all 12 findings + 2 additions fixed; 4 Minor residuals. Fixed 1 (strict Subagents entries), 3 (install hint via errorText), 4 (stderr log), 2 (comment) in the follow-up commit. Parked: resume/send paths never compute the symlink warning (pre-existing); Copilot mode:"background" wording "Moved to the background" (pre-existing). Final review: complete.
+Ruling: grok keeps the native 30-char name get_command_or_subagent_output; still <= 48 with any prefix (the maintainer's controller, 2026-12-04).

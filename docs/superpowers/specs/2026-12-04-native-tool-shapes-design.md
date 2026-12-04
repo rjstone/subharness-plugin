@@ -53,7 +53,10 @@ same message as today. Native features subharness can't honour (Antigravity `Wor
 
 Codex strips descriptions from schemas over 5000 bytes, Gemini and VS Code cap tool names at 64
 characters including `mcp_<server>_`: every shape's tool schema stays under 5000 bytes and every
-tool name under 30 characters.
+tool name under 30 characters, with one exception: Grok Build's native `get_command_or_subagent_output`
+is 30 characters and the grok shape keeps it. The 29 limit keeps prefixed names under the 64-character
+cap (VS Code prefix up to 18 characters, 48 in total; Gemini `mcp_subharness_` 45, Cline 42, Augment 41,
+Grok `subharness__` 42), so 30 still fits with any prefix (at most 48).
 
 ## Detection
 

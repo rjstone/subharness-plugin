@@ -13,9 +13,9 @@ const NOW_S = 0.001;
 const MAX_TIMEOUT_MS = 3_600_000;
 
 /** `asked` is the background argument: a foreground call that outlasted the limit says it moved, not that it started. */
-const started = (r: OpResult, asked: boolean): ToolResult =>
+const started = (r: OpResult, asked: boolean, resumed = false): ToolResult =>
   startedIn(r, HINT, (rec) => asked
-    ? `Background subagent started (subagent_id=${rec.id}).${worktreeLine(rec)}`
+    ? `Background subagent ${resumed ? "continued" : "started"} (subagent_id=${rec.id}).${worktreeLine(rec)}`
     : report(rec, "subagent_id", HINT), "subagent_id");
 
 function register(server: McpServer, ops: Ops, cfg: Config): void {
@@ -52,11 +52,12 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
   }, extra): Promise<ToolResult> => {
     const worktree = a.isolation === "worktree";
     const background = a.background ?? true;
-    if (a.cwd && worktree) throw new ToolError('cwd and isolation: "worktree" are mutually exclusive');
-    if (a.resume_from) {
-      if (a.cwd) throw new ToolError("cwd can't be used with resume_from: the resumed subagent keeps its directory");
+    if (a.cwd != null && a.cwd !== "" && worktree) throw new ToolError('cwd and isolation: "worktree" are mutually exclusive');
+    if (a.resume_from === "") throw new ToolError("resume_from is empty: pass the subagent_id of an earlier subagent, or leave it out");
+    if (a.resume_from != null) {
+      if (a.cwd != null) throw new ToolError("cwd can't be used with resume_from: the resumed subagent keeps its directory");
       await checkResume(ops, a.resume_from, undefined, worktree ? "worktree" : undefined, a.model ?? undefined);
-      return started(await ops.sendMessage({ task_id: a.resume_from, message: a.prompt, run_in_background: background }, extra), background);
+      return started(await ops.sendMessage({ task_id: a.resume_from, message: a.prompt, run_in_background: background }, extra), background, true);
     }
     return started(await ops.agent({
       ...mapAgentType(undefined, worktree),

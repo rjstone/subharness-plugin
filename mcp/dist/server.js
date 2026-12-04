@@ -39440,7 +39440,7 @@ var generic = { id: "generic", register: register9 };
 var HINT4 = "call get_command_or_subagent_output with this subagent_id";
 var NOW_S2 = 1e-3;
 var MAX_TIMEOUT_MS = 36e5;
-var started4 = (r, asked) => started(r, HINT4, (rec) => asked ? `Background subagent started (subagent_id=${rec.id}).${worktreeLine(rec)}` : report(rec, "subagent_id", HINT4), "subagent_id");
+var started4 = (r, asked, resumed = false) => started(r, HINT4, (rec) => asked ? `Background subagent ${resumed ? "continued" : "started"} (subagent_id=${rec.id}).${worktreeLine(rec)}` : report(rec, "subagent_id", HINT4), "subagent_id");
 function register10(server2, ops, cfg) {
   const max = cfg.foregroundSeconds;
   server2.registerTool("spawn_subagent", {
@@ -39466,11 +39466,12 @@ function register10(server2, ops, cfg) {
   }, tool(async (a, extra) => {
     const worktree = a.isolation === "worktree";
     const background = a.background ?? true;
-    if (a.cwd && worktree) throw new ToolError('cwd and isolation: "worktree" are mutually exclusive');
-    if (a.resume_from) {
-      if (a.cwd) throw new ToolError("cwd can't be used with resume_from: the resumed subagent keeps its directory");
+    if (a.cwd != null && a.cwd !== "" && worktree) throw new ToolError('cwd and isolation: "worktree" are mutually exclusive');
+    if (a.resume_from === "") throw new ToolError("resume_from is empty: pass the subagent_id of an earlier subagent, or leave it out");
+    if (a.resume_from != null) {
+      if (a.cwd != null) throw new ToolError("cwd can't be used with resume_from: the resumed subagent keeps its directory");
       await checkResume(ops, a.resume_from, void 0, worktree ? "worktree" : void 0, a.model ?? void 0);
-      return started4(await ops.sendMessage({ task_id: a.resume_from, message: a.prompt, run_in_background: background }, extra), background);
+      return started4(await ops.sendMessage({ task_id: a.resume_from, message: a.prompt, run_in_background: background }, extra), background, true);
     }
     return started4(await ops.agent({
       ...mapAgentType(void 0, worktree),
