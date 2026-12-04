@@ -51,7 +51,7 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
     refuseNative(a, ["interrupt", "items"]);
     const r = await ops.sendMessage({ task_id: a.target, message: a.message, run_in_background: true }, extra);
     if (failed(r)) return text(r.text, true);
-    return text(JSON.stringify({ agent_id: r.records[0]?.id ?? a.target }));
+    return text(JSON.stringify({ agent_id: r.records[0]?.id ?? a.target, ...(r.warning ? { warning: r.warning } : {}) }));
   }));
 
   server.registerTool("wait_agent", {

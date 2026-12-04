@@ -5,7 +5,7 @@ import type { Config } from "../config.ts";
 import { BackendUnavailable } from "../opencode.ts";
 import { EDITOR, READER, ToolError, errorText, failed, tool } from "../ops.ts";
 import type { Ops, ToolResult } from "../ops.ts";
-import { mapAgentType, registerCompanions, taskLines } from "./common.ts";
+import { mapAgentType, registerCompanions, taskLines, warned } from "./common.ts";
 import type { Shape } from "./index.ts";
 
 const ID_LABEL = "conversation id";
@@ -67,7 +67,7 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
     if (a.Recipient === "@children") throw new ToolError("@children is not supported: name a conversation id");
     const r = await ops.sendMessage({ task_id: a.Recipient, message: a.Message, run_in_background: true }, extra);
     if (failed(r) || r.records.length !== 1) return text(r.text, true);
-    return text(`Message sent to ${ID_LABEL} ${r.records[0].id}; it is running again. Call wait with it (wait takes it as task_id).`);
+    return text(warned(r, `Message sent to ${ID_LABEL} ${r.records[0].id}; it is running again. Call wait with it (wait takes it as task_id).`));
   }));
 
   server.registerTool("manage_subagents", {

@@ -2,7 +2,7 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Config } from "../config.ts";
-import { EDITOR, READER, ToolError, failed, report, statusLine, tool } from "../ops.ts";
+import { EDITOR, READER, ToolError, failed, pollReport, report, statusLine, tool } from "../ops.ts";
 import type { OpResult, Ops, ToolResult } from "../ops.ts";
 import type { TaskRecord } from "../registry.ts";
 
@@ -177,7 +177,7 @@ export function registerReadTool(server: McpServer, ops: Ops, cfg: Config, t: Re
     if (r.records.length !== 1) return { content: [{ type: "text", text: r.text }], isError: true };
     const rec = r.records[0];
     const note = r.notes[rec.id] && resumeNote(r.notes[rec.id], t.resumeTool);
-    return { content: [{ type: "text", text: `${note ? `${note}\n\n` : ""}${report(rec, "agent_id", t.hint)}` }] };
+    return { content: [{ type: "text", text: `${note ? `${note}\n\n` : ""}${pollReport(rec, "agent_id", t.name)}` }] };
   }));
 }
 

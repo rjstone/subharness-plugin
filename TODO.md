@@ -29,7 +29,7 @@ git).
   expanded `${CLAUDE_PLUGIN_ROOT}` path; `${CLAUDE_PLUGIN_DATA}` stays literal, so the state-dir
   fallback is used), and sends `clientInfo` `cursor-vscode` (now mapped to `cursor`). Needs network
   access to `api2/3/4.cursor.sh`, or every MCP server times out after 10 s. A model session needs a
-  login. The legacy `cursor-agent` CLI's client name is still unknown.
+  login. The legacy `cursor-agent` CLI's client name is `Cursor` (read from its 2026.12.02 bundle, not seen live; mapped to `cursor`).
 - [ ] **Before a Cursor marketplace submission**: its checklist wants every `${VAR}` in a plugin's MCP
   config declared in the manifest's `variables`; `.mcp.json` carries `${CLAUDE_PLUGIN_DATA}`, which
   Cursor leaves literal. Template fix: give `.cursor-plugin/plugin.json` inline `mcpServers` without
@@ -97,13 +97,6 @@ Details and reasons are in `docs/superpowers/plans/2026-12-03-subharness-v0.1-le
 - [ ] `stop`: a run that settles just after the 10 s grace could have its final record replaced
   by the "abandoned" one. Microtasks drain before the grace timer fires, so no window was found;
   a guard would be untestable.
-
-## Deferred minors from the v0.2 (native tool shapes) review
-
-- [ ] The symlink warning is computed only for new runs, never on resume or send paths
-  (`ops.sendMessage`), in every shape.
-- [ ] Copilot `task` with `mode: "background"` replies "Moved to the background" even when the
-  caller asked for background from the start.
 
 ## Follow-ups from the first build
 
