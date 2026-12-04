@@ -38368,12 +38368,15 @@ var WAIT_HINT = "call wait with this task_id";
 var BACKGROUND_TEXT = `Moved to the background; ${WAIT_HINT}.`;
 var ToolError = class extends Error {
 };
-function errorResult(e) {
+function errorText2(e) {
   let msg = e instanceof Error ? e.message : String(e);
   if (e instanceof BackendUnavailable && !msg.includes("SUBHARNESS_OPENCODE_BIN") && !msg.includes("SUBHARNESS_HTTP_TIMEOUT_MS")) {
     msg += ". Check that opencode v2 is installed: set SUBHARNESS_OPENCODE_BIN to its path, or SUBHARNESS_SERVER to a running opencode server.";
   }
-  return { content: [{ type: "text", text: `Error: ${msg}` }], isError: true };
+  return msg;
+}
+function errorResult(e) {
+  return { content: [{ type: "text", text: `Error: ${errorText2(e)}` }], isError: true };
 }
 function tool(fn) {
   return async (a, extra) => {
@@ -39084,7 +39087,7 @@ function register3(server2, ops, cfg) {
         Prompt: external_exports.string().min(1).describe("A clear, actionable task description for the subagent"),
         Workspace: external_exports.enum(["inherit", "branch"]).optional().describe("inherit (default): read-only; branch: isolated git worktree so it may edit"),
         Model: external_exports.string().optional().describe('Model as "provider/model[#variant]" or loose words (see models)')
-      })).min(1).max(8).describe("Subagents to launch concurrently")
+      }).strict()).min(1).max(8).describe("Subagents to launch concurrently")
     }
   }, tool(async (a, extra) => {
     let started4 = 0;
@@ -39104,7 +39107,8 @@ function register3(server2, ops, cfg) {
         lines.push(`${s.TypeName}: ${ID_LABEL} ${r.records[0].id}`);
         started4++;
       } catch (e) {
-        lines.push(`${s.TypeName}: ${e instanceof ToolError ? "refused" : "failed"}: ${reason(e)}`);
+        if (!(e instanceof ToolError) && !(e instanceof BackendUnavailable)) console.error("subharness: invoke_subagent entry failed:", e);
+        lines.push(`${s.TypeName}: ${e instanceof ToolError ? "refused" : "failed"}: ${e instanceof ToolError ? reason(e) : errorText2(e)}`);
       }
     }
     return text2([...warnings, ...lines].join("\n"), started4 === 0);

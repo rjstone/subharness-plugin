@@ -870,11 +870,12 @@ test("native parameters subharness can't honour are refused, naming the paramete
   }
 });
 
-test("an unknown key is refused in a generic and a native tool", async () => {
+test("an unknown key is refused in a generic and a native tool, nested entries too", async () => {
   for (const [shape, tool, args] of [
     ["generic", "agent", { prompt: "p", description: "d", bogus: 1 }],
     ["codex", "spawn_agent", { message: "p", bogus: 1 }],
     ["copilot", "list_agents", { bogus: 1 }],
+    ["antigravity", "invoke_subagent", { Subagents: [{ TypeName: "research", Role: "r", Prompt: "p", bogus: 1 }] }],
   ] as const) {
     const t = await codexSession({}, undefined, false, shape);
     try {

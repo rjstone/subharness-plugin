@@ -77,12 +77,17 @@ export interface Ops {
   models(a: { filter?: string }): Promise<OpResult>;
 }
 
-function errorResult(e: unknown): ToolResult {
+/** An error's message, with the opencode install hint when the backend is unavailable. */
+export function errorText(e: unknown): string {
   let msg = e instanceof Error ? e.message : String(e);
   if (e instanceof BackendUnavailable && !msg.includes("SUBHARNESS_OPENCODE_BIN") && !msg.includes("SUBHARNESS_HTTP_TIMEOUT_MS")) {
     msg += ". Check that opencode v2 is installed: set SUBHARNESS_OPENCODE_BIN to its path, or SUBHARNESS_SERVER to a running opencode server.";
   }
-  return { content: [{ type: "text", text: `Error: ${msg}` }], isError: true };
+  return msg;
+}
+
+function errorResult(e: unknown): ToolResult {
+  return { content: [{ type: "text", text: `Error: ${errorText(e)}` }], isError: true };
 }
 
 /** Wraps a tool handler: a string becomes a text result, and a thrown error an `isError` result. */

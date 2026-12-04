@@ -2,7 +2,8 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Config } from "../config.ts";
-import { EDITOR, READER, ToolError, failed, tool } from "../ops.ts";
+import { BackendUnavailable } from "../opencode.ts";
+import { EDITOR, READER, ToolError, errorText, failed, tool } from "../ops.ts";
 import type { Ops, ToolResult } from "../ops.ts";
 import { mapAgentType, registerCompanions, taskLines } from "./common.ts";
 import type { Shape } from "./index.ts";
@@ -31,7 +32,7 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
         Prompt: z.string().min(1).describe("A clear, actionable task description for the subagent"),
         Workspace: z.enum(["inherit", "branch"]).optional().describe("inherit (default): read-only; branch: isolated git worktree so it may edit"),
         Model: z.string().optional().describe('Model as "provider/model[#variant]" or loose words (see models)'),
-      })).min(1).max(8).describe("Subagents to launch concurrently"),
+      }).strict()).min(1).max(8).describe("Subagents to launch concurrently"),
     },
   }, tool(async (a: { Subagents: { TypeName: string; Role: string; Prompt: string; Workspace?: "inherit" | "branch"; Model?: string }[] }, extra): Promise<ToolResult> => {
     let started = 0;
@@ -49,7 +50,8 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
         started++;
       } catch (e) {
         // A refusal is that entry's alone; any other error (opencode unavailable) must not hide entries already started.
-        lines.push(`${s.TypeName}: ${e instanceof ToolError ? "refused" : "failed"}: ${reason(e)}`);
+        if (!(e instanceof ToolError) && !(e instanceof BackendUnavailable)) console.error("subharness: invoke_subagent entry failed:", e);
+        lines.push(`${s.TypeName}: ${e instanceof ToolError ? "refused" : "failed"}: ${e instanceof ToolError ? reason(e) : errorText(e)}`);
       }
     }
     return text([...warnings, ...lines].join("\n"), started === 0);
