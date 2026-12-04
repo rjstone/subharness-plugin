@@ -1925,10 +1925,10 @@ var require_keyword = __commonJS({
       if (def.async && !schemaEnv.$async)
         throw new Error("async keyword in sync schema");
     }
-    function useKeyword(gen, keyword, result) {
-      if (result === void 0)
+    function useKeyword(gen, keyword, result2) {
+      if (result2 === void 0)
         throw new Error(`keyword "${keyword}" failed to compile`);
-      return gen.scopeValue("keyword", typeof result == "function" ? { ref: result } : { ref: result, code: (0, codegen_1.stringify)(result) });
+      return gen.scopeValue("keyword", typeof result2 == "function" ? { ref: result2 } : { ref: result2, code: (0, codegen_1.stringify)(result2) });
     }
     function validSchemaType(schema, schemaType, allowUndefined = false) {
       return !schemaType.length || schemaType.some((st) => st === "array" ? Array.isArray(schema) : st === "object" ? schema && typeof schema == "object" && !Array.isArray(schema) : typeof schema == st || allowUndefined && typeof schema == "undefined");
@@ -4681,7 +4681,7 @@ var require_core = __commonJS({
       errorsText(errors = this.errors, { separator = ", ", dataVar = "data" } = {}) {
         if (!errors || errors.length === 0)
           return "No errors";
-        return errors.map((e) => `${dataVar}${e.instancePath} ${e.message}`).reduce((text2, msg) => text2 + separator + msg);
+        return errors.map((e) => `${dataVar}${e.instancePath} ${e.message}`).reduce((text, msg) => text + separator + msg);
       }
       $dataMetaSchema(metaSchema, keywordsJsonPointers) {
         const rules = this.RULES.all;
@@ -7768,9 +7768,9 @@ var ParseInputLazyPath = class {
     return this._cachedPath;
   }
 };
-var handleResult = (ctx, result) => {
-  if (isValid(result)) {
-    return { success: true, data: result.value };
+var handleResult = (ctx, result2) => {
+  if (isValid(result2)) {
+    return { success: true, data: result2.value };
   } else {
     if (!ctx.common.issues.length) {
       throw new Error("Validation failed but no issues detected.");
@@ -7841,21 +7841,21 @@ var ZodType = class {
     };
   }
   _parseSync(input2) {
-    const result = this._parse(input2);
-    if (isAsync(result)) {
+    const result2 = this._parse(input2);
+    if (isAsync(result2)) {
       throw new Error("Synchronous parse encountered promise.");
     }
-    return result;
+    return result2;
   }
   _parseAsync(input2) {
-    const result = this._parse(input2);
-    return Promise.resolve(result);
+    const result2 = this._parse(input2);
+    return Promise.resolve(result2);
   }
   parse(data, params) {
-    const result = this.safeParse(data, params);
-    if (result.success)
-      return result.data;
-    throw result.error;
+    const result2 = this.safeParse(data, params);
+    if (result2.success)
+      return result2.data;
+    throw result2.error;
   }
   safeParse(data, params) {
     const ctx = {
@@ -7870,8 +7870,8 @@ var ZodType = class {
       data,
       parsedType: getParsedType(data)
     };
-    const result = this._parseSync({ data, path: ctx.path, parent: ctx });
-    return handleResult(ctx, result);
+    const result2 = this._parseSync({ data, path: ctx.path, parent: ctx });
+    return handleResult(ctx, result2);
   }
   "~validate"(data) {
     const ctx = {
@@ -7887,9 +7887,9 @@ var ZodType = class {
     };
     if (!this["~standard"].async) {
       try {
-        const result = this._parseSync({ data, path: [], parent: ctx });
-        return isValid(result) ? {
-          value: result.value
+        const result2 = this._parseSync({ data, path: [], parent: ctx });
+        return isValid(result2) ? {
+          value: result2.value
         } : {
           issues: ctx.common.issues
         };
@@ -7903,17 +7903,17 @@ var ZodType = class {
         };
       }
     }
-    return this._parseAsync({ data, path: [], parent: ctx }).then((result) => isValid(result) ? {
-      value: result.value
+    return this._parseAsync({ data, path: [], parent: ctx }).then((result2) => isValid(result2) ? {
+      value: result2.value
     } : {
       issues: ctx.common.issues
     });
   }
   async parseAsync(data, params) {
-    const result = await this.safeParseAsync(data, params);
-    if (result.success)
-      return result.data;
-    throw result.error;
+    const result2 = await this.safeParseAsync(data, params);
+    if (result2.success)
+      return result2.data;
+    throw result2.error;
   }
   async safeParseAsync(data, params) {
     const ctx = {
@@ -7929,8 +7929,8 @@ var ZodType = class {
       parsedType: getParsedType(data)
     };
     const maybeAsyncResult = this._parse({ data, path: ctx.path, parent: ctx });
-    const result = await (isAsync(maybeAsyncResult) ? maybeAsyncResult : Promise.resolve(maybeAsyncResult));
-    return handleResult(ctx, result);
+    const result2 = await (isAsync(maybeAsyncResult) ? maybeAsyncResult : Promise.resolve(maybeAsyncResult));
+    return handleResult(ctx, result2);
   }
   refine(check2, message2) {
     const getIssueProperties = (val) => {
@@ -7943,13 +7943,13 @@ var ZodType = class {
       }
     };
     return this._refinement((val, ctx) => {
-      const result = check2(val);
+      const result2 = check2(val);
       const setError = () => ctx.addIssue({
         code: ZodIssueCode.custom,
         ...getIssueProperties(val)
       });
-      if (typeof Promise !== "undefined" && result instanceof Promise) {
-        return result.then((data) => {
+      if (typeof Promise !== "undefined" && result2 instanceof Promise) {
+        return result2.then((data) => {
           if (!data) {
             setError();
             return false;
@@ -7958,7 +7958,7 @@ var ZodType = class {
           }
         });
       }
-      if (!result) {
+      if (!result2) {
         setError();
         return false;
       } else {
@@ -9453,14 +9453,14 @@ var ZodArray = class _ZodArray extends ZodType {
     if (ctx.common.async) {
       return Promise.all([...ctx.data].map((item, i) => {
         return def.type._parseAsync(new ParseInputLazyPath(ctx, item, ctx.path, i));
-      })).then((result2) => {
-        return ParseStatus.mergeArray(status, result2);
+      })).then((result3) => {
+        return ParseStatus.mergeArray(status, result3);
       });
     }
-    const result = [...ctx.data].map((item, i) => {
+    const result2 = [...ctx.data].map((item, i) => {
       return def.type._parseSync(new ParseInputLazyPath(ctx, item, ctx.path, i));
     });
-    return ParseStatus.mergeArray(status, result);
+    return ParseStatus.mergeArray(status, result2);
   }
   get element() {
     return this._def.type;
@@ -9866,18 +9866,18 @@ var ZodUnion = class extends ZodType {
     const { ctx } = this._processInputParams(input2);
     const options = this._def.options;
     function handleResults(results) {
-      for (const result of results) {
-        if (result.result.status === "valid") {
-          return result.result;
+      for (const result2 of results) {
+        if (result2.result.status === "valid") {
+          return result2.result;
         }
       }
-      for (const result of results) {
-        if (result.result.status === "dirty") {
-          ctx.common.issues.push(...result.ctx.common.issues);
-          return result.result;
+      for (const result2 of results) {
+        if (result2.result.status === "dirty") {
+          ctx.common.issues.push(...result2.ctx.common.issues);
+          return result2.result;
         }
       }
-      const unionErrors = results.map((result) => new ZodError(result.ctx.common.issues));
+      const unionErrors = results.map((result2) => new ZodError(result2.ctx.common.issues));
       addIssueToContext(ctx, {
         code: ZodIssueCode.invalid_union,
         unionErrors
@@ -9915,15 +9915,15 @@ var ZodUnion = class extends ZodType {
           },
           parent: null
         };
-        const result = option._parseSync({
+        const result2 = option._parseSync({
           data: ctx.data,
           path: ctx.path,
           parent: childCtx
         });
-        if (result.status === "valid") {
-          return result;
-        } else if (result.status === "dirty" && !dirty) {
-          dirty = { result, ctx: childCtx };
+        if (result2.status === "valid") {
+          return result2;
+        } else if (result2.status === "dirty" && !dirty) {
+          dirty = { result: result2, ctx: childCtx };
         }
         if (childCtx.common.issues.length) {
           issues.push(childCtx.common.issues);
@@ -10472,9 +10472,9 @@ var ZodFunction = class _ZodFunction extends ZodType {
           error62.addIssue(makeArgsIssue(args, e));
           throw error62;
         });
-        const result = await Reflect.apply(fn, this, parsedArgs);
-        const parsedReturns = await me._def.returns._def.type.parseAsync(result, params).catch((e) => {
-          error62.addIssue(makeReturnsIssue(result, e));
+        const result2 = await Reflect.apply(fn, this, parsedArgs);
+        const parsedReturns = await me._def.returns._def.type.parseAsync(result2, params).catch((e) => {
+          error62.addIssue(makeReturnsIssue(result2, e));
           throw error62;
         });
         return parsedReturns;
@@ -10486,10 +10486,10 @@ var ZodFunction = class _ZodFunction extends ZodType {
         if (!parsedArgs.success) {
           throw new ZodError([makeArgsIssue(args, parsedArgs.error)]);
         }
-        const result = Reflect.apply(fn, this, parsedArgs.data);
-        const parsedReturns = me._def.returns.safeParse(result, params);
+        const result2 = Reflect.apply(fn, this, parsedArgs.data);
+        const parsedReturns = me._def.returns.safeParse(result2, params);
         if (!parsedReturns.success) {
-          throw new ZodError([makeReturnsIssue(result, parsedReturns.error)]);
+          throw new ZodError([makeReturnsIssue(result2, parsedReturns.error)]);
         }
         return parsedReturns.data;
       });
@@ -10741,43 +10741,43 @@ var ZodEffects = class extends ZodType {
         return Promise.resolve(processed).then(async (processed2) => {
           if (status.value === "aborted")
             return INVALID;
-          const result = await this._def.schema._parseAsync({
+          const result2 = await this._def.schema._parseAsync({
             data: processed2,
             path: ctx.path,
             parent: ctx
           });
-          if (result.status === "aborted")
+          if (result2.status === "aborted")
             return INVALID;
-          if (result.status === "dirty")
-            return DIRTY(result.value);
+          if (result2.status === "dirty")
+            return DIRTY(result2.value);
           if (status.value === "dirty")
-            return DIRTY(result.value);
-          return result;
+            return DIRTY(result2.value);
+          return result2;
         });
       } else {
         if (status.value === "aborted")
           return INVALID;
-        const result = this._def.schema._parseSync({
+        const result2 = this._def.schema._parseSync({
           data: processed,
           path: ctx.path,
           parent: ctx
         });
-        if (result.status === "aborted")
+        if (result2.status === "aborted")
           return INVALID;
-        if (result.status === "dirty")
-          return DIRTY(result.value);
+        if (result2.status === "dirty")
+          return DIRTY(result2.value);
         if (status.value === "dirty")
-          return DIRTY(result.value);
-        return result;
+          return DIRTY(result2.value);
+        return result2;
       }
     }
     if (effect.type === "refinement") {
       const executeRefinement = (acc) => {
-        const result = effect.refinement(acc, checkCtx);
+        const result2 = effect.refinement(acc, checkCtx);
         if (ctx.common.async) {
-          return Promise.resolve(result);
+          return Promise.resolve(result2);
         }
-        if (result instanceof Promise) {
+        if (result2 instanceof Promise) {
           throw new Error("Async refinement encountered during synchronous parse operation. Use .parseAsync instead.");
         }
         return acc;
@@ -10815,18 +10815,18 @@ var ZodEffects = class extends ZodType {
         });
         if (!isValid(base))
           return INVALID;
-        const result = effect.transform(base.value, checkCtx);
-        if (result instanceof Promise) {
+        const result2 = effect.transform(base.value, checkCtx);
+        if (result2 instanceof Promise) {
           throw new Error(`Asynchronous transform encountered during synchronous parse operation. Use .parseAsync instead.`);
         }
-        return { status: status.value, value: result };
+        return { status: status.value, value: result2 };
       } else {
         return this._def.schema._parseAsync({ data: ctx.data, path: ctx.path, parent: ctx }).then((base) => {
           if (!isValid(base))
             return INVALID;
-          return Promise.resolve(effect.transform(base.value, checkCtx)).then((result) => ({
+          return Promise.resolve(effect.transform(base.value, checkCtx)).then((result2) => ({
             status: status.value,
-            value: result
+            value: result2
           }));
         });
       }
@@ -10923,18 +10923,18 @@ var ZodCatch = class extends ZodType {
         issues: []
       }
     };
-    const result = this._def.innerType._parse({
+    const result2 = this._def.innerType._parse({
       data: newCtx.data,
       path: newCtx.path,
       parent: {
         ...newCtx
       }
     });
-    if (isAsync(result)) {
-      return result.then((result2) => {
+    if (isAsync(result2)) {
+      return result2.then((result3) => {
         return {
           status: "valid",
-          value: result2.status === "valid" ? result2.value : this._def.catchValue({
+          value: result3.status === "valid" ? result3.value : this._def.catchValue({
             get error() {
               return new ZodError(newCtx.common.issues);
             },
@@ -10945,7 +10945,7 @@ var ZodCatch = class extends ZodType {
     } else {
       return {
         status: "valid",
-        value: result.status === "valid" ? result.value : this._def.catchValue({
+        value: result2.status === "valid" ? result2.value : this._def.catchValue({
           get error() {
             return new ZodError(newCtx.common.issues);
           },
@@ -11058,14 +11058,14 @@ var ZodPipeline = class _ZodPipeline extends ZodType {
 };
 var ZodReadonly = class extends ZodType {
   _parse(input2) {
-    const result = this._def.innerType._parse(input2);
+    const result2 = this._def.innerType._parse(input2);
     const freeze = (data) => {
       if (isValid(data)) {
         data.value = Object.freeze(data.value);
       }
       return data;
     };
-    return isAsync(result) ? result.then((data) => freeze(data)) : freeze(result);
+    return isAsync(result2) ? result2.then((data) => freeze(data)) : freeze(result2);
   }
   unwrap() {
     return this._def.innerType;
@@ -12565,7 +12565,7 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
   return fieldErrors;
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
-  const result = { errors: [] };
+  const result2 = { errors: [] };
   const processError = (error63, path = []) => {
     var _a3;
     for (const issue2 of error63.issues) {
@@ -12578,10 +12578,10 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
       } else {
         const fullpath = [...path, ...issue2.path];
         if (fullpath.length === 0) {
-          result.errors.push(mapper(issue2));
+          result2.errors.push(mapper(issue2));
           continue;
         }
-        let curr = result;
+        let curr = result2;
         let i = 0;
         while (i < fullpath.length) {
           const el = fullpath[i];
@@ -12611,7 +12611,7 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
     }
   };
   processError(error62);
-  return result;
+  return result2;
 }
 function toDotPath(_path) {
   const segs = [];
@@ -12649,16 +12649,16 @@ function finalizeParams(callee, params) {
 var _parse = (_Err) => {
   const fn = (schema, value, _ctx, _params) => {
     const ctx = _ctx ? { ..._ctx, async: false } : { async: false };
-    const result = schema._zod.run({ value, issues: [] }, ctx);
-    if (result instanceof Promise) {
+    const result2 = schema._zod.run({ value, issues: [] }, ctx);
+    if (result2 instanceof Promise) {
       throw new $ZodAsyncError();
     }
-    if (result.issues.length) {
-      const e = new (_params?.Err ?? _Err)(result.issues.map((iss) => finalizeIssue(iss, ctx, config())));
+    if (result2.issues.length) {
+      const e = new (_params?.Err ?? _Err)(result2.issues.map((iss) => finalizeIssue(iss, ctx, config())));
       captureStackTrace(e, _params?.callee ?? fn);
       throw e;
     }
-    return result.value;
+    return result2.value;
   };
   return fn;
 };
@@ -12666,26 +12666,26 @@ var parse = /* @__PURE__ */ _parse($ZodRealError);
 var _parseAsync = (_Err) => {
   const fn = async (schema, value, _ctx, params) => {
     const ctx = _ctx ? { ..._ctx, async: true } : { async: true };
-    let result = schema._zod.run({ value, issues: [] }, ctx);
-    if (result instanceof Promise)
-      result = await result;
-    if (result.issues.length) {
-      const e = new (params?.Err ?? _Err)(result.issues.map((iss) => finalizeIssue(iss, ctx, config())));
+    let result2 = schema._zod.run({ value, issues: [] }, ctx);
+    if (result2 instanceof Promise)
+      result2 = await result2;
+    if (result2.issues.length) {
+      const e = new (params?.Err ?? _Err)(result2.issues.map((iss) => finalizeIssue(iss, ctx, config())));
       captureStackTrace(e, params?.callee ?? fn);
       throw e;
     }
-    return result.value;
+    return result2.value;
   };
   return fn;
 };
 var parseAsync = /* @__PURE__ */ _parseAsync($ZodRealError);
 var _safeParse = (_Err) => (schema, value, _ctx) => {
   const ctx = _ctx ? { ..._ctx, async: false } : { async: false };
-  const result = schema._zod.run({ value, issues: [] }, ctx);
-  if (result instanceof Promise) {
+  const result2 = schema._zod.run({ value, issues: [] }, ctx);
+  if (result2 instanceof Promise) {
     throw new $ZodAsyncError();
   }
-  return result.issues.length ? failure(_Err, result.issues, ctx) : { success: true, data: result.value };
+  return result2.issues.length ? failure(_Err, result2.issues, ctx) : { success: true, data: result2.value };
 };
 var safeParse = /* @__PURE__ */ _safeParse($ZodRealError);
 function failure(Err, issues, ctx) {
@@ -12709,10 +12709,10 @@ function failure(Err, issues, ctx) {
 }
 var _safeParseAsync = (_Err) => async (schema, value, _ctx) => {
   const ctx = _ctx ? { ..._ctx, async: true } : { async: true };
-  let result = schema._zod.run({ value, issues: [] }, ctx);
-  if (result instanceof Promise)
-    result = await result;
-  return result.issues.length ? failure(_Err, result.issues, ctx) : { success: true, data: result.value };
+  let result2 = schema._zod.run({ value, issues: [] }, ctx);
+  if (result2 instanceof Promise)
+    result2 = await result2;
+  return result2.issues.length ? failure(_Err, result2.issues, ctx) : { success: true, data: result2.value };
 };
 var safeParseAsync = /* @__PURE__ */ _safeParseAsync($ZodRealError);
 var COMPILE_INVALID = /* @__PURE__ */ Symbol.for("zod.compile.invalid");
@@ -12730,24 +12730,24 @@ var validate = ((schema, value, _ctx) => {
 function validateFallback(schema, value, _ctx) {
   const ctx = _ctx ? { ..._ctx, async: false, abortEarly: true } : { async: false, abortEarly: true };
   const fallbackRun = schema._zod.bag.fallbackRun;
-  let result;
+  let result2;
   if (fallbackRun) {
     ctx[COMPILE_FALLBACK] = true;
-    result = fallbackRun({ value, issues: [] }, ctx);
+    result2 = fallbackRun({ value, issues: [] }, ctx);
   } else {
-    result = schema._zod.run({ value, issues: [] }, ctx);
+    result2 = schema._zod.run({ value, issues: [] }, ctx);
   }
-  if (result instanceof Promise) {
+  if (result2 instanceof Promise) {
     throw new $ZodAsyncError();
   }
-  return result.issues.length === 0;
+  return result2.issues.length === 0;
 }
 var validateAsync = async (schema, value, _ctx) => {
   const ctx = _ctx ? { ..._ctx, async: true, abortEarly: true } : { async: true, abortEarly: true };
-  let result = schema._zod.run({ value, issues: [] }, ctx);
-  if (result instanceof Promise)
-    result = await result;
-  return result.issues.length === 0;
+  let result2 = schema._zod.run({ value, issues: [] }, ctx);
+  if (result2 instanceof Promise)
+    result2 = await result2;
+  return result2.issues.length === 0;
 };
 var _encode = (_Err) => {
   const parse4 = _parse(_Err);
@@ -13381,22 +13381,22 @@ var $ZodCheckEndsWith = /* @__PURE__ */ $constructor("$ZodCheckEndsWith", (inst,
     });
   };
 });
-function handleCheckPropertyResult(result, payload, property) {
-  if (result.issues.length) {
-    payload.issues.push(...prefixIssues(property, result.issues));
+function handleCheckPropertyResult(result2, payload, property) {
+  if (result2.issues.length) {
+    payload.issues.push(...prefixIssues(property, result2.issues));
   }
 }
 var $ZodCheckProperty = /* @__PURE__ */ $constructor("$ZodCheckProperty", (inst, def) => {
   $ZodCheck.init(inst, def);
   inst._zod.check = (payload) => {
-    const result = def.schema._zod.run({
+    const result2 = def.schema._zod.run({
       value: payload.value[def.property],
       issues: []
     }, {});
-    if (result instanceof Promise) {
-      return result.then((result2) => handleCheckPropertyResult(result2, payload, def.property));
+    if (result2 instanceof Promise) {
+      return result2.then((result3) => handleCheckPropertyResult(result3, payload, def.property));
     }
-    handleCheckPropertyResult(result, payload, def.property);
+    handleCheckPropertyResult(result2, payload, def.property);
     return;
   };
 });
@@ -13415,12 +13415,12 @@ var $ZodCheckProperties = /* @__PURE__ */ $constructor("$ZodCheckProperties", (i
     const input2 = payload.value;
     let proms;
     for (const [key, schema] of entries) {
-      const result = schema._zod.run({ value: input2[key], issues: [] }, {});
-      if (result instanceof Promise) {
+      const result2 = schema._zod.run({ value: input2[key], issues: [] }, {});
+      if (result2 instanceof Promise) {
         proms ?? (proms = []);
-        proms.push(result.then((result2) => handleCheckPropertyResult(result2, payload, key)));
+        proms.push(result2.then((result3) => handleCheckPropertyResult(result3, payload, key)));
       } else {
-        handleCheckPropertyResult(result, payload, key);
+        handleCheckPropertyResult(result2, payload, key);
       }
     }
     if (proms)
@@ -13590,13 +13590,13 @@ var $ZodType = /* @__PURE__ */ $constructor("$ZodType", (inst, def) => {
         }
         return handleCanaryResult(canary, payload, ctx);
       }
-      const result = inst._zod.parse(payload, ctx);
-      if (result instanceof Promise) {
+      const result2 = inst._zod.parse(payload, ctx);
+      if (result2 instanceof Promise) {
         if (ctx.async === false)
           throw new $ZodAsyncError();
-        return result.then((result2) => runChecks(result2, checks, ctx));
+        return result2.then((result3) => runChecks(result3, checks, ctx));
       }
-      return runChecks(result, checks, ctx);
+      return runChecks(result2, checks, ctx);
     };
   }
 }, {
@@ -14276,11 +14276,11 @@ function capSize(inst, size) {
 var arraySize = (input2) => Array.isArray(input2) ? input2.length : -1;
 var mapSize = (input2) => input2 instanceof Map ? input2.size : -1;
 var setSize = (input2) => input2 instanceof Set ? input2.size : -1;
-function handleArrayResult(result, final, index) {
-  if (result.issues.length) {
-    final.issues.push(...prefixIssues(index, result.issues));
+function handleArrayResult(result2, final, index) {
+  if (result2.issues.length) {
+    final.issues.push(...prefixIssues(index, result2.issues));
   }
-  final.value[index] = result.value;
+  final.value[index] = result2.value;
 }
 var $ZodArray = /* @__PURE__ */ $constructor("$ZodArray", (inst, def) => {
   $ZodType.init(inst, def);
@@ -14302,15 +14302,15 @@ var $ZodArray = /* @__PURE__ */ $constructor("$ZodArray", (inst, def) => {
     const abortEarly = ctx?.abortEarly;
     for (let i = 0; i < input2.length; i++) {
       const item = input2[i];
-      const result = def.element._zod.run({
+      const result2 = def.element._zod.run({
         value: item,
         issues: []
       }, ctx);
-      if (result instanceof Promise) {
-        proms.push(result.then((result2) => handleArrayResult(result2, payload, i)));
+      if (result2 instanceof Promise) {
+        proms.push(result2.then((result3) => handleArrayResult(result3, payload, i)));
       } else {
-        handleArrayResult(result, payload, i);
-        if (abortEarly && result.issues.length !== 0 && aborted(result))
+        handleArrayResult(result2, payload, i);
+        if (abortEarly && result2.issues.length !== 0 && aborted(result2))
           break;
       }
     }
@@ -14321,20 +14321,20 @@ var $ZodArray = /* @__PURE__ */ $constructor("$ZodArray", (inst, def) => {
   };
   capSize(inst, arraySize);
 });
-function handlePropertyResult(result, final, key, input2, optin, optout) {
+function handlePropertyResult(result2, final, key, input2, optin, optout) {
   const isPresent = key in input2;
   const isOptionalOut = optout === "optional";
   if (!isPresent && isOptionalOut && optin === "optional") {
     return;
   }
-  if (result.issues.length) {
+  if (result2.issues.length) {
     if (optin !== void 0 && isOptionalOut && !isPresent) {
       return;
     }
-    final.issues.push(...prefixIssues(key, result.issues));
+    final.issues.push(...prefixIssues(key, result2.issues));
   }
   if (!isPresent && optin === void 0) {
-    if (!result.issues.length) {
+    if (!result2.issues.length) {
       final.issues.push({
         code: "invalid_type",
         expected: "nonoptional",
@@ -14344,12 +14344,12 @@ function handlePropertyResult(result, final, key, input2, optin, optout) {
     }
     return;
   }
-  if (result.value === void 0) {
+  if (result2.value === void 0) {
     if (isPresent || optin === "defaulted" && !isOptionalOut) {
       final.value[key] = void 0;
     }
   } else {
-    final.value[key] = result.value;
+    final.value[key] = result2.value;
   }
 }
 var NO_SYMBOL_KEYS = [];
@@ -14628,9 +14628,9 @@ var $ZodObjectJIT = /* @__PURE__ */ $constructor("$ZodObjectJIT", (inst, def) =>
   };
 });
 function handleUnionResults(results, final, inst, ctx) {
-  for (const result of results) {
-    if (result.issues.length === 0) {
-      final.value = result.value;
+  for (const result2 of results) {
+    if (result2.issues.length === 0) {
+      final.value = result2.value;
       return final;
     }
   }
@@ -14643,7 +14643,7 @@ function handleUnionResults(results, final, inst, ctx) {
     code: "invalid_union",
     input: final.value,
     inst,
-    errors: results.map((result) => result.issues.map((iss) => finalizeIssue(iss, ctx, config())))
+    errors: results.map((result2) => result2.issues.map((iss) => finalizeIssue(iss, ctx, config())))
   });
   return final;
 }
@@ -14672,17 +14672,17 @@ var $ZodUnion = /* @__PURE__ */ $constructor("$ZodUnion", (inst, def) => {
     let async = false;
     const results = [];
     for (const option of def.options) {
-      const result = option._zod.run({
+      const result2 = option._zod.run({
         value: payload.value,
         issues: []
       }, ctx);
-      if (result instanceof Promise) {
-        results.push(result);
+      if (result2 instanceof Promise) {
+        results.push(result2);
         async = true;
       } else {
-        if (result.issues.length === 0)
-          return result;
-        results.push(result);
+        if (result2.issues.length === 0)
+          return result2;
+        results.push(result2);
       }
     }
     if (!async)
@@ -14707,7 +14707,7 @@ function handleExclusiveUnionResults(results, final, inst, ctx) {
       code: "invalid_union",
       input: final.value,
       inst,
-      errors: results.map((result) => result.issues.map((iss) => finalizeIssue(iss, ctx, config())))
+      errors: results.map((result2) => result2.issues.map((iss) => finalizeIssue(iss, ctx, config())))
     });
   } else {
     final.issues.push({
@@ -14732,15 +14732,15 @@ var $ZodXor = /* @__PURE__ */ $constructor("$ZodXor", (inst, def) => {
     let async = false;
     const results = [];
     for (const option of def.options) {
-      const result = option._zod.run({
+      const result2 = option._zod.run({
         value: payload.value,
         issues: []
       }, ctx);
-      if (result instanceof Promise) {
-        results.push(result);
+      if (result2 instanceof Promise) {
+        results.push(result2);
         async = true;
       } else {
-        results.push(result);
+        results.push(result2);
       }
     }
     if (!async)
@@ -14908,7 +14908,7 @@ function mergeValues2(a, b) {
   }
   return { valid: false, mergeErrorPath: [] };
 }
-function handleIntersectionResults(result, left, right) {
+function handleIntersectionResults(result2, left, right) {
   const unrecKeys = /* @__PURE__ */ new Map();
   let unrecIssue;
   const keyIssues = /* @__PURE__ */ new Map();
@@ -14934,30 +14934,30 @@ function handleIntersectionResults(result, left, right) {
   };
   for (const iss of left.issues) {
     if (!collect(iss, "l"))
-      result.issues.push(iss);
+      result2.issues.push(iss);
   }
   for (const iss of right.issues) {
     if (!collect(iss, "r"))
-      result.issues.push(iss);
+      result2.issues.push(iss);
   }
   const bothKeys = [...unrecKeys].filter(([, f]) => f.l && f.r).map(([k]) => k);
   if (bothKeys.length) {
     const aggregated = unrecIssue ? bothKeys.filter((k) => unrecIssue.keys.includes(k)) : [];
     if (aggregated.length)
-      result.issues.push({ ...unrecIssue, keys: aggregated });
+      result2.issues.push({ ...unrecIssue, keys: aggregated });
     for (const k of bothKeys) {
       if (!aggregated.includes(k) && keyIssues.has(k))
-        result.issues.push(keyIssues.get(k));
+        result2.issues.push(keyIssues.get(k));
     }
   }
   const merged = mergeValues2(left.value, right.value);
   if (!merged.valid) {
-    if (aborted(result))
-      return result;
+    if (aborted(result2))
+      return result2;
     throw new Error(`Unmergable intersection. Error path: ${JSON.stringify(merged.mergeErrorPath)}`);
   }
-  result.value = merged.data;
-  return result;
+  result2.value = merged.data;
+  return result2;
 }
 var $ZodTuple = /* @__PURE__ */ $constructor("$ZodTuple", (inst, def) => {
   $ZodType.init(inst, def);
@@ -15028,11 +15028,11 @@ var $ZodTuple = /* @__PURE__ */ $constructor("$ZodTuple", (inst, def) => {
           seen = payload.issues.length;
         }
         i++;
-        const result = def.rest._zod.run({ value: el, issues: [] }, ctx);
-        if (result instanceof Promise) {
-          proms.push(result.then((r) => handleTupleResult(r, payload, i)));
+        const result2 = def.rest._zod.run({ value: el, issues: [] }, ctx);
+        if (result2 instanceof Promise) {
+          proms.push(result2.then((r) => handleTupleResult(r, payload, i)));
         } else {
-          handleTupleResult(result, payload, i);
+          handleTupleResult(result2, payload, i);
         }
       }
     }
@@ -15050,11 +15050,11 @@ function getTupleOptStart(items, key) {
   }
   return 0;
 }
-function handleTupleResult(result, final, index) {
-  if (result.issues.length) {
-    final.issues.push(...prefixIssues(index, result.issues));
+function handleTupleResult(result2, final, index) {
+  if (result2.issues.length) {
+    final.issues.push(...prefixIssues(index, result2.issues));
   }
-  final.value[index] = result.value;
+  final.value[index] = result2.value;
 }
 function handleTupleResults(itemResults, final, items, input2, optoutStart) {
   for (let i = 0; i < items.length; i++) {
@@ -15125,19 +15125,19 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
           const outKey = keyResult.value;
           if (outKey === "__proto__")
             continue;
-          const result = def.valueType._zod.run({ value: input2[key], issues: [] }, ctx);
-          if (result instanceof Promise) {
-            proms.push(result.then((result2) => {
-              if (result2.issues.length) {
-                payload.issues.push(...prefixIssues(key, result2.issues));
+          const result2 = def.valueType._zod.run({ value: input2[key], issues: [] }, ctx);
+          if (result2 instanceof Promise) {
+            proms.push(result2.then((result3) => {
+              if (result3.issues.length) {
+                payload.issues.push(...prefixIssues(key, result3.issues));
               }
-              payload.value[outKey] = result2.value;
+              payload.value[outKey] = result3.value;
             }));
           } else {
-            if (result.issues.length) {
-              payload.issues.push(...prefixIssues(key, result.issues));
+            if (result2.issues.length) {
+              payload.issues.push(...prefixIssues(key, result2.issues));
             }
-            payload.value[outKey] = result.value;
+            payload.value[outKey] = result2.value;
           }
         }
       }
@@ -15206,19 +15206,19 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
         const outKey = keyResult.value;
         if (outKey === "__proto__")
           continue;
-        const result = def.valueType._zod.run({ value: input2[key], issues: [] }, ctx);
-        if (result instanceof Promise) {
-          proms.push(result.then((result2) => {
-            if (result2.issues.length) {
-              payload.issues.push(...prefixIssues(key, result2.issues));
+        const result2 = def.valueType._zod.run({ value: input2[key], issues: [] }, ctx);
+        if (result2 instanceof Promise) {
+          proms.push(result2.then((result3) => {
+            if (result3.issues.length) {
+              payload.issues.push(...prefixIssues(key, result3.issues));
             }
-            payload.value[outKey] = result2.value;
+            payload.value[outKey] = result3.value;
           }));
         } else {
-          if (result.issues.length) {
-            payload.issues.push(...prefixIssues(key, result.issues));
+          if (result2.issues.length) {
+            payload.issues.push(...prefixIssues(key, result2.issues));
           }
-          payload.value[outKey] = result.value;
+          payload.value[outKey] = result2.value;
         }
       }
       if (unrecognized && unrecognized.length > 0) {
@@ -15333,11 +15333,11 @@ var $ZodSet = /* @__PURE__ */ $constructor("$ZodSet", (inst, def) => {
           break;
         seen = payload.issues.length;
       }
-      const result = def.valueType._zod.run({ value: item, issues: [] }, ctx);
-      if (result instanceof Promise) {
-        proms.push(result.then((result2) => handleSetResult(result2, payload)));
+      const result2 = def.valueType._zod.run({ value: item, issues: [] }, ctx);
+      if (result2 instanceof Promise) {
+        proms.push(result2.then((result3) => handleSetResult(result3, payload)));
       } else
-        handleSetResult(result, payload);
+        handleSetResult(result2, payload);
     }
     if (proms.length)
       return Promise.all(proms).then(() => payload);
@@ -15345,11 +15345,11 @@ var $ZodSet = /* @__PURE__ */ $constructor("$ZodSet", (inst, def) => {
   };
   capSize(inst, setSize);
 });
-function handleSetResult(result, final) {
-  if (result.issues.length) {
-    final.issues.push(...result.issues);
+function handleSetResult(result2, final) {
+  if (result2.issues.length) {
+    final.issues.push(...result2.issues);
   }
-  final.value.add(result.value);
+  final.value.add(result2.value);
 }
 var $ZodEnum = /* @__PURE__ */ $constructor("$ZodEnum", (inst, def) => {
   $ZodType.init(inst, def);
@@ -15434,8 +15434,8 @@ var $ZodTransform = /* @__PURE__ */ $constructor("$ZodTransform", (inst, def) =>
     return payload;
   };
 });
-function handleOptionalResult(payload, result) {
-  payload.value = result.issues.length ? void 0 : result.value;
+function handleOptionalResult(payload, result2) {
+  payload.value = result2.issues.length ? void 0 : result2.value;
   return payload;
 }
 var $ZodOptional = /* @__PURE__ */ $constructor("$ZodOptional", (inst, def) => {
@@ -15454,10 +15454,10 @@ var $ZodOptional = /* @__PURE__ */ $constructor("$ZodOptional", (inst, def) => {
     if (payload.value === void 0) {
       if (def.innerType._zod.optin !== "defaulted")
         return payload;
-      const result = def.innerType._zod.run({ value: payload.value, issues: [] }, ctx);
-      if (result instanceof Promise)
-        return result.then((result2) => handleOptionalResult(payload, result2));
-      return handleOptionalResult(payload, result);
+      const result2 = def.innerType._zod.run({ value: payload.value, issues: [] }, ctx);
+      if (result2 instanceof Promise)
+        return result2.then((result3) => handleOptionalResult(payload, result3));
+      return handleOptionalResult(payload, result2);
     }
     return def.innerType._zod.run(payload, ctx);
   };
@@ -15499,11 +15499,11 @@ var $ZodDefault = /* @__PURE__ */ $constructor("$ZodDefault", (inst, def) => {
       payload.value = def.defaultValue;
       return payload;
     }
-    const result = def.innerType._zod.run(payload, ctx);
-    if (result instanceof Promise) {
-      return result.then((result2) => handleDefaultResult(result2, def));
+    const result2 = def.innerType._zod.run(payload, ctx);
+    if (result2 instanceof Promise) {
+      return result2.then((result3) => handleDefaultResult(result3, def));
     }
-    return handleDefaultResult(result, def);
+    return handleDefaultResult(result2, def);
   };
 });
 function handleDefaultResult(payload, def) {
@@ -15533,11 +15533,11 @@ var $ZodNonOptional = /* @__PURE__ */ $constructor("$ZodNonOptional", (inst, def
     return v ? new Set([...v].filter((x) => x !== void 0)) : void 0;
   });
   inst._zod.parse = (payload, ctx) => {
-    const result = def.innerType._zod.run(payload, ctx);
-    if (result instanceof Promise) {
-      return result.then((result2) => handleNonOptionalResult(result2, inst));
+    const result2 = def.innerType._zod.run(payload, ctx);
+    if (result2 instanceof Promise) {
+      return result2.then((result3) => handleNonOptionalResult(result3, inst));
     }
-    return handleNonOptionalResult(result, inst);
+    return handleNonOptionalResult(result2, inst);
   };
 });
 function handleNonOptionalResult(payload, inst) {
@@ -15557,29 +15557,29 @@ var $ZodSuccess = /* @__PURE__ */ $constructor("$ZodSuccess", (inst, def) => {
     if (ctx.direction === "backward") {
       throw new $ZodEncodeError("ZodSuccess");
     }
-    const result = def.innerType._zod.run(payload, ctx);
-    if (result instanceof Promise) {
-      return result.then((result2) => {
-        payload.value = result2.issues.length === 0;
+    const result2 = def.innerType._zod.run(payload, ctx);
+    if (result2 instanceof Promise) {
+      return result2.then((result3) => {
+        payload.value = result3.issues.length === 0;
         return payload;
       });
     }
-    payload.value = result.issues.length === 0;
+    payload.value = result2.issues.length === 0;
     return payload;
   };
 });
-function handleCatchResult(payload, result, def, ctx) {
-  if (!result.issues.length) {
-    payload.value = result.value;
-    if (result.memo)
+function handleCatchResult(payload, result2, def, ctx) {
+  if (!result2.issues.length) {
+    payload.value = result2.value;
+    if (result2.memo)
       payload.memo = true;
     return payload;
   }
   payload.value = def.catchValue({
-    ...result,
+    ...result2,
     value: payload.value,
     error: {
-      issues: result.issues.map((iss) => finalizeIssue(iss, ctx, config()))
+      issues: result2.issues.map((iss) => finalizeIssue(iss, ctx, config()))
     },
     input: payload.value
   });
@@ -15594,11 +15594,11 @@ var $ZodCatch = /* @__PURE__ */ $constructor("$ZodCatch", (inst, def) => {
     if (ctx.direction === "backward") {
       return def.innerType._zod.run(payload, ctx);
     }
-    const result = def.innerType._zod.run({ value: payload.value, issues: [] }, ctx);
-    if (result instanceof Promise) {
-      return result.then((result2) => handleCatchResult(payload, result2, def, ctx));
+    const result2 = def.innerType._zod.run({ value: payload.value, issues: [] }, ctx);
+    if (result2 instanceof Promise) {
+      return result2.then((result3) => handleCatchResult(payload, result3, def, ctx));
     }
-    return handleCatchResult(payload, result, def, ctx);
+    return handleCatchResult(payload, result2, def, ctx);
   };
 });
 var $ZodNaN = /* @__PURE__ */ $constructor("$ZodNaN", (inst, def) => {
@@ -15667,24 +15667,24 @@ var $ZodCodec = /* @__PURE__ */ $constructor("$ZodCodec", (inst, def) => {
     }
   };
 });
-function handleCodecAResult(result, def, ctx) {
-  if (result.issues.length) {
-    result.aborted = true;
-    return result;
+function handleCodecAResult(result2, def, ctx) {
+  if (result2.issues.length) {
+    result2.aborted = true;
+    return result2;
   }
   const direction = ctx.direction || "forward";
   if (direction === "forward") {
-    const transformed = def.transform(result.value, result);
+    const transformed = def.transform(result2.value, result2);
     if (transformed instanceof Promise) {
-      return transformed.then((value) => handleCodecTxResult(result, value, def.out, ctx));
+      return transformed.then((value) => handleCodecTxResult(result2, value, def.out, ctx));
     }
-    return handleCodecTxResult(result, transformed, def.out, ctx);
+    return handleCodecTxResult(result2, transformed, def.out, ctx);
   } else {
-    const transformed = def.reverseTransform(result.value, result);
+    const transformed = def.reverseTransform(result2.value, result2);
     if (transformed instanceof Promise) {
-      return transformed.then((value) => handleCodecTxResult(result, value, def.in, ctx));
+      return transformed.then((value) => handleCodecTxResult(result2, value, def.in, ctx));
     }
-    return handleCodecTxResult(result, transformed, def.in, ctx);
+    return handleCodecTxResult(result2, transformed, def.in, ctx);
   }
 }
 function handleCodecTxResult(left, value, nextSchema, ctx) {
@@ -15707,11 +15707,11 @@ var $ZodReadonly = /* @__PURE__ */ $constructor("$ZodReadonly", (inst, def) => {
     if (ctx.direction === "backward") {
       return def.innerType._zod.run(payload, ctx);
     }
-    const result = def.innerType._zod.run(payload, ctx);
-    if (result instanceof Promise) {
-      return result.then(handleReadonlyResult);
+    const result2 = def.innerType._zod.run(payload, ctx);
+    if (result2 instanceof Promise) {
+      return result2.then(handleReadonlyResult);
     }
-    return handleReadonlyResult(result);
+    return handleReadonlyResult(result2);
   };
 });
 function handleReadonlyResult(payload) {
@@ -15816,11 +15816,11 @@ var $ZodFunction = /* @__PURE__ */ $constructor("$ZodFunction", (inst, def) => {
     }
     return Object.defineProperty(function(...args) {
       const parsedArgs = inst._def.input ? parse(inst._def.input, args) : args;
-      const result = Reflect.apply(func, this, parsedArgs);
+      const result2 = Reflect.apply(func, this, parsedArgs);
       if (inst._def.output) {
-        return parse(inst._def.output, result);
+        return parse(inst._def.output, result2);
       }
-      return result;
+      return result2;
     }, "_zod", { value: inst._zod, enumerable: false });
   };
   inst.implementAsync = (func) => {
@@ -15829,11 +15829,11 @@ var $ZodFunction = /* @__PURE__ */ $constructor("$ZodFunction", (inst, def) => {
     }
     return Object.defineProperty(async function(...args) {
       const parsedArgs = inst._def.input ? await parseAsync(inst._def.input, args) : args;
-      const result = await Reflect.apply(func, this, parsedArgs);
+      const result2 = await Reflect.apply(func, this, parsedArgs);
       if (inst._def.output) {
-        return await parseAsync(inst._def.output, result);
+        return await parseAsync(inst._def.output, result2);
       }
-      return result;
+      return result2;
     }, "_zod", { value: inst._zod, enumerable: false });
   };
   inst._zod.parse = (payload, _ctx) => {
@@ -15922,8 +15922,8 @@ var $ZodCustom = /* @__PURE__ */ $constructor("$ZodCustom", (inst, def) => {
     return;
   };
 });
-function handleRefineResult(result, payload, input2, inst) {
-  if (!result) {
+function handleRefineResult(result2, payload, input2, inst) {
+  if (!result2) {
     const _iss = {
       code: "custom",
       input: input2,
@@ -15966,12 +15966,12 @@ function isRecursive(inst, stack, resolve4) {
   if (stack.has(inst))
     return PROVEN;
   stack.add(inst);
-  let result = NONE;
+  let result2 = NONE;
   const check2 = (child) => {
-    if (result !== PROVEN && child?._zod) {
+    if (result2 !== PROVEN && child?._zod) {
       const answer = isRecursive(child, stack, resolve4);
-      if (answer > result)
-        result = answer;
+      if (answer > result2)
+        result2 = answer;
     }
   };
   const shape = (sh, spread) => {
@@ -15987,8 +15987,8 @@ function isRecursive(inst, stack, resolve4) {
     return answer;
   };
   const merge2 = (answer) => {
-    if (answer > result)
-      result = answer;
+    if (answer > result2)
+      result2 = answer;
   };
   const def = inst._zod.def;
   const kind = def.type;
@@ -16089,7 +16089,7 @@ function isRecursive(inst, stack, resolve4) {
     }
   }
   stack.delete(inst);
-  return settle(inst, result);
+  return settle(inst, result2);
 }
 function settle(inst, answer) {
   if (answer !== ASSUMED)
@@ -16189,19 +16189,19 @@ var memo = {
         }
         handoff = bucket;
         const depth = open.length;
-        const result = base(payload, ctx);
+        const result2 = base(payload, ctx);
         handoff = void 0;
         const entry = open.length > depth ? open.pop() : void 0;
-        if (result instanceof Promise) {
-          return result.then((r) => {
+        if (result2 instanceof Promise) {
+          return result2.then((r) => {
             if (entry)
               entry.issues = r.issues.length ? cloneIssues(r.issues) : NO_ISSUES;
             return r;
           });
         }
         if (entry)
-          entry.issues = result.issues.length ? cloneIssues(result.issues) : NO_ISSUES;
-        return result;
+          entry.issues = result2.issues.length ? cloneIssues(result2.issues) : NO_ISSUES;
+        return result2;
       };
       inst._zod.parse = wrapped;
       if (inst._zod.run === base)
@@ -20242,8 +20242,8 @@ function ko_default() {
 }
 
 // node_modules/zod/v4/locales/lt.js
-var capitalizeFirstCharacter = (text2) => {
-  return text2.charAt(0).toUpperCase() + text2.slice(1);
+var capitalizeFirstCharacter = (text) => {
+  return text.charAt(0).toUpperCase() + text.slice(1);
 };
 function getUnitTypeFromNumber(number4) {
   const abs = Math.abs(number4);
@@ -20327,12 +20327,12 @@ var error33 = () => {
     }
   };
   function getSizing(origin, unitType, inclusive, targetShouldBe) {
-    const result = Sizable[origin] ?? null;
-    if (result === null)
-      return result;
+    const result2 = Sizable[origin] ?? null;
+    if (result2 === null)
+      return result2;
     return {
-      unit: result.unit[unitType],
-      verb: result.verb[targetShouldBe][inclusive ? "inclusive" : "notInclusive"]
+      unit: result2.unit[unitType],
+      verb: result2.verb[targetShouldBe][inclusive ? "inclusive" : "notInclusive"]
     };
   }
   const FormatDictionary = {
@@ -23981,10 +23981,10 @@ function newVar(ctx) {
   return `v${ctx.varCounter++}`;
 }
 function runtimeRun(schema, value) {
-  const result = schema._zod.run({ value, issues: [] }, {});
-  if (result && typeof result.then === "function")
+  const result2 = schema._zod.run({ value, issues: [] }, {});
+  if (result2 && typeof result2.then === "function")
     return INVALID2;
-  const r = result;
+  const r = result2;
   return r.issues.length === 0 ? r.value : INVALID2;
 }
 function compileChild(doc, ctx, schema, accessor, needsValue = true) {
@@ -24256,8 +24256,8 @@ function generateCustomRefineCheck(doc, ctx, check2, accessor) {
     const checkFn = check2._zod.check;
     const helperFn = (value) => {
       const fakePayload = { value, issues: [], addIssue: pushIssue };
-      const result = checkFn(fakePayload);
-      if (result instanceof Promise)
+      const result2 = checkFn(fakePayload);
+      if (result2 instanceof Promise)
         throwAsync();
       return fakePayload.issues.length === 0 ? fakePayload.value : INVALID2;
     };
@@ -25355,10 +25355,10 @@ function generatePipeCheck(doc, ctx, schema, accessor) {
     const transformFn = def.transform;
     const helperFn = (value) => {
       const fakePayload = { value, issues: [], addIssue: pushIssue };
-      const result = transformFn(value, fakePayload);
-      if (result instanceof Promise)
+      const result2 = transformFn(value, fakePayload);
+      if (result2 instanceof Promise)
         return INVALID2;
-      return fakePayload.issues.length === 0 ? result : INVALID2;
+      return fakePayload.issues.length === 0 ? result2 : INVALID2;
     };
     const helperConst = addUserConstant(ctx, helperFn);
     const transformedVar = newVar(ctx);
@@ -25390,10 +25390,10 @@ function generateCustomCheck(doc, ctx, schema, accessor) {
   return accessor;
 }
 function runtimeCatch(innerSchema, catchValue, value) {
-  const result = innerSchema._zod.run({ value, issues: [] }, {});
-  if (result && typeof result.then === "function")
+  const result2 = innerSchema._zod.run({ value, issues: [] }, {});
+  if (result2 && typeof result2.then === "function")
     return INVALID2;
-  const r = result;
+  const r = result2;
   if (r.issues.length === 0)
     return r.value;
   return catchValue();
@@ -25430,10 +25430,10 @@ function generateTransformCheck(doc, ctx, schema, accessor) {
     const transformFn = def.transform;
     const helperFn = (value) => {
       const fakePayload = { value, issues: [], addIssue: pushIssue };
-      const result = transformFn(value, fakePayload);
-      if (result instanceof Promise)
+      const result2 = transformFn(value, fakePayload);
+      if (result2 instanceof Promise)
         return INVALID2;
-      return fakePayload.issues.length === 0 ? result : INVALID2;
+      return fakePayload.issues.length === 0 ? result2 : INVALID2;
     };
     const helperConst = addUserConstant(ctx, helperFn);
     const outputVar = newVar(ctx);
@@ -26540,12 +26540,12 @@ function initializeContext(params) {
   };
 }
 function handleUnrepresentable(schema, ctx, json2, params, message2) {
-  const result = typeof ctx.unrepresentable === "function" ? ctx.unrepresentable({ zodSchema: schema, path: params.path, message: message2 }) : ctx.unrepresentable;
-  if (result === "any")
+  const result2 = typeof ctx.unrepresentable === "function" ? ctx.unrepresentable({ zodSchema: schema, path: params.path, message: message2 }) : ctx.unrepresentable;
+  if (result2 === "any")
     return false;
-  if (result === void 0 || result === "throw")
+  if (result2 === void 0 || result2 === "throw")
     throw new Error(message2);
-  Object.assign(json2, result);
+  Object.assign(json2, result2);
   return true;
 }
 function processSchema(schema, ctx, _params = { path: [], schemaPath: [] }) {
@@ -26560,13 +26560,13 @@ function processSchema(schema, ctx, _params = { path: [], schemaPath: [] }) {
     }
     return seen.schema;
   }
-  const result = { schema: {}, count: 1, cycle: void 0, path: _params.path };
-  ctx.seen.set(schema, result);
+  const result2 = { schema: {}, count: 1, cycle: void 0, path: _params.path };
+  ctx.seen.set(schema, result2);
   ctx.sharedDefsExtractedFor = void 0;
   ctx.sharedEmitDoneFor = void 0;
   const overrideSchema = schema._zod.toJSONSchema?.();
   if (overrideSchema) {
-    result.schema = overrideSchema;
+    result2.schema = overrideSchema;
   } else {
     const params = {
       ..._params,
@@ -26574,9 +26574,9 @@ function processSchema(schema, ctx, _params = { path: [], schemaPath: [] }) {
       path: _params.path
     };
     if (schema._zod.processJSONSchema) {
-      schema._zod.processJSONSchema(ctx, result.schema, params);
+      schema._zod.processJSONSchema(ctx, result2.schema, params);
     } else {
-      const _json = result.schema;
+      const _json = result2.schema;
       const processor = ctx.processors[def.type];
       if (!processor) {
         throw new Error(`[toJSONSchema]: Non-representable type encountered: ${def.type}`);
@@ -26585,22 +26585,22 @@ function processSchema(schema, ctx, _params = { path: [], schemaPath: [] }) {
     }
     const parent = schema._zod.parent;
     if (parent) {
-      if (!result.ref)
-        result.ref = parent;
+      if (!result2.ref)
+        result2.ref = parent;
       processSchema(parent, ctx, params);
       ctx.seen.get(parent).isParent = true;
     }
   }
   const meta3 = ctx.metadataRegistry.get(schema);
   if (meta3)
-    assignProps(result.schema, meta3);
+    assignProps(result2.schema, meta3);
   if (ctx.io === "input" && isTransforming(schema)) {
-    delete result.schema.examples;
-    delete result.schema.default;
+    delete result2.schema.examples;
+    delete result2.schema.default;
   }
-  if (ctx.io === "input" && "_prefault" in result.schema)
-    (_a3 = result.schema).default ?? (_a3.default = result.schema._prefault);
-  delete result.schema._prefault;
+  if (ctx.io === "input" && "_prefault" in result2.schema)
+    (_a3 = result2.schema).default ?? (_a3.default = result2.schema._prefault);
+  delete result2.schema._prefault;
   const _result = ctx.seen.get(schema);
   return _result.schema;
 }
@@ -26905,13 +26905,13 @@ function finalize(ctx, schema) {
       }
     }
   }
-  const result = {};
+  const result2 = {};
   if (ctx.target === "draft-2020-12") {
-    result.$schema = "https://json-schema.org/draft/2020-12/schema";
+    result2.$schema = "https://json-schema.org/draft/2020-12/schema";
   } else if (ctx.target === "draft-07") {
-    result.$schema = "http://json-schema.org/draft-07/schema#";
+    result2.$schema = "http://json-schema.org/draft-07/schema#";
   } else if (ctx.target === "draft-04") {
-    result.$schema = "http://json-schema.org/draft-04/schema#";
+    result2.$schema = "http://json-schema.org/draft-04/schema#";
   } else if (ctx.target === "openapi-3.0") {
   } else {
   }
@@ -26919,12 +26919,12 @@ function finalize(ctx, schema) {
     const id = ctx.external.registry.get(schema)?.id;
     if (!id)
       throw new Error("Schema is missing an `id` property");
-    result.$id = ctx.external.uri(id);
+    result2.$id = ctx.external.uri(id);
   }
-  assignProps(result, root.defId ? root.schema : root.def ?? root.schema);
+  assignProps(result2, root.defId ? root.schema : root.def ?? root.schema);
   const rootMetaId = ctx.metadataRegistry.get(schema)?.id;
-  if (rootMetaId !== void 0 && result.id === rootMetaId)
-    delete result.id;
+  if (rootMetaId !== void 0 && result2.id === rootMetaId)
+    delete result2.id;
   const defs = ctx.external?.defs ?? {};
   if (!ctx.external || ctx.sharedEmitDoneFor !== ctx.external) {
     for (const entry of ctx.seen.entries()) {
@@ -26942,14 +26942,14 @@ function finalize(ctx, schema) {
   } else {
     if (Object.keys(defs).length > 0) {
       if (ctx.target === "draft-2020-12") {
-        result.$defs = defs;
+        result2.$defs = defs;
       } else {
-        result.definitions = defs;
+        result2.definitions = defs;
       }
     }
   }
   try {
-    const finalized = JSON.parse(JSON.stringify(result));
+    const finalized = JSON.parse(JSON.stringify(result2));
     Object.defineProperty(finalized, "~standard", {
       value: {
         ...schema["~standard"],
@@ -27853,8 +27853,8 @@ var JSONSchemaGenerator = class {
     this.ctx.sharedDefsExtractedFor = void 0;
     this.ctx.sharedEmitDoneFor = void 0;
     extractDefs(this.ctx, schema);
-    const result = finalize(this.ctx, schema);
-    const { "~standard": _, ...plainResult } = result;
+    const result2 = finalize(this.ctx, schema);
+    const { "~standard": _, ...plainResult } = result2;
     return plainResult;
   }
 };
@@ -28102,21 +28102,21 @@ function objectFromShape(shape) {
 }
 function safeParse2(schema, data) {
   if (isZ4Schema(schema)) {
-    const result2 = safeParse(schema, data);
-    return result2;
+    const result3 = safeParse(schema, data);
+    return result3;
   }
   const v3Schema = schema;
-  const result = v3Schema.safeParse(data);
-  return result;
+  const result2 = v3Schema.safeParse(data);
+  return result2;
 }
 async function safeParseAsync2(schema, data) {
   if (isZ4Schema(schema)) {
-    const result2 = await safeParseAsync(schema, data);
-    return result2;
+    const result3 = await safeParseAsync(schema, data);
+    return result3;
   }
   const v3Schema = schema;
-  const result = await v3Schema.safeParseAsync(data);
-  return result;
+  const result2 = await v3Schema.safeParseAsync(data);
+  return result2;
 }
 function getObjectShape(schema) {
   if (!schema)
@@ -30444,13 +30444,13 @@ function checkObjectGuards(objectSchema, guards) {
     }
     if (guards.keySchema) {
       for (const key of keys) {
-        const result = guards.keySchema.safeParse(key);
-        if (result.success)
+        const result2 = guards.keySchema.safeParse(key);
+        if (result2.success)
           continue;
         payload.issues.push({
           code: "invalid_key",
           origin: "record",
-          issues: result.error.issues,
+          issues: result2.error.issues,
           input: key,
           path: [key],
           continue: true
@@ -30816,11 +30816,11 @@ function convertBaseSchema(schema, ctx) {
         } else if (schemasToIntersect.length === 1) {
           zodSchema = schemasToIntersect[0];
         } else {
-          let result = z.intersection(schemasToIntersect[0], schemasToIntersect[1]);
+          let result2 = z.intersection(schemasToIntersect[0], schemasToIntersect[1]);
           for (let i = 2; i < schemasToIntersect.length; i++) {
-            result = z.intersection(result, schemasToIntersect[i]);
+            result2 = z.intersection(result2, schemasToIntersect[i]);
           }
-          zodSchema = result;
+          zodSchema = result2;
         }
         if (schema.additionalProperties === false) {
           const propertyKeys = Object.keys(shape);
@@ -30947,12 +30947,12 @@ function convertSchema(schema, ctx) {
     if (schema.allOf.length === 0) {
       baseSchema = hasExplicitType ? baseSchema : z.any();
     } else {
-      let result = hasExplicitType ? baseSchema : convertSchema(schema.allOf[0], ctx);
+      let result2 = hasExplicitType ? baseSchema : convertSchema(schema.allOf[0], ctx);
       const startIdx = hasExplicitType ? 0 : 1;
       for (let i = startIdx; i < schema.allOf.length; i++) {
-        result = z.intersection(result, convertSchema(schema.allOf[i], ctx));
+        result2 = z.intersection(result2, convertSchema(schema.allOf[i], ctx));
       }
-      baseSchema = result;
+      baseSchema = result2;
     }
   }
   if (schema.nullable === true && ctx.version === "openapi-3.0") {
@@ -33144,14 +33144,14 @@ function escapeLiteralCheckValue(literal2, refs) {
 }
 var ALPHA_NUMERIC = new Set("ABCDEFGHIJKLMNOPQRSTUVXYZabcdefghijklmnopqrstuvxyz0123456789");
 function escapeNonAlphaNumeric(source) {
-  let result = "";
+  let result2 = "";
   for (let i = 0; i < source.length; i++) {
     if (!ALPHA_NUMERIC.has(source[i])) {
-      result += "\\";
+      result2 += "\\";
     }
-    result += source[i];
+    result2 += source[i];
   }
-  return result;
+  return result2;
 }
 function addFormat(schema, value, message2, refs) {
   if (schema.format || schema.anyOf?.some((x) => x.format)) {
@@ -33548,7 +33548,7 @@ function parseNumberDef(def, refs) {
 // node_modules/zod-to-json-schema/dist/esm/parsers/object.js
 function parseObjectDef(def, refs) {
   const forceOptionalIntoNullable = refs.target === "openAi";
-  const result = {
+  const result2 = {
     type: "object",
     properties: {}
   };
@@ -33577,19 +33577,19 @@ function parseObjectDef(def, refs) {
     if (parsedDef === void 0) {
       continue;
     }
-    result.properties[propName] = parsedDef;
+    result2.properties[propName] = parsedDef;
     if (!propOptional) {
       required2.push(propName);
     }
   }
   if (required2.length) {
-    result.required = required2;
+    result2.required = required2;
   }
   const additionalProperties = decideAdditionalProperties(def, refs);
   if (additionalProperties !== void 0) {
-    result.additionalProperties = additionalProperties;
+    result2.additionalProperties = additionalProperties;
   }
-  return result;
+  return result2;
 }
 function decideAdditionalProperties(def, refs) {
   if (def.catchall._def.typeName !== "ZodNever") {
@@ -33953,11 +33953,11 @@ function getMethodLiteral(schema) {
   return value;
 }
 function parseWithCompat(schema, data) {
-  const result = safeParse2(schema, data);
-  if (!result.success) {
-    throw result.error;
+  const result2 = safeParse2(schema, data);
+  if (!result2.success) {
+    throw result2.error;
   }
-  return result.data;
+  return result2.data;
 }
 
 // node_modules/@modelcontextprotocol/sdk/dist/esm/shared/protocol.js
@@ -34038,12 +34038,12 @@ var Protocol = class {
             return await handleTaskResult();
           }
           if (isTerminal(task.status)) {
-            const result = await this._taskStore.getTaskResult(taskId, extra.sessionId);
+            const result2 = await this._taskStore.getTaskResult(taskId, extra.sessionId);
             this._clearTaskQueue(taskId, extra.sessionId);
             return {
-              ...result,
+              ...result2,
               _meta: {
-                ...result._meta,
+                ...result2._meta,
                 [RELATED_TASK_META_KEY]: {
                   taskId
                 }
@@ -34287,12 +34287,12 @@ var Protocol = class {
       if (taskCreationParams) {
         this.assertTaskHandlerCapability(request.method);
       }
-    }).then(() => handler(request, fullExtra)).then(async (result) => {
+    }).then(() => handler(request, fullExtra)).then(async (result2) => {
       if (abortController.signal.aborted) {
         return;
       }
       const response = {
-        result,
+        result: result2,
         jsonrpc: "2.0",
         id: request.id
       };
@@ -34378,9 +34378,9 @@ var Protocol = class {
     this._cleanupTimeout(messageId);
     let isTaskResponse = false;
     if (isJSONRPCResultResponse(response) && response.result && typeof response.result === "object") {
-      const result = response.result;
-      if (result.task && typeof result.task === "object") {
-        const task = result.task;
+      const result2 = response.result;
+      if (result2.task && typeof result2.task === "object") {
+        const task = result2.task;
         if (typeof task.taskId === "string") {
           isTaskResponse = true;
           this._taskProgressTokens.set(task.taskId, messageId);
@@ -34437,8 +34437,8 @@ var Protocol = class {
     const { task } = options ?? {};
     if (!task) {
       try {
-        const result = await this.request(request, resultSchema, options);
-        yield { type: "result", result };
+        const result2 = await this.request(request, resultSchema, options);
+        yield { type: "result", result: result2 };
       } catch (error62) {
         yield {
           type: "error",
@@ -34461,8 +34461,8 @@ var Protocol = class {
         yield { type: "taskStatus", task: task2 };
         if (isTerminal(task2.status)) {
           if (task2.status === "completed") {
-            const result = await this.getTaskResult({ taskId }, resultSchema, options);
-            yield { type: "result", result };
+            const result2 = await this.getTaskResult({ taskId }, resultSchema, options);
+            yield { type: "result", result: result2 };
           } else if (task2.status === "failed") {
             yield {
               type: "error",
@@ -34477,8 +34477,8 @@ var Protocol = class {
           return;
         }
         if (task2.status === "input_required") {
-          const result = await this.getTaskResult({ taskId }, resultSchema, options);
-          yield { type: "result", result };
+          const result2 = await this.getTaskResult({ taskId }, resultSchema, options);
+          yield { type: "result", result: result2 };
           return;
         }
         const pollInterval = task2.pollInterval ?? this._options?.defaultTaskPollInterval ?? 1e3;
@@ -34873,8 +34873,8 @@ var Protocol = class {
         }
         return task;
       },
-      storeTaskResult: async (taskId, status, result) => {
-        await taskStore.storeTaskResult(taskId, status, result, sessionId);
+      storeTaskResult: async (taskId, status, result2) => {
+        await taskStore.storeTaskResult(taskId, status, result2, sessionId);
         const task = await taskStore.getTask(taskId, sessionId);
         if (task) {
           const notification = TaskStatusNotificationSchema.parse({
@@ -34921,20 +34921,20 @@ function isPlainObject2(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 function mergeCapabilities(base, additional) {
-  const result = { ...base };
+  const result2 = { ...base };
   for (const key in additional) {
     const k = key;
     const addValue = additional[k];
     if (addValue === void 0)
       continue;
-    const baseValue = result[k];
+    const baseValue = result2[k];
     if (isPlainObject2(baseValue) && isPlainObject2(addValue)) {
-      result[k] = { ...baseValue, ...addValue };
+      result2[k] = { ...baseValue, ...addValue };
     } else {
-      result[k] = addValue;
+      result2[k] = addValue;
     }
   }
-  return result;
+  return result2;
 }
 
 // node_modules/@modelcontextprotocol/sdk/dist/esm/validation/ajv-provider.js
@@ -35332,16 +35332,16 @@ var Server = class extends Protocol {
           throw new McpError(ErrorCode.InvalidParams, `Invalid tools/call request: ${errorMessage}`);
         }
         const { params } = validatedRequest.data;
-        const result = await Promise.resolve(handler(request, extra));
+        const result2 = await Promise.resolve(handler(request, extra));
         if (params.task) {
-          const taskValidationResult = safeParse2(CreateTaskResultSchema, result);
+          const taskValidationResult = safeParse2(CreateTaskResultSchema, result2);
           if (!taskValidationResult.success) {
             const errorMessage = taskValidationResult.error instanceof Error ? taskValidationResult.error.message : String(taskValidationResult.error);
             throw new McpError(ErrorCode.InvalidParams, `Invalid task creation result: ${errorMessage}`);
           }
           return taskValidationResult.data;
         }
-        const validationResult = safeParse2(CallToolResultSchema, result);
+        const validationResult = safeParse2(CallToolResultSchema, result2);
         if (!validationResult.success) {
           const errorMessage = validationResult.error instanceof Error ? validationResult.error.message : String(validationResult.error);
           throw new McpError(ErrorCode.InvalidParams, `Invalid tools/call result: ${errorMessage}`);
@@ -35550,11 +35550,11 @@ var Server = class extends Protocol {
           throw new Error("Client does not support form elicitation.");
         }
         const formParams = params.mode === "form" ? params : { ...params, mode: "form" };
-        const result = await this.request({ method: "elicitation/create", params: formParams }, ElicitResultSchema, options);
-        if (result.action === "accept" && result.content && formParams.requestedSchema) {
+        const result2 = await this.request({ method: "elicitation/create", params: formParams }, ElicitResultSchema, options);
+        if (result2.action === "accept" && result2.content && formParams.requestedSchema) {
           try {
             const validator = this._jsonSchemaValidator.getValidator(formParams.requestedSchema);
-            const validationResult = validator(result.content);
+            const validationResult = validator(result2.content);
             if (!validationResult.valid) {
               throw new McpError(ErrorCode.InvalidParams, `Elicitation response content does not match requested schema: ${validationResult.errorMessage}`);
             }
@@ -35565,7 +35565,7 @@ var Server = class extends Protocol {
             throw new McpError(ErrorCode.InternalError, `Error validating elicitation response: ${error62 instanceof Error ? error62.message : String(error62)}`);
           }
         }
-        return result;
+        return result2;
       }
     }
   }
@@ -35691,9 +35691,9 @@ function issueToolNameWarning(name, warnings) {
   }
 }
 function validateAndWarnToolName(name) {
-  const result = validateToolName(name);
-  issueToolNameWarning(name, result.warnings);
-  return result.isValid;
+  const result2 = validateToolName(name);
+  issueToolNameWarning(name, result2.warnings);
+  return result2.isValid;
 }
 
 // node_modules/@modelcontextprotocol/sdk/dist/esm/experimental/tasks/mcp-server.js
@@ -35811,24 +35811,24 @@ var McpServer = class {
       }
     });
     this.server.setRequestHandler(ListToolsRequestSchema, () => ({
-      tools: Object.entries(this._registeredTools).filter(([, tool]) => tool.enabled).map(([name, tool]) => {
+      tools: Object.entries(this._registeredTools).filter(([, tool2]) => tool2.enabled).map(([name, tool2]) => {
         const toolDefinition = {
           name,
-          title: tool.title,
-          description: tool.description,
+          title: tool2.title,
+          description: tool2.description,
           inputSchema: (() => {
-            const obj = normalizeObjectSchema(tool.inputSchema);
+            const obj = normalizeObjectSchema(tool2.inputSchema);
             return obj ? toJsonSchemaCompat(obj, {
               strictUnions: true,
               pipeStrategy: "input"
             }) : EMPTY_OBJECT_JSON_SCHEMA;
           })(),
-          annotations: tool.annotations,
-          execution: tool.execution,
-          _meta: tool._meta
+          annotations: tool2.annotations,
+          execution: tool2.execution,
+          _meta: tool2._meta
         };
-        if (tool.outputSchema) {
-          const obj = normalizeObjectSchema(tool.outputSchema);
+        if (tool2.outputSchema) {
+          const obj = normalizeObjectSchema(tool2.outputSchema);
           if (obj) {
             toolDefinition.outputSchema = toJsonSchemaCompat(obj, {
               strictUnions: true,
@@ -35841,16 +35841,16 @@ var McpServer = class {
     }));
     this.server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
       try {
-        const tool = this._registeredTools[request.params.name];
-        if (!tool) {
+        const tool2 = this._registeredTools[request.params.name];
+        if (!tool2) {
           throw new McpError(ErrorCode.InvalidParams, `Tool ${request.params.name} not found`);
         }
-        if (!tool.enabled) {
+        if (!tool2.enabled) {
           throw new McpError(ErrorCode.InvalidParams, `Tool ${request.params.name} disabled`);
         }
         const isTaskRequest = !!request.params.task;
-        const taskSupport = tool.execution?.taskSupport;
-        const isTaskHandler = "createTask" in tool.handler;
+        const taskSupport = tool2.execution?.taskSupport;
+        const isTaskHandler = "createTask" in tool2.handler;
         if ((taskSupport === "required" || taskSupport === "optional") && !isTaskHandler) {
           throw new McpError(ErrorCode.InternalError, `Tool ${request.params.name} has taskSupport '${taskSupport}' but was not registered with registerToolTask`);
         }
@@ -35858,15 +35858,15 @@ var McpServer = class {
           throw new McpError(ErrorCode.MethodNotFound, `Tool ${request.params.name} requires task augmentation (taskSupport: 'required')`);
         }
         if (taskSupport === "optional" && !isTaskRequest && isTaskHandler) {
-          return await this.handleAutomaticTaskPolling(tool, request, extra);
+          return await this.handleAutomaticTaskPolling(tool2, request, extra);
         }
-        const args = await this.validateToolInput(tool, request.params.arguments, request.params.name);
-        const result = await this.executeToolHandler(tool, args, extra);
+        const args = await this.validateToolInput(tool2, request.params.arguments, request.params.name);
+        const result2 = await this.executeToolHandler(tool2, args, extra);
         if (isTaskRequest) {
-          return result;
+          return result2;
         }
-        await this.validateToolOutput(tool, result, request.params.name);
-        return result;
+        await this.validateToolOutput(tool2, result2, request.params.name);
+        return result2;
       } catch (error62) {
         if (error62 instanceof McpError) {
           if (error62.code === ErrorCode.UrlElicitationRequired) {
@@ -35898,15 +35898,15 @@ var McpServer = class {
   /**
    * Validates tool input arguments against the tool's input schema.
    */
-  async validateToolInput(tool, args, toolName) {
+  async validateToolInput(tool2, args, toolName) {
     if (this._maxToolInputElements !== void 0 && toolInputElementCount(args, this._maxToolInputElements) > this._maxToolInputElements) {
       throw new McpError(ErrorCode.InvalidParams, `Invalid arguments for tool ${toolName}: arguments contain more than the maximum of ${this._maxToolInputElements} elements`);
     }
-    if (!tool.inputSchema) {
+    if (!tool2.inputSchema) {
       return void 0;
     }
-    const inputObj = normalizeObjectSchema(tool.inputSchema);
-    const schemaToParse = inputObj ?? tool.inputSchema;
+    const inputObj = normalizeObjectSchema(tool2.inputSchema);
+    const schemaToParse = inputObj ?? tool2.inputSchema;
     const parseResult = await safeParseAsync2(schemaToParse, args ?? {});
     if (!parseResult.success) {
       const error62 = "error" in parseResult ? parseResult.error : "Unknown error";
@@ -35918,21 +35918,21 @@ var McpServer = class {
   /**
    * Validates tool output against the tool's output schema.
    */
-  async validateToolOutput(tool, result, toolName) {
-    if (!tool.outputSchema) {
+  async validateToolOutput(tool2, result2, toolName) {
+    if (!tool2.outputSchema) {
       return;
     }
-    if (!("content" in result)) {
+    if (!("content" in result2)) {
       return;
     }
-    if (result.isError) {
+    if (result2.isError) {
       return;
     }
-    if (!result.structuredContent) {
+    if (!result2.structuredContent) {
       throw new McpError(ErrorCode.InvalidParams, `Output validation error: Tool ${toolName} has an output schema but no structured content was provided`);
     }
-    const outputObj = normalizeObjectSchema(tool.outputSchema);
-    const parseResult = await safeParseAsync2(outputObj, result.structuredContent);
+    const outputObj = normalizeObjectSchema(tool2.outputSchema);
+    const parseResult = await safeParseAsync2(outputObj, result2.structuredContent);
     if (!parseResult.success) {
       const error62 = "error" in parseResult ? parseResult.error : "Unknown error";
       const errorMessage = getParseErrorMessage(error62);
@@ -35942,15 +35942,15 @@ var McpServer = class {
   /**
    * Executes a tool handler (either regular or task-based).
    */
-  async executeToolHandler(tool, args, extra) {
-    const handler = tool.handler;
+  async executeToolHandler(tool2, args, extra) {
+    const handler = tool2.handler;
     const isTaskHandler = "createTask" in handler;
     if (isTaskHandler) {
       if (!extra.taskStore) {
         throw new Error("No task store provided.");
       }
       const taskExtra = { ...extra, taskStore: extra.taskStore };
-      if (tool.inputSchema) {
+      if (tool2.inputSchema) {
         const typedHandler = handler;
         return await Promise.resolve(typedHandler.createTask(args, taskExtra));
       } else {
@@ -35958,7 +35958,7 @@ var McpServer = class {
         return await Promise.resolve(typedHandler.createTask(taskExtra));
       }
     }
-    if (tool.inputSchema) {
+    if (tool2.inputSchema) {
       const typedHandler = handler;
       return await Promise.resolve(typedHandler(args, extra));
     } else {
@@ -35969,12 +35969,12 @@ var McpServer = class {
   /**
    * Handles automatic task polling for tools with taskSupport 'optional'.
    */
-  async handleAutomaticTaskPolling(tool, request, extra) {
+  async handleAutomaticTaskPolling(tool2, request, extra) {
     if (!extra.taskStore) {
       throw new Error("No task store provided for task-capable tool.");
     }
-    const args = await this.validateToolInput(tool, request.params.arguments, request.params.name);
-    const handler = tool.handler;
+    const args = await this.validateToolInput(tool2, request.params.arguments, request.params.name);
+    const handler = tool2.handler;
     const taskExtra = { ...extra, taskStore: extra.taskStore };
     const createTaskResult = args ? await Promise.resolve(handler.createTask(args, taskExtra)) : (
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -36076,8 +36076,8 @@ var McpServer = class {
         if (!template.resourceTemplate.listCallback) {
           continue;
         }
-        const result = await template.resourceTemplate.listCallback(extra);
-        for (const resource of result.resources) {
+        const result2 = await template.resourceTemplate.listCallback(extra);
+        for (const resource of result2.resources) {
           templateResources.push({
             ...template.metadata,
             // the defined resource metadata should override the template metadata if present
@@ -36696,7 +36696,7 @@ var GIT_OPTION_PREFIXES = ["--o", "--e", "--no-i", "--n/", "--no/", "--no-/", "-
 var deny = (action, resource = "*") => ({ action, resource, effect: "deny" });
 var allow = (action, resource = "*") => ({ action, resource, effect: "allow" });
 var ENV_FILES = [
-  ...["read", "grep"].flatMap((tool) => caseVariants(".env").flatMap((e) => [deny(tool, `*${e}`), deny(tool, `*${e}.*`)])),
+  ...["read", "grep"].flatMap((tool2) => caseVariants(".env").flatMap((e) => [deny(tool2, `*${e}`), deny(tool2, `*${e}.*`)])),
   allow("read", "*.env.example")
 ];
 var SECRET_LOCATIONS = [
@@ -36718,9 +36718,9 @@ function secretSpellings(loc) {
   }).join("");
   return caseVariants(shape);
 }
-var SECRET_FILES = ["read", "glob"].flatMap((tool) => [
-  ...SECRET_LOCATIONS.flatMap(secretSpellings).flatMap((x) => [x, `${x}/*`, `*/${x}`, `*/${x}/*`].map((p) => deny(tool, p))),
-  ...["/proc/*/environ", "/proc/*/cmdline"].map((p) => deny(tool, p))
+var SECRET_FILES = ["read", "glob"].flatMap((tool2) => [
+  ...SECRET_LOCATIONS.flatMap(secretSpellings).flatMap((x) => [x, `${x}/*`, `*/${x}`, `*/${x}/*`].map((p) => deny(tool2, p))),
+  ...["/proc/*/environ", "/proc/*/cmdline"].map((p) => deny(tool2, p))
 ]);
 var READ_TOOLS = Object.freeze(["read", "glob", "grep", "skill"]);
 var SHELL_PATH_DENY = ["* /*", "* .*", "*/.*", "*:.*"];
@@ -36733,10 +36733,10 @@ var READER_SHELL_DENY = [
 var CONFINE_TO_DIRECTORY = Object.freeze([deny("external_directory")]);
 var EDITOR_DENIED_TOOLS = Object.freeze([deny("execute"), deny("webfetch"), deny("websearch")]);
 var PROTECT_GIT = Object.freeze(
-  ["edit", "write"].flatMap((tool) => gitNames().flatMap((x) => [x, `${x}/**`, `**/${x}`, `**/${x}/**`].map((p) => deny(tool, p))))
+  ["edit", "write"].flatMap((tool2) => gitNames().flatMap((x) => [x, `${x}/**`, `**/${x}`, `**/${x}/**`].map((p) => deny(tool2, p))))
 );
 var PROTECT_OPENCODE = Object.freeze(
-  ["edit", "write"].flatMap((tool) => [".o?e?c?d?*", "o?e?c?d?.?s?n*", "o?e?c?~*"].flatMap(caseVariants).flatMap((x) => [x, `**/${x}`].map((p) => deny(tool, p))))
+  ["edit", "write"].flatMap((tool2) => [".o?e?c?d?*", "o?e?c?d?.?s?n*", "o?e?c?~*"].flatMap(caseVariants).flatMap((x) => [x, `**/${x}`].map((p) => deny(tool2, p))))
 );
 function caseVariants(s) {
   let out = [""];
@@ -37393,7 +37393,7 @@ var OpencodeBackend = class {
     );
     const signal = AbortSignal.timeout(ms);
     let r;
-    let text2;
+    let text;
     try {
       r = await fetch(this.url + path, {
         method,
@@ -37406,13 +37406,13 @@ var OpencodeBackend = class {
       throw new BackendUnavailable(`opencode at ${this.url} did not answer ${method} ${path}: ${e.message}`);
     }
     try {
-      text2 = await r.text();
+      text = await r.text();
     } catch (e) {
       if (signal.aborted) throw timedOut();
       throw new BackendUnavailable(`opencode at ${this.url} broke off its answer to ${method} ${path}: ${e.message}`);
     }
-    if (!r.ok) throw new Error(`opencode ${method} ${path} -> HTTP ${r.status}: ${text2.slice(0, 300)}`);
-    return text2 ? JSON.parse(text2) : void 0;
+    if (!r.ok) throw new Error(`opencode ${method} ${path} -> HTTP ${r.status}: ${text.slice(0, 300)}`);
+    return text ? JSON.parse(text) : void 0;
   }
   loc(dir) {
     return `location[directory]=${encodeURIComponent(dir)}`;
@@ -37555,8 +37555,8 @@ var OpencodeBackend = class {
     const r = await this.api("GET", `/api/session/${id}/message`);
     for (const m of r.data ?? []) {
       if (m.type !== "assistant") continue;
-      const text2 = (m.content ?? []).filter((c) => c.type === "text" && c.text).map((c) => c.text).join("");
-      if (text2) return text2;
+      const text = (m.content ?? []).filter((c) => c.type === "text" && c.text).map((c) => c.text).join("");
+      if (text) return text;
     }
     return "";
   }
@@ -38037,7 +38037,7 @@ function linksLeaving(dir, lsFiles, excludeDotGit) {
 var SAVE_EVERY_MS = 1e3;
 var DOT_GIT_MODIFIED = "worktree .git was modified by the subagent; restored";
 function checkInterruptedWorktrees(registry2, now = Date.now) {
-  const failed = [];
+  const failed2 = [];
   for (const rec of registry2.list()) {
     const wt = rec.worktree;
     if (rec.status !== "interrupted" || rec.mode !== "edit" || !wt?.dotGit || !existsSync(wt.path)) continue;
@@ -38050,19 +38050,19 @@ function checkInterruptedWorktrees(registry2, now = Date.now) {
     }
     if (error62 === void 0) continue;
     registry2.upsert({ ...rec, status: "failed", error: error62, finishedAt: rec.finishedAt ?? now() });
-    failed.push(rec.id);
+    failed2.push(rec.id);
   }
-  return failed;
+  return failed2;
 }
-function truncate(text2, max) {
-  if (max <= 0 || text2.length <= max) return text2;
-  return `${text2.slice(0, max)}
-[truncated: ${text2.length - max} more characters]`;
+function truncate(text, max) {
+  if (max <= 0 || text.length <= max) return text;
+  return `${text.slice(0, max)}
+[truncated: ${text.length - max} more characters]`;
 }
 function message(e) {
   return e instanceof Error ? e.message : String(e);
 }
-async function runTask(deps, rec, text2, signal) {
+async function runTask(deps, rec, text, signal) {
   const { cfg, backend, registry: registry2 } = deps;
   const now = deps.now ?? Date.now;
   const tickMs = deps.tickMs ?? 1e3;
@@ -38117,7 +38117,7 @@ async function runTask(deps, rec, text2, signal) {
   const interval = setInterval(() => wake("tick"), tickMs);
   interval.unref();
   try {
-    await backend.prompt(rec.id, { text: text2, agent: rec.agent, model: rec.model });
+    await backend.prompt(rec.id, { text, agent: rec.agent, model: rec.model });
     while (!outcome) {
       const r = await Promise.race([next, tick, aborted2]);
       if (r === "abort") {
@@ -38176,13 +38176,13 @@ async function runTask(deps, rec, text2, signal) {
     ac.abort();
   }
   sync();
-  let report2 = "";
+  let report = "";
   try {
-    report2 = await backend.lastReply(rec.id);
+    report = await backend.lastReply(rec.id);
   } catch (e) {
     if (outcome.status === "completed") outcome = { status: "failed", error: `could not read the reply: ${message(e)}` };
   }
-  report2 = truncate(report2, cfg.maxOutputChars);
+  report = truncate(report, cfg.maxOutputChars);
   if (rec.mode === "edit" && rec.worktree?.dotGit) {
     try {
       if (restoreDotGit({ path: rec.worktree.path, dotGit: rec.worktree.dotGit })) {
@@ -38197,23 +38197,23 @@ async function runTask(deps, rec, text2, signal) {
       const { path, gitDir } = rec.worktree;
       if (!gitDir) throw new Error("this task's record has no stored git dir, and the worktree's own .git is not trusted");
       const files = await changedFiles({ path, gitDir });
-      report2 += files.length ? `
+      report += files.length ? `
 
 Changed files in ${rec.worktree.path} (branch ${rec.worktree.branch}):
 ${files.map((f) => `- ${f}`).join("\n")}` : `
 
 No files changed in ${rec.worktree.path}.`;
     } catch (e) {
-      report2 += `
+      report += `
 
 Could not list changed files: ${message(e)}`;
     }
   }
-  rec.result = report2;
+  rec.result = report;
   return finish(outcome.status, outcome.error);
 }
 
-// src/tools.ts
+// src/ops.ts
 import { randomBytes as randomBytes2 } from "node:crypto";
 import { realpathSync as realpathSync3, statSync as statSync4 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
@@ -38303,17 +38303,17 @@ function broadDirProblem(dir, homes) {
   return void 0;
 }
 
-// src/tools.ts
+// src/ops.ts
 var READER = "subharness-reader";
 var EDITOR = "subharness-editor";
 var PLUGIN_AGENTS = [READER, EDITOR];
 var TASK_ID = /^[A-Za-z0-9_-]+$/;
 var MODEL_GRACE_MS2 = 3e3;
 var REMOTE_POLL_MS = 1e3;
-var BACKGROUND_TEXT = "Moved to the background; call wait with this task_id.";
+var WAIT_HINT = "call wait with this task_id";
+var BACKGROUND_TEXT = `Moved to the background; ${WAIT_HINT}.`;
 var ToolError = class extends Error {
 };
-var text = (t) => ({ content: [{ type: "text", text: t }] });
 function errorResult(e) {
   let msg = e instanceof Error ? e.message : String(e);
   if (e instanceof BackendUnavailable && !msg.includes("SUBHARNESS_OPENCODE_BIN") && !msg.includes("SUBHARNESS_HTTP_TIMEOUT_MS")) {
@@ -38321,17 +38321,30 @@ function errorResult(e) {
   }
   return { content: [{ type: "text", text: `Error: ${msg}` }], isError: true };
 }
-function statusLine(rec) {
+function tool(fn) {
+  return async (a, extra) => {
+    try {
+      const r = await fn(a, extra);
+      return typeof r === "string" ? { content: [{ type: "text", text: r }] } : r;
+    } catch (e) {
+      return errorResult(e);
+    }
+  };
+}
+function failed(r) {
+  return !r.background && r.records.length === 1 && r.records[0].status === "failed";
+}
+function statusLine(rec, idLabel = "task_id") {
   const c = rec.counters;
-  let line = `task_id: ${rec.id} | status: ${rec.status} | steps ${c.steps}, edits ${c.edits}, compactions ${c.compactions}, nudges ${c.nudges}`;
+  let line = `${idLabel}: ${rec.id} | status: ${rec.status} | steps ${c.steps}, edits ${c.edits}, compactions ${c.compactions}, nudges ${c.nudges}`;
   if (rec.worktree) line += ` | worktree ${rec.worktree.path} (${rec.worktree.branch})`;
   return line;
 }
-function report(rec) {
+function finalReport(rec, idLabel = "task_id") {
   const parts = [];
   if (rec.result) parts.push(rec.result);
   if (rec.error) parts.push(`Error: ${rec.error}`);
-  parts.push(statusLine(rec));
+  parts.push(statusLine(rec, idLabel));
   return parts.join("\n\n");
 }
 function pathForms(p) {
@@ -38354,7 +38367,7 @@ function checkId(id) {
   if (!TASK_ID.test(id)) throw new ToolError(`invalid task id "${id}": use the task_id an earlier call returned`);
   return id;
 }
-function registerTools(server2, deps) {
+function createOps(server2, deps) {
   const { cfg, backend, registry: registry2, limiter } = deps;
   const progressMs = deps.progressMs ?? 1e4;
   const stopGraceMs = deps.stopGraceMs ?? 1e4;
@@ -38408,19 +38421,20 @@ function registerTools(server2, deps) {
       if (progress) clearInterval(progress);
     }
   };
+  const opResult = (text, records, background = false) => ({ text, records, background });
   const foreground = async (rec, promise2, background, extra, warning) => {
     const w = warning ? `${warning}
 
 ` : "";
-    if (background) return text(`${w}Started in the background; call wait with this task_id.
+    if (background) return opResult(`${w}Started in the background; call wait with this task_id.
 
-${statusLine(rec)}`);
-    const done = await waitFor([promise2], cfg.foregroundSeconds, extra, [rec.id]);
-    if (!done) return text(`${w}${BACKGROUND_TEXT}
+${statusLine(rec)}`, [rec], true);
+    const finished = await waitFor([promise2], cfg.foregroundSeconds, extra, [rec.id]);
+    if (!finished) return opResult(`${w}${BACKGROUND_TEXT}
 
-${statusLine(rec)}`);
+${statusLine(rec)}`, [rec], true);
     const r = await promise2;
-    return { content: [{ type: "text", text: w + report(r) }], isError: r.status === "failed" ? true : void 0 };
+    return opResult(w + finalReport(r), [r]);
   };
   const symlinkWarning = async (dir) => {
     let links;
@@ -38480,13 +38494,276 @@ ${statusLine(rec)}`);
       counters: { steps: 0, edits: 0, compactions: 0, nudges: 0 }
     };
   };
-  const tool = (fn) => async (args, extra) => {
-    try {
-      return await fn(args, extra);
-    } catch (e) {
-      return errorResult(e);
+  return {
+    async agent(args, extra) {
+      const agent = args.subagent_type ?? (args.isolation ? EDITOR : READER);
+      if (!PLUGIN_AGENTS.includes(agent)) {
+        throw new ToolError(
+          `subagent_type "${agent}" is not available: subharness v0.1 runs only ${READER} (read-only) and ${EDITOR} (with isolation: "worktree"), whose permissions it sets itself; opencode's own agents can't be confined reliably`
+        );
+      }
+      if (agent === READER && args.isolation) {
+        throw new ToolError(`${READER} is read-only and needs no worktree; drop isolation, or use ${EDITOR} to change files`);
+      }
+      if (agent === EDITOR && !args.isolation) {
+        throw new ToolError(`${EDITOR} changes files; set isolation: "worktree" to run it in its own git worktree (only ${READER} runs without isolation)`);
+      }
+      if (args.cwd !== void 0) {
+        let isDir2 = false;
+        try {
+          isDir2 = statSync4(args.cwd).isDirectory();
+        } catch {
+        }
+        if (!isDir2) throw new ToolError(`cwd "${args.cwd}" does not exist or is not a directory`);
+      }
+      const dir = resolveProjectDir(args.cwd, await roots(), deps.processCwd);
+      if (!dir) throw new ToolError("no usable project directory: pass cwd");
+      checkNotBroad(dir);
+      if (args.isolation && !await isGitWorkTree(dir)) {
+        throw new ToolError(`isolation: "worktree" needs a git work tree, and ${dir} is not inside one; run read-only (no isolation) or pick a git repository as cwd`);
+      }
+      await backend.start();
+      await checkAgentAvailable(agent, dir);
+      const mode = agent === READER ? "read" : "edit";
+      let model;
+      if (args.model !== void 0) {
+        let r = resolveModel(args.model, await backend.models(dir), cfg.preferredProviders);
+        for (const deadline = Date.now() + MODEL_GRACE_MS2; "none" in r && Date.now() < deadline; ) {
+          await new Promise((res) => setTimeout(res, 200));
+          r = resolveModel(args.model, await backend.models(dir), cfg.preferredProviders);
+        }
+        if ("candidates" in r) throw new ToolError(`model "${args.model}" is ambiguous; pick one of: ${r.candidates.join(", ")}`);
+        if ("none" in r) throw new ToolError(`no model matches "${args.model}"; list the available ones with the models tool`);
+        model = r.id;
+      } else if (mode === "read") {
+        model = cfg.readModel;
+      }
+      let worktree;
+      if (args.isolation) {
+        worktree = await createWorktree(dir, cfg.stateDir, `w${randomBytes2(6).toString("hex")}`);
+        let links;
+        try {
+          links = await outwardSymlinks(worktree);
+        } catch (e) {
+          links = [`(could not check: ${e instanceof Error ? e.message : String(e)})`];
+        }
+        if (links.length) {
+          let cleanup = "";
+          try {
+            await removeWorktree(dir, worktree);
+          } catch (e) {
+            cleanup = ` The worktree could not be removed (${e instanceof Error ? e.message : String(e)}): remove ${worktree.path} and branch ${worktree.branch} by hand.`;
+          }
+          throw new ToolError(
+            `isolation refused: the repository tracks symlinks that lead outside the worktree, through which an editing agent could change files elsewhere: ${links.join(", ")}. Remove or retarget them, or run read-only (no isolation).${cleanup}`
+          );
+        }
+      }
+      const sessionCwd = worktree?.path ?? dir;
+      let id;
+      try {
+        id = await backend.createSession({
+          cwd: sessionCwd,
+          title: args.description,
+          ...worktree ? { permissions: isolationRules(cfg.editorShell) } : {}
+        });
+        if (!TASK_ID.test(id)) throw new ToolError(`opencode returned an unusable session id "${id}"`);
+      } catch (e) {
+        if (worktree) {
+          try {
+            await removeWorktree(dir, worktree);
+          } catch (r) {
+            const why = r instanceof Error ? r.message : String(r);
+            throw new ToolError(`${e instanceof Error ? e.message : String(e)}. The worktree could not be removed (${why}): remove ${worktree.path} and branch ${worktree.branch} by hand.`);
+          }
+        }
+        throw e;
+      }
+      const rec = {
+        id,
+        description: args.description,
+        agent,
+        cwd: sessionCwd,
+        mode,
+        status: "queued",
+        createdAt: Date.now(),
+        counters: { steps: 0, edits: 0, compactions: 0, nudges: 0 }
+      };
+      if (model !== void 0) rec.model = model;
+      if (worktree) {
+        rec.worktree = worktree;
+        rec.editorShell = cfg.editorShell;
+      }
+      if (args.max_turns !== void 0) rec.maxTurns = args.max_turns;
+      const warning = worktree ? void 0 : await symlinkWarning(dir);
+      const promise2 = startRun(rec, args.prompt);
+      return foreground(rec, promise2, args.run_in_background, extra, warning);
+    },
+    async sendMessage(args, extra) {
+      const id = checkId(args.task_id);
+      if (running.has(id) || reserved.has(id)) throw new ToolError(`task ${id} is already running; wait for it or stop it first`);
+      reserved.add(id);
+      let promise2;
+      let rec;
+      try {
+        rec = registry2.get(id) ?? await adopt(id, "adopted opencode session").catch((e) => {
+          if (e instanceof ToolError || e instanceof BackendUnavailable) throw e;
+          throw new ToolError(`unknown task id "${id}": neither this server nor opencode knows it`);
+        });
+        if (registry2.ownedByOtherLive(rec)) {
+          throw new ToolError(`task ${id} belongs to the subharness server of another Claude Code window (process ${rec.owner}), which is still running; continue it from that window`);
+        }
+        if (!PLUGIN_AGENTS.includes(rec.agent)) {
+          throw new ToolError(`task ${id} uses ${rec.agent}, which subharness v0.1 no longer runs; start a new task with ${READER} or ${EDITOR}`);
+        }
+        if (rec.agent === EDITOR && !rec.worktree) {
+          throw new ToolError(`task ${id} uses ${rec.agent} without a worktree; only ${READER} runs outside one, so start a new task with isolation: "worktree"`);
+        }
+        if (!rec.worktree) checkNotBroad(rec.cwd);
+        await backend.start();
+        await checkAgentAvailable(rec.agent, rec.cwd);
+        if (rec.worktree) {
+          await backend.setSessionPermissions(id, isolationRules(cfg.editorShell));
+          rec.editorShell = cfg.editorShell;
+        }
+        delete rec.result;
+        promise2 = startRun(rec, args.message);
+      } finally {
+        reserved.delete(id);
+      }
+      return foreground(rec, promise2, args.run_in_background, extra);
+    },
+    async wait(args, extra) {
+      const ids = [...new Set((Array.isArray(args.task_id) ? args.task_id : [args.task_id]).map(checkId))];
+      const notes = /* @__PURE__ */ new Map();
+      for (const id of ids) {
+        if (registry2.get(id)) continue;
+        let reply;
+        let rec;
+        try {
+          rec = await adopt(id, "adopted opencode session");
+          reply = await backend.lastReply(id);
+        } catch (e) {
+          if (e instanceof BackendUnavailable || e instanceof ToolError) throw e;
+          throw new ToolError(`unknown task id "${id}": neither this server nor opencode knows it`);
+        }
+        rec.result = reply;
+        registry2.upsert(rec);
+        notes.set(id, "Adopted an opencode session this server had not seen; its run state is unknown, this is its last reply.");
+      }
+      const seconds = Math.min(args.timeout_seconds ?? cfg.foregroundSeconds, cfg.foregroundSeconds);
+      const pending = ids.map((id) => running.get(id)?.promise).filter((p) => p !== void 0);
+      const gone = /* @__PURE__ */ new Map();
+      const active = (id) => {
+        const rec = registry2.get(id);
+        if (rec?.status !== "running" && rec?.status !== "queued") return false;
+        if (running.has(id)) return true;
+        const owner = rec.owner;
+        if (!registry2.markOrphanInterrupted(id)) return true;
+        gone.set(id, owner);
+        checkInterruptedWorktrees(registry2);
+        return false;
+      };
+      const timers = [];
+      for (const id of ids) {
+        if (running.has(id) || !active(id)) continue;
+        pending.push(new Promise((resolve4) => {
+          const iv = setInterval(() => {
+            if (!active(id)) {
+              clearInterval(iv);
+              resolve4();
+            }
+          }, REMOTE_POLL_MS);
+          timers.push(iv);
+        }));
+      }
+      try {
+        if (pending.length) await waitFor(pending, seconds, extra, ids);
+      } finally {
+        for (const iv of timers) clearInterval(iv);
+      }
+      const out = ids.map((id) => {
+        const rec = registry2.get(id);
+        const body = rec.status === "running" || rec.status === "queued" ? statusLine(rec) : finalReport(rec);
+        if (gone.has(id)) {
+          notes.set(id, `The subharness server that ran this task (process ${gone.get(id) ?? "unknown"}) is no longer running, so it was marked interrupted, as a restart would mark it; its run state is unknown. send_message resumes it.`);
+        }
+        return notes.has(id) ? `${notes.get(id)}
+
+${body}` : body;
+      });
+      const records = ids.map((id) => registry2.get(id));
+      return opResult(out.join("\n\n---\n\n"), records, records.some((r) => r.status === "running" || r.status === "queued"));
+    },
+    async stop(args) {
+      const id = checkId(args.task_id);
+      const entry = running.get(id);
+      const rec = registry2.get(id);
+      if (!entry || !rec) {
+        if (!rec) throw new ToolError(`unknown task id "${id}"`);
+        if (registry2.ownedByOtherLive(rec) && (rec.status === "running" || rec.status === "queued")) {
+          throw new ToolError(`task ${id} runs in the subharness server of another Claude Code window (process ${rec.owner}); stop it from that window`);
+        }
+        return opResult(`Task ${id} is not running.
+
+${finalReport(rec)}`, [rec]);
+      }
+      if (rec.status === "queued") {
+        entry.ac.abort();
+        running.delete(id);
+        rec.status = "stopped";
+        rec.error = "stopped before it started";
+        rec.finishedAt = Date.now();
+        registry2.upsert(rec);
+        return opResult(finalReport(rec), [rec]);
+      }
+      entry.ac.abort();
+      let timer;
+      const settled = await Promise.race([
+        entry.promise,
+        new Promise((resolve4) => {
+          timer = setTimeout(() => resolve4(void 0), stopGraceMs);
+        })
+      ]);
+      clearTimeout(timer);
+      if (settled) return opResult(finalReport(settled), [settled]);
+      entry.detached = true;
+      entry.release?.();
+      if (running.get(id) === entry) running.delete(id);
+      const stopped = {
+        ...rec,
+        counters: { ...rec.counters },
+        status: "stopped",
+        finishedAt: Date.now(),
+        error: `stopped by the caller; the run did not settle within ${stopGraceMs / 1e3} s (opencode may not have answered the interrupt) and was abandoned`
+      };
+      registry2.upsert(stopped);
+      return opResult(finalReport(stopped), [stopped]);
+    },
+    async list() {
+      registry2.prune();
+      const tasks = registry2.list();
+      const lines = tasks.length ? tasks.map((t) => `- ${statusLine(t)} | ${t.agent}${t.model ? ` on ${t.model}` : ""} | ${t.description} | ${new Date(t.createdAt).toISOString()}`) : ["No tasks."];
+      return opResult(`Tasks:
+${lines.join("\n")}
+
+Agent types: ${READER} (read-only, the default), ${EDITOR} (edits; needs isolation: "worktree").`, tasks);
+    },
+    async models(args) {
+      const words = (args.filter ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+      const models = (await backend.models()).filter((m) => {
+        const hay = `${m.id} ${m.name}`.toLowerCase();
+        return words.every((w) => hay.includes(w));
+      });
+      if (!models.length) return opResult(words.length ? `No model matches "${args.filter}".` : "opencode lists no models.", []);
+      return opResult(models.map((m) => `- ${m.id} (${m.name})${m.free ? " free" : ""}${m.variants.length ? ` variants: ${m.variants.join(", ")}` : ""}`).join("\n"), []);
     }
   };
+}
+
+// src/shapes/generic.ts
+var result = (r) => ({ content: [{ type: "text", text: r.text }], isError: failed(r) ? true : void 0 });
+function register(server2, ops, cfg) {
   server2.registerTool("agent", {
     description: `Start a subagent on an opencode model to do a task and return its report. By default it is read-only (${READER}): it reads, searches and answers but cannot change files. To let it change files set isolation: "worktree": it then works as ${EDITOR} in a new git worktree on its own branch and the report lists the changed files; your working tree is never touched. Calls that take longer than the foreground limit move to the background and return a task_id for wait.`,
     inputSchema: {
@@ -38499,110 +38776,7 @@ ${statusLine(rec)}`);
       cwd: external_exports.string().optional().describe("Project directory (default: the client's first root, else the server's directory)"),
       max_turns: external_exports.number().int().positive().optional().describe("Stop after this many model steps")
     }
-  }, tool(async (args, extra) => {
-    const agent = args.subagent_type ?? (args.isolation ? EDITOR : READER);
-    if (!PLUGIN_AGENTS.includes(agent)) {
-      throw new ToolError(
-        `subagent_type "${agent}" is not available: subharness v0.1 runs only ${READER} (read-only) and ${EDITOR} (with isolation: "worktree"), whose permissions it sets itself; opencode's own agents can't be confined reliably`
-      );
-    }
-    if (agent === READER && args.isolation) {
-      throw new ToolError(`${READER} is read-only and needs no worktree; drop isolation, or use ${EDITOR} to change files`);
-    }
-    if (agent === EDITOR && !args.isolation) {
-      throw new ToolError(`${EDITOR} changes files; set isolation: "worktree" to run it in its own git worktree (only ${READER} runs without isolation)`);
-    }
-    if (args.cwd !== void 0) {
-      let isDir2 = false;
-      try {
-        isDir2 = statSync4(args.cwd).isDirectory();
-      } catch {
-      }
-      if (!isDir2) throw new ToolError(`cwd "${args.cwd}" does not exist or is not a directory`);
-    }
-    const dir = resolveProjectDir(args.cwd, await roots(), deps.processCwd);
-    if (!dir) throw new ToolError("no usable project directory: pass cwd");
-    checkNotBroad(dir);
-    if (args.isolation && !await isGitWorkTree(dir)) {
-      throw new ToolError(`isolation: "worktree" needs a git work tree, and ${dir} is not inside one; run read-only (no isolation) or pick a git repository as cwd`);
-    }
-    await backend.start();
-    await checkAgentAvailable(agent, dir);
-    const mode = agent === READER ? "read" : "edit";
-    let model;
-    if (args.model !== void 0) {
-      let r = resolveModel(args.model, await backend.models(dir), cfg.preferredProviders);
-      for (const deadline = Date.now() + MODEL_GRACE_MS2; "none" in r && Date.now() < deadline; ) {
-        await new Promise((res) => setTimeout(res, 200));
-        r = resolveModel(args.model, await backend.models(dir), cfg.preferredProviders);
-      }
-      if ("candidates" in r) throw new ToolError(`model "${args.model}" is ambiguous; pick one of: ${r.candidates.join(", ")}`);
-      if ("none" in r) throw new ToolError(`no model matches "${args.model}"; list the available ones with the models tool`);
-      model = r.id;
-    } else if (mode === "read") {
-      model = cfg.readModel;
-    }
-    let worktree;
-    if (args.isolation) {
-      worktree = await createWorktree(dir, cfg.stateDir, `w${randomBytes2(6).toString("hex")}`);
-      let links;
-      try {
-        links = await outwardSymlinks(worktree);
-      } catch (e) {
-        links = [`(could not check: ${e instanceof Error ? e.message : String(e)})`];
-      }
-      if (links.length) {
-        let cleanup = "";
-        try {
-          await removeWorktree(dir, worktree);
-        } catch (e) {
-          cleanup = ` The worktree could not be removed (${e instanceof Error ? e.message : String(e)}): remove ${worktree.path} and branch ${worktree.branch} by hand.`;
-        }
-        throw new ToolError(
-          `isolation refused: the repository tracks symlinks that lead outside the worktree, through which an editing agent could change files elsewhere: ${links.join(", ")}. Remove or retarget them, or run read-only (no isolation).${cleanup}`
-        );
-      }
-    }
-    const sessionCwd = worktree?.path ?? dir;
-    let id;
-    try {
-      id = await backend.createSession({
-        cwd: sessionCwd,
-        title: args.description,
-        ...worktree ? { permissions: isolationRules(cfg.editorShell) } : {}
-      });
-      if (!TASK_ID.test(id)) throw new ToolError(`opencode returned an unusable session id "${id}"`);
-    } catch (e) {
-      if (worktree) {
-        try {
-          await removeWorktree(dir, worktree);
-        } catch (r) {
-          const why = r instanceof Error ? r.message : String(r);
-          throw new ToolError(`${e instanceof Error ? e.message : String(e)}. The worktree could not be removed (${why}): remove ${worktree.path} and branch ${worktree.branch} by hand.`);
-        }
-      }
-      throw e;
-    }
-    const rec = {
-      id,
-      description: args.description,
-      agent,
-      cwd: sessionCwd,
-      mode,
-      status: "queued",
-      createdAt: Date.now(),
-      counters: { steps: 0, edits: 0, compactions: 0, nudges: 0 }
-    };
-    if (model !== void 0) rec.model = model;
-    if (worktree) {
-      rec.worktree = worktree;
-      rec.editorShell = cfg.editorShell;
-    }
-    if (args.max_turns !== void 0) rec.maxTurns = args.max_turns;
-    const warning = worktree ? void 0 : await symlinkWarning(dir);
-    const promise2 = startRun(rec, args.prompt);
-    return foreground(rec, promise2, args.run_in_background, extra, warning);
-  }));
+  }, tool(async (a, extra) => result(await ops.agent(a, extra))));
   server2.registerTool("send_message", {
     description: "Send a follow-up message to a finished, stopped or interrupted task: the same subagent session continues with its earlier context. Also accepts an opencode session id this server has not seen (taken over read-only).",
     inputSchema: {
@@ -38610,179 +38784,37 @@ ${statusLine(rec)}`);
       message: external_exports.string().min(1).describe("What the subagent should do next"),
       run_in_background: external_exports.boolean().optional().describe("Return at once instead of waiting")
     }
-  }, tool(async (args, extra) => {
-    const id = checkId(args.task_id);
-    if (running.has(id) || reserved.has(id)) throw new ToolError(`task ${id} is already running; wait for it or stop it first`);
-    reserved.add(id);
-    let promise2;
-    let rec;
-    try {
-      rec = registry2.get(id) ?? await adopt(id, "adopted opencode session").catch((e) => {
-        if (e instanceof ToolError || e instanceof BackendUnavailable) throw e;
-        throw new ToolError(`unknown task id "${id}": neither this server nor opencode knows it`);
-      });
-      if (registry2.ownedByOtherLive(rec)) {
-        throw new ToolError(`task ${id} belongs to the subharness server of another Claude Code window (process ${rec.owner}), which is still running; continue it from that window`);
-      }
-      if (!PLUGIN_AGENTS.includes(rec.agent)) {
-        throw new ToolError(`task ${id} uses ${rec.agent}, which subharness v0.1 no longer runs; start a new task with ${READER} or ${EDITOR}`);
-      }
-      if (rec.agent === EDITOR && !rec.worktree) {
-        throw new ToolError(`task ${id} uses ${rec.agent} without a worktree; only ${READER} runs outside one, so start a new task with isolation: "worktree"`);
-      }
-      if (!rec.worktree) checkNotBroad(rec.cwd);
-      await backend.start();
-      await checkAgentAvailable(rec.agent, rec.cwd);
-      if (rec.worktree) {
-        await backend.setSessionPermissions(id, isolationRules(cfg.editorShell));
-        rec.editorShell = cfg.editorShell;
-      }
-      delete rec.result;
-      promise2 = startRun(rec, args.message);
-    } finally {
-      reserved.delete(id);
-    }
-    return foreground(rec, promise2, args.run_in_background, extra);
-  }));
+  }, tool(async (a, extra) => result(await ops.sendMessage(a, extra))));
   server2.registerTool("wait", {
-    description: `Wait for one or more tasks and return their reports. Waits at most ${cfg.foregroundSeconds} s; a task still running then shows status running: call wait again.`,
+    description: `Wait for one or more opencode subagent tasks and return their reports. Waits at most ${cfg.foregroundSeconds} s; a task still running then shows status running: call wait again.`,
     inputSchema: {
       task_id: external_exports.union([external_exports.string(), external_exports.array(external_exports.string()).min(1)]).describe("A task_id or a list of them"),
       timeout_seconds: external_exports.number().positive().optional().describe(`At most ${cfg.foregroundSeconds}`)
     }
-  }, tool(async (args, extra) => {
-    const ids = [...new Set((Array.isArray(args.task_id) ? args.task_id : [args.task_id]).map(checkId))];
-    const notes = /* @__PURE__ */ new Map();
-    for (const id of ids) {
-      if (registry2.get(id)) continue;
-      let reply;
-      let rec;
-      try {
-        rec = await adopt(id, "adopted opencode session");
-        reply = await backend.lastReply(id);
-      } catch (e) {
-        if (e instanceof BackendUnavailable || e instanceof ToolError) throw e;
-        throw new ToolError(`unknown task id "${id}": neither this server nor opencode knows it`);
-      }
-      rec.result = reply;
-      registry2.upsert(rec);
-      notes.set(id, "Adopted an opencode session this server had not seen; its run state is unknown, this is its last reply.");
-    }
-    const seconds = Math.min(args.timeout_seconds ?? cfg.foregroundSeconds, cfg.foregroundSeconds);
-    const pending = ids.map((id) => running.get(id)?.promise).filter((p) => p !== void 0);
-    const gone = /* @__PURE__ */ new Map();
-    const active = (id) => {
-      const rec = registry2.get(id);
-      if (rec?.status !== "running" && rec?.status !== "queued") return false;
-      if (running.has(id)) return true;
-      const owner = rec.owner;
-      if (!registry2.markOrphanInterrupted(id)) return true;
-      gone.set(id, owner);
-      checkInterruptedWorktrees(registry2);
-      return false;
-    };
-    const timers = [];
-    for (const id of ids) {
-      if (running.has(id) || !active(id)) continue;
-      pending.push(new Promise((resolve4) => {
-        const iv = setInterval(() => {
-          if (!active(id)) {
-            clearInterval(iv);
-            resolve4();
-          }
-        }, REMOTE_POLL_MS);
-        timers.push(iv);
-      }));
-    }
-    try {
-      if (pending.length) await waitFor(pending, seconds, extra, ids);
-    } finally {
-      for (const iv of timers) clearInterval(iv);
-    }
-    const out = ids.map((id) => {
-      const rec = registry2.get(id);
-      const body = rec.status === "running" || rec.status === "queued" ? statusLine(rec) : report(rec);
-      if (gone.has(id)) {
-        notes.set(id, `The subharness server that ran this task (process ${gone.get(id) ?? "unknown"}) is no longer running, so it was marked interrupted, as a restart would mark it; its run state is unknown. send_message resumes it.`);
-      }
-      return notes.has(id) ? `${notes.get(id)}
-
-${body}` : body;
-    });
-    return text(out.join("\n\n---\n\n"));
-  }));
+  }, tool(async (a, extra) => (await ops.wait(a, extra)).text));
   server2.registerTool("stop", {
-    description: "Stop a running or queued task. Returns what it had written so far.",
+    description: "Stop a running or queued opencode subagent task. Returns what it had written so far.",
     inputSchema: { task_id: external_exports.string().describe("The task_id to stop") }
-  }, tool(async (args) => {
-    const id = checkId(args.task_id);
-    const entry = running.get(id);
-    const rec = registry2.get(id);
-    if (!entry || !rec) {
-      if (!rec) throw new ToolError(`unknown task id "${id}"`);
-      if (registry2.ownedByOtherLive(rec) && (rec.status === "running" || rec.status === "queued")) {
-        throw new ToolError(`task ${id} runs in the subharness server of another Claude Code window (process ${rec.owner}); stop it from that window`);
-      }
-      return text(`Task ${id} is not running.
-
-${report(rec)}`);
-    }
-    if (rec.status === "queued") {
-      entry.ac.abort();
-      running.delete(id);
-      rec.status = "stopped";
-      rec.error = "stopped before it started";
-      rec.finishedAt = Date.now();
-      registry2.upsert(rec);
-      return text(report(rec));
-    }
-    entry.ac.abort();
-    let timer;
-    const settled = await Promise.race([
-      entry.promise,
-      new Promise((resolve4) => {
-        timer = setTimeout(() => resolve4(void 0), stopGraceMs);
-      })
-    ]);
-    clearTimeout(timer);
-    if (settled) return text(report(settled));
-    entry.detached = true;
-    entry.release?.();
-    if (running.get(id) === entry) running.delete(id);
-    const stopped = {
-      ...rec,
-      counters: { ...rec.counters },
-      status: "stopped",
-      finishedAt: Date.now(),
-      error: `stopped by the caller; the run did not settle within ${stopGraceMs / 1e3} s (opencode may not have answered the interrupt) and was abandoned`
-    };
-    registry2.upsert(stopped);
-    return text(report(stopped));
-  }));
+  }, tool(async (a) => (await ops.stop(a)).text));
   server2.registerTool("list", {
-    description: "List tasks (newest first, with status and worktree) and the two agent types agent can use.",
+    description: "List opencode subagent tasks (newest first, with status and worktree) and the two agent types agent can use.",
     inputSchema: {}
-  }, tool(async () => {
-    registry2.prune();
-    const tasks = registry2.list();
-    const lines = tasks.length ? tasks.map((t) => `- ${statusLine(t)} | ${t.agent}${t.model ? ` on ${t.model}` : ""} | ${t.description} | ${new Date(t.createdAt).toISOString()}`) : ["No tasks."];
-    return text(`Tasks:
-${lines.join("\n")}
-
-Agent types: ${READER} (read-only, the default), ${EDITOR} (edits; needs isolation: "worktree").`);
-  }));
+  }, tool(async () => (await ops.list()).text));
   server2.registerTool("models", {
     description: "List the models opencode can use, as provider/model ids for the model argument of agent.",
     inputSchema: { filter: external_exports.string().optional().describe("Only models whose id or name contains every word of this") }
-  }, tool(async (args) => {
-    const words = (args.filter ?? "").toLowerCase().split(/\s+/).filter(Boolean);
-    const models = (await backend.models()).filter((m) => {
-      const hay = `${m.id} ${m.name}`.toLowerCase();
-      return words.every((w) => hay.includes(w));
-    });
-    if (!models.length) return text(words.length ? `No model matches "${args.filter}".` : "opencode lists no models.");
-    return text(models.map((m) => `- ${m.id} (${m.name})${m.free ? " free" : ""}${m.variants.length ? ` variants: ${m.variants.join(", ")}` : ""}`).join("\n"));
-  }));
+  }, tool(async (a) => (await ops.models(a)).text));
+}
+var generic = { id: "generic", register };
+
+// src/shapes/index.ts
+var SHAPES = { generic };
+
+// src/tools.ts
+function registerTools(server2, deps, shape = "generic") {
+  const s = SHAPES[shape];
+  if (!s) throw new Error(`unknown tool shape "${shape}"`);
+  s.register(server2, createOps(server2, deps), deps.cfg);
 }
 
 // src/server.ts
