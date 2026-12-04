@@ -15,6 +15,8 @@ const outfile = check ? join(tmp, "server.js") : dist;
 
 try {
   await build({
+    // Paths in the output's comments are relative to absWorkingDir: pin it, so the bundle is the same from any cwd.
+    absWorkingDir: root,
     entryPoints: [join(root, "src", "server.ts")],
     outfile,
     bundle: true,
