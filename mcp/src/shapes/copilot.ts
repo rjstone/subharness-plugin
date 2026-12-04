@@ -2,7 +2,7 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Config } from "../config.ts";
-import { EDITOR, READER, failed, report, statusLine, tool } from "../ops.ts";
+import { EDITOR, READER, failed, report, tool } from "../ops.ts";
 import type { Ops, ToolResult } from "../ops.ts";
 import { mapAgentType, resumeNote, taskLines } from "./common.ts";
 import type { Shape } from "./index.ts";
@@ -82,10 +82,7 @@ function register(server: McpServer, ops: Ops, _cfg: Config): void {
   server.registerTool("stop_agent", {
     description: "Stop a running or queued opencode subagent. Returns what it had written so far.",
     inputSchema: { agent_id: z.string().describe("The agent_id to stop") },
-  }, tool(async (a: { agent_id: string }) => {
-    const r = await ops.stop({ task_id: a.agent_id });
-    return r.records.length === 1 ? r.text.replace(statusLine(r.records[0]), statusLine(r.records[0], "agent_id")) : r.text;
-  }));
+  }, tool(async (a: { agent_id: string }) => (await ops.stop({ task_id: a.agent_id }, "agent_id")).text));
 
   server.registerTool("models", {
     description: "List the models opencode can use, as provider/model ids for the model argument of task.",

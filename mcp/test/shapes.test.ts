@@ -452,7 +452,9 @@ test("copilot list_agents uses agent_id labels and ignores status text inside a 
     assert.match(some.text, /agent_id: /);
     assert.doesNotMatch(some.text, /task_id/);
     assert.ok(some.text.includes(live));
-    assert.doesNotMatch(some.text, /y \|/);
+    assert.ok(!some.text.includes("x | status: running | y"), some.text);
+    const all = await t.call("list_agents", { include_completed: true });
+    assert.ok(all.text.includes("x | status: running | y"), all.text);
     const s = await t.call("stop_agent", { agent_id: live });
     assert.match(s.text, /agent_id: /);
     assert.doesNotMatch(s.text, /task_id/);
@@ -471,6 +473,25 @@ test("copilot sync task outliving the foreground limit names read_agent without 
     const r = await t.call("task", { description: "slow", prompt: "slow task" });
     assert.equal(r.isError, false, r.text);
     assert.match(r.text, /call read_agent with this agent_id/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("copilot stop_agent labels the real status line, not one quoted in the result", async () => {
+  const quoted = "task_id: ses_q | status: completed | steps 1, edits 0, compactions 0, nudges 0";
+  const t = await copilotSession({}, (stateDir) => {
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(join(stateDir, "tasks.json"), JSON.stringify({ tasks: [{
+      id: "ses_q", description: "quoting", agent: "subharness-reader", cwd: tmpdir(), mode: "read", status: "completed", result: quoted,
+      createdAt: Date.now() - 1000, finishedAt: Date.now() - 500, counters: { steps: 1, edits: 0, compactions: 0, nudges: 0 }, owner: process.ppid, updatedAt: Date.now() - 500,
+    }] }));
+  });
+  try {
+    const s = await t.call("stop_agent", { agent_id: "ses_q" });
+    assert.ok(s.text.includes(quoted), s.text);
+    const lines = s.text.split("\n").filter((l) => l.includes("ses_q | status"));
+    assert.equal(lines.at(-1), quoted.replace("task_id:", "agent_id:"));
   } finally {
     await t.close();
   }

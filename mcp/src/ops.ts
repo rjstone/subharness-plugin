@@ -69,7 +69,7 @@ export interface Ops {
   agent(a: AgentArgs, extra: Extra): Promise<OpResult>;
   sendMessage(a: { task_id: string; message: string; run_in_background?: boolean }, extra: Extra): Promise<OpResult>;
   wait(a: { task_id: string | string[]; timeout_seconds?: number }, extra: Extra): Promise<OpResult>;
-  stop(a: { task_id: string }): Promise<OpResult>;
+  stop(a: { task_id: string }, idLabel?: string): Promise<OpResult>;
   list(): Promise<OpResult>;
   models(a: { filter?: string }): Promise<OpResult>;
 }
@@ -492,7 +492,7 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
       return opResult(out.join("\n\n---\n\n"), records, records.some((r) => r.status === "running" || r.status === "queued"), neutral);
     },
 
-    async stop(args: { task_id: string }): Promise<OpResult> {
+    async stop(args: { task_id: string }, idLabel = "task_id"): Promise<OpResult> {
       const id = checkId(args.task_id);
       const entry = running.get(id);
       const rec = registry.get(id);
@@ -501,7 +501,7 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
         if (registry.ownedByOtherLive(rec) && (rec.status === "running" || rec.status === "queued")) {
           throw new ToolError(`task ${id} runs in the subharness server of another Claude Code window (process ${rec.owner}); stop it from that window`);
         }
-        return opResult(`Task ${id} is not running.\n\n${finalReport(rec)}`, [rec]);
+        return opResult(`Task ${id} is not running.\n\n${finalReport(rec, idLabel)}`, [rec]);
       }
       if (rec.status === "queued") {
         // Not started: it would hold the caller until a slot frees, so mark it now; the runner skips it later.
@@ -511,7 +511,7 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
         rec.error = "stopped before it started";
         rec.finishedAt = Date.now();
         registry.upsert(rec);
-        return opResult(finalReport(rec), [rec]);
+        return opResult(finalReport(rec, idLabel), [rec]);
       }
       entry.ac.abort();
       let timer: NodeJS.Timeout | undefined;
@@ -520,7 +520,7 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
         new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), stopGraceMs); }),
       ]);
       clearTimeout(timer);
-      if (settled) return opResult(finalReport(settled), [settled]);
+      if (settled) return opResult(finalReport(settled, idLabel), [settled]);
       // The run did not settle (opencode may not answer the interrupt): give up on it. It keeps its record object
       // but writes no more; the registry gets a copy marked stopped, and the run's slot is freed now (only once).
       entry.detached = true;
@@ -531,7 +531,7 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
         error: `stopped by the caller; the run did not settle within ${stopGraceMs / 1000} s (opencode may not have answered the interrupt) and was abandoned`,
       };
       registry.upsert(stopped);
-      return opResult(finalReport(stopped), [stopped]);
+      return opResult(finalReport(stopped, idLabel), [stopped]);
     },
 
     async list(): Promise<OpResult> {

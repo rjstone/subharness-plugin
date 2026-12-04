@@ -38762,7 +38762,7 @@ ${body}` : body;
       }
       return opResult(out.join("\n\n---\n\n"), records, records.some((r) => r.status === "running" || r.status === "queued"), neutral);
     },
-    async stop(args) {
+    async stop(args, idLabel = "task_id") {
       const id = checkId(args.task_id);
       const entry = running.get(id);
       const rec = registry2.get(id);
@@ -38773,7 +38773,7 @@ ${body}` : body;
         }
         return opResult(`Task ${id} is not running.
 
-${finalReport(rec)}`, [rec]);
+${finalReport(rec, idLabel)}`, [rec]);
       }
       if (rec.status === "queued") {
         entry.ac.abort();
@@ -38782,7 +38782,7 @@ ${finalReport(rec)}`, [rec]);
         rec.error = "stopped before it started";
         rec.finishedAt = Date.now();
         registry2.upsert(rec);
-        return opResult(finalReport(rec), [rec]);
+        return opResult(finalReport(rec, idLabel), [rec]);
       }
       entry.ac.abort();
       let timer;
@@ -38793,7 +38793,7 @@ ${finalReport(rec)}`, [rec]);
         })
       ]);
       clearTimeout(timer);
-      if (settled) return opResult(finalReport(settled), [settled]);
+      if (settled) return opResult(finalReport(settled, idLabel), [settled]);
       entry.detached = true;
       entry.release?.();
       if (running.get(id) === entry) running.delete(id);
@@ -38805,7 +38805,7 @@ ${finalReport(rec)}`, [rec]);
         error: `stopped by the caller; the run did not settle within ${stopGraceMs / 1e3} s (opencode may not have answered the interrupt) and was abandoned`
       };
       registry2.upsert(stopped);
-      return opResult(finalReport(stopped), [stopped]);
+      return opResult(finalReport(stopped, idLabel), [stopped]);
     },
     async list() {
       registry2.prune();
@@ -39045,10 +39045,7 @@ Agent types: ${READER} (read-only, the default), ${EDITOR} (edits; needs isolati
   server2.registerTool("stop_agent", {
     description: "Stop a running or queued opencode subagent. Returns what it had written so far.",
     inputSchema: { agent_id: external_exports.string().describe("The agent_id to stop") }
-  }, tool(async (a) => {
-    const r = await ops.stop({ task_id: a.agent_id });
-    return r.records.length === 1 ? r.text.replace(statusLine(r.records[0]), statusLine(r.records[0], "agent_id")) : r.text;
-  }));
+  }, tool(async (a) => (await ops.stop({ task_id: a.agent_id }, "agent_id")).text));
   server2.registerTool("models", {
     description: "List the models opencode can use, as provider/model ids for the model argument of task.",
     inputSchema: { filter: external_exports.string().optional().describe("Only models whose id or name contains every word of this") }
