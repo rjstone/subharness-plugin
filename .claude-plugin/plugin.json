@@ -1,7 +1,7 @@
 {
   "name": "subharness",
   "version": "0.1.0",
-  "description": "Run Claude Code subagents on opencode models. A Node MCP server starts subagent sessions on any model opencode can reach, so a task can go to a cheaper or different model while Claude stays the orchestrator.",
+  "description": "Run subagents on any model opencode can reach, from Claude Code, Codex, Gemini CLI, Copilot, Cursor, Grok Build and other coding agents. A Node MCP server mirrors each harness's own subagent tools, so a task can go to a cheaper or different model while your agent stays the orchestrator.",
   "author": {
     "name": "rjstone",
     "url": "https://github.com/rjstone"

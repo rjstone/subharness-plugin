@@ -35,7 +35,6 @@ git).
   Cursor leaves literal. Template fix: give `.cursor-plugin/plugin.json` inline `mcpServers` without
   `{data}` env entries (as Gemini's output does). Plugin `mcp.json` infers the transport, so no
   `type` is needed (docs.grok.com/build/agents-window/reference/plugins, 2026-11-23).
-- [ ] Make `description` harness-neutral (it still says "Run Claude Code subagents") before v0.2.0.
 - [ ] **Runtime tests with accounts**: a real subagent run from Gemini CLI, Codex, Antigravity,
   Grok Build, Copilot CLI, Kiro, Cursor, Augment, Devin and VS Code (only the install and, for Gemini CLI, Codex and
   Copilot CLI, the tool listing are tested; README "Install"). Augment: check that a plugin's

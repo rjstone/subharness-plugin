@@ -1,8 +1,9 @@
 # subharness
 
-Run Claude Code subagents on opencode models. subharness is a Claude Code plugin whose Node MCP
-server starts subagent sessions on any model that opencode can reach, so a task can go to a
-cheaper or different model while Claude stays the orchestrator. Subagents are read-only by
+Run subagents on any model opencode can reach, from Claude Code, Codex, Gemini CLI, Copilot,
+Cursor, Grok Build and other coding agents. subharness is a plugin whose Node MCP server mirrors
+each harness's own subagent tools, so a task can go to a cheaper or different model while your
+agent stays the orchestrator. Subagents are read-only by
 default; editing happens in a separate git worktree that you review and merge yourself.
 
 ## Install
