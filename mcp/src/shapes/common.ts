@@ -2,8 +2,9 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Config } from "../config.ts";
-import { EDITOR, READER, tool } from "../ops.ts";
+import { EDITOR, READER, statusLine, tool } from "../ops.ts";
 import type { Ops } from "../ops.ts";
+import type { TaskRecord } from "../registry.ts";
 
 const READER_TYPES = new Set([
   "explore", "subagent_explore", "research", "codebase_investigator", "generalist", "general-purpose", "subagent_general", READER,
@@ -29,6 +30,12 @@ export function firstWords(prompt: string): string {
 /** `note` (an ops.wait remark) with its neutral "A follow-up message resumes it." worded as `tool` resumes it. */
 export function resumeNote(note: string, tool: string): string {
   return note.replace("A follow-up message resumes it.", `${tool} resumes it.`);
+}
+
+/** One line per task with the same fields as ops.list, its id labelled `idLabel`. */
+export function taskLines(records: TaskRecord[], idLabel: string): string[] {
+  return records.map((t) =>
+    `- ${statusLine(t, idLabel)} | ${t.agent}${t.model ? ` on ${t.model}` : ""} | ${t.description} | ${new Date(t.createdAt).toISOString()}`);
 }
 
 type Names = Partial<Record<"wait" | "stop" | "list" | "models", string>>;

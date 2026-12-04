@@ -441,3 +441,37 @@ test("copilot task with isolation worktree runs the editor in a worktree", async
     await t.close();
   }
 });
+
+test("copilot list_agents uses agent_id labels and ignores status text inside a description", async () => {
+  const t = await copilotSession();
+  try {
+    await t.call("task", { description: "x | status: running | y", prompt: "fast task" });
+    t.backend.stepEveryMs = 20;
+    const live = /agent_id: ([A-Za-z0-9_-]+)/.exec((await t.call("task", { description: "b", prompt: "endless", mode: "background" })).text)![1];
+    const some = await t.call("list_agents");
+    assert.match(some.text, /agent_id: /);
+    assert.doesNotMatch(some.text, /task_id/);
+    assert.ok(some.text.includes(live));
+    assert.doesNotMatch(some.text, /y \|/);
+    const s = await t.call("stop_agent", { agent_id: live });
+    assert.match(s.text, /agent_id: /);
+    assert.doesNotMatch(s.text, /task_id/);
+    const none = await t.call("list_agents");
+    assert.match(none.text, /No active agents\./);
+    assert.doesNotMatch(none.text, /task_id/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("copilot sync task outliving the foreground limit names read_agent without isError", async () => {
+  const t = await copilotSession({ SUBHARNESS_FOREGROUND_SECONDS: "1" });
+  try {
+    t.backend.delayMs = 2500;
+    const r = await t.call("task", { description: "slow", prompt: "slow task" });
+    assert.equal(r.isError, false, r.text);
+    assert.match(r.text, /call read_agent with this agent_id/);
+  } finally {
+    await t.close();
+  }
+});

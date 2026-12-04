@@ -38851,6 +38851,9 @@ function firstWords(prompt) {
 function resumeNote(note, tool2) {
   return note.replace("A follow-up message resumes it.", `${tool2} resumes it.`);
 }
+function taskLines(records, idLabel) {
+  return records.map((t) => `- ${statusLine(t, idLabel)} | ${t.agent}${t.model ? ` on ${t.model}` : ""} | ${t.description} | ${new Date(t.createdAt).toISOString()}`);
+}
 function registerCompanions(server2, ops, cfg, names = {}) {
   server2.registerTool(names.wait ?? "wait", {
     description: `Wait for one or more opencode subagent tasks and return their reports. Waits at most ${cfg.foregroundSeconds} s; a task still running then shows status running: call wait again.`,
@@ -39032,16 +39035,20 @@ function register3(server2, ops, _cfg) {
     description: "List opencode subagents with status and worktree (newest first) and the agent types task can use. Only queued and running ones unless include_completed is true.",
     inputSchema: { include_completed: external_exports.boolean().optional().describe("Also list finished agents; default false") }
   }, tool(async (a) => {
-    const text2 = (await ops.list()).text;
-    if (a.include_completed) return text2;
-    const lines = text2.split("\n");
-    const active = lines.filter((l) => !l.startsWith("- ") || /\| status: (running|queued) \|/.test(l));
-    return (active.some((l) => l.startsWith("- ")) ? active : active.flatMap((l) => l === "Tasks:" ? [l, "No active agents."] : [l])).join("\n");
+    const recs = (await ops.list()).records.filter((r) => a.include_completed || r.status === "running" || r.status === "queued");
+    const lines = recs.length ? taskLines(recs, "agent_id") : [a.include_completed ? "No agents." : "No active agents."];
+    return `Agents:
+${lines.join("\n")}
+
+Agent types: ${READER} (read-only, the default), ${EDITOR} (edits; needs isolation: "worktree").`;
   }));
   server2.registerTool("stop_agent", {
     description: "Stop a running or queued opencode subagent. Returns what it had written so far.",
     inputSchema: { agent_id: external_exports.string().describe("The agent_id to stop") }
-  }, tool(async (a) => (await ops.stop({ task_id: a.agent_id })).text));
+  }, tool(async (a) => {
+    const r = await ops.stop({ task_id: a.agent_id });
+    return r.records.length === 1 ? r.text.replace(statusLine(r.records[0]), statusLine(r.records[0], "agent_id")) : r.text;
+  }));
   server2.registerTool("models", {
     description: "List the models opencode can use, as provider/model ids for the model argument of task.",
     inputSchema: { filter: external_exports.string().optional().describe("Only models whose id or name contains every word of this") }

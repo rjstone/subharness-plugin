@@ -2,9 +2,9 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Config } from "../config.ts";
-import { EDITOR, READER, failed, report, tool } from "../ops.ts";
+import { EDITOR, READER, failed, report, statusLine, tool } from "../ops.ts";
 import type { Ops, ToolResult } from "../ops.ts";
-import { mapAgentType, resumeNote } from "./common.ts";
+import { mapAgentType, resumeNote, taskLines } from "./common.ts";
 import type { Shape } from "./index.ts";
 
 const DEFAULT_WAIT_S = 30;
@@ -74,17 +74,18 @@ function register(server: McpServer, ops: Ops, _cfg: Config): void {
       "Only queued and running ones unless include_completed is true.",
     inputSchema: { include_completed: z.boolean().optional().describe("Also list finished agents; default false") },
   }, tool(async (a: { include_completed?: boolean }) => {
-    const text = (await ops.list()).text;
-    if (a.include_completed) return text;
-    const lines = text.split("\n");
-    const active = lines.filter((l) => !l.startsWith("- ") || /\| status: (running|queued) \|/.test(l));
-    return (active.some((l) => l.startsWith("- ")) ? active : active.flatMap((l) => (l === "Tasks:" ? [l, "No active agents."] : [l]))).join("\n");
+    const recs = (await ops.list()).records.filter((r) => a.include_completed || r.status === "running" || r.status === "queued");
+    const lines = recs.length ? taskLines(recs, "agent_id") : [a.include_completed ? "No agents." : "No active agents."];
+    return `Agents:\n${lines.join("\n")}\n\nAgent types: ${READER} (read-only, the default), ${EDITOR} (edits; needs isolation: "worktree").`;
   }));
 
   server.registerTool("stop_agent", {
     description: "Stop a running or queued opencode subagent. Returns what it had written so far.",
     inputSchema: { agent_id: z.string().describe("The agent_id to stop") },
-  }, tool(async (a: { agent_id: string }) => (await ops.stop({ task_id: a.agent_id })).text));
+  }, tool(async (a: { agent_id: string }) => {
+    const r = await ops.stop({ task_id: a.agent_id });
+    return r.records.length === 1 ? r.text.replace(statusLine(r.records[0]), statusLine(r.records[0], "agent_id")) : r.text;
+  }));
 
   server.registerTool("models", {
     description: "List the models opencode can use, as provider/model ids for the model argument of task.",
