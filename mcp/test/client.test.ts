@@ -41,7 +41,7 @@ test("shapeFromClientInfo: exact client names only", () => {
     "claude-code": "generic", "gemini-cli-mcp-client": "gemini", "codex-mcp-client": "codex",
     "hermes-mcp-client": "augment", "@cline/core": "cline", "Visual Studio Code": "copilot",
     "Visual Studio Code - Insiders": "copilot", "Code - OSS": "copilot", "copilot-cli": "copilot",
-    "cursor-vscode": "cursor",
+    "cursor-vscode": "cursor", "Cursor": "cursor",
   };
   for (const [name, id] of Object.entries(names)) assert.equal(shapeFromClientInfo(name), id, name);
   assert.equal(shapeFromClientInfo("mcp-test-client"), undefined);
