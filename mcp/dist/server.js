@@ -39067,7 +39067,7 @@ function register2(server2, ops, cfg) {
       return `${rec.description}
 ${note ? `${note}
 
-` : ""}${report(rec, "agent_id")}`;
+` : ""}${report(rec, "agent_id", "call wait_agent with this agent_id")}`;
     });
     return text([JSON.stringify({ status, timed_out: timedOut }), ...reports].join("\n\n"));
   }));
@@ -39181,12 +39181,12 @@ var antigravity = { id: "antigravity", register: register3 };
 
 // src/shapes/augment.ts
 var HINT = "call get-subagent-result with this agent_id";
-var started2 = (r) => started(r, HINT, (rec) => `Agent started in background.
+var started2 = (r, text3) => started(r, HINT, text3 ?? ((rec) => `Agent started in background.
 Agent ID: ${rec.id}
 Type: ${rec.agent}
 Description: ${rec.description}${worktreeLine(rec)}
 
-Use get-subagent-result to retrieve full results, or steer-subagent to send it messages.`);
+Use get-subagent-result to retrieve full results, or steer-subagent to send it messages.`));
 function register4(server2, ops, cfg) {
   server2.registerTool("agent", {
     description: `Launch a subagent on an opencode model with a complete prompt (it sees nothing of this conversation). plan and explore are read-only (${READER}); general-purpose with isolation: "worktree" works as ${EDITOR} in a new git worktree on its own branch. run_in_background returns an agent ID to follow with get-subagent-result. resume continues an earlier agent.`,
@@ -39229,7 +39229,10 @@ function register4(server2, ops, cfg) {
       message: external_exports.string().min(1).describe("The message to send")
     }
   }, tool(async (a, extra) => {
-    return started2(await ops.sendMessage({ task_id: a.agent_id, message: a.message, run_in_background: true }, extra));
+    return started2(
+      await ops.sendMessage({ task_id: a.agent_id, message: a.message, run_in_background: true }, extra),
+      (rec) => `Message sent to agent ${rec.id}; it is running again. Use get-subagent-result.${worktreeLine(rec)}`
+    );
   }));
   registerAgentIdCompanions(server2, ops, "agent");
 }

@@ -898,6 +898,7 @@ test("every shape's resume or send tool shows the tracked-symlink warning", asyn
       const r = await t.call(tool, args);
       assert.equal(r.isError, false, `${c.shape} ${tool}: ${r.text}`);
       assert.match(r.text, /Warning: the project tracks symlinks that lead outside it.*out1/, `${c.shape} ${tool}: ${r.text}`);
+      if (tool === "steer-subagent") assert.match(r.text, /Message sent to agent [A-Za-z0-9_-]+; it is running again\. Use get-subagent-result\./);
       if (c.shape === "codex") assert.match(JSON.parse(r.text).warning, /out1/);
       else assert.match(r.text, /^Warning: /, `${c.shape} ${tool}: the warning comes before the text`);
     } finally {
@@ -984,6 +985,22 @@ test("polling a running subagent says it is still running, not that it moved to 
     } finally {
       await t.close();
     }
+  }
+});
+
+test("copilot read_agent with wait that times out says still running", async () => {
+  const t = await copilotSession();
+  try {
+    t.backend.stepEveryMs = 20;
+    const r = await t.call("task", { description: "slow", prompt: "endless task", mode: "background" });
+    const id = /agent_id=([A-Za-z0-9_-]+)/.exec(r.text)![1];
+    const w = await t.call("read_agent", { agent_id: id, wait: true, timeout: 0.2 });
+    assert.equal(w.isError, false, w.text);
+    assert.match(w.text, new RegExp(`^Still running \\(agent_id=${id}\\); call read_agent again to wait\\.`));
+    assert.doesNotMatch(w.text, /Moved to the background/);
+    await t.call("stop_agent", { agent_id: id });
+  } finally {
+    await t.close();
   }
 });
 
@@ -1216,6 +1233,8 @@ test("grok isolation worktree runs the editor in a worktree; cwd with it is refu
     assert.equal(t.backend.prompts.length, n);
     const none = await t.call("spawn_subagent", { prompt: "x", description: "x", isolation: "none", cwd: t.project });
     assert.equal(none.isError, false, none.text);
+    // The run is queued behind the editor (one slot), so its prompt can arrive a moment later.
+    for (let i = 0; i < 100 && t.backend.prompts.length <= n; i++) await new Promise((r) => setTimeout(r, 50));
     assert.equal(t.backend.prompts.at(-1)!.agent, "subharness-reader");
   } finally {
     await t.close();
