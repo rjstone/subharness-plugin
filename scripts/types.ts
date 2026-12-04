@@ -64,19 +64,24 @@ export interface Config {
   changelog?: { commitPreprocessors?: { pattern: string; replace: string }[] };
 }
 
-// mcp/servers.json: one neutral list; {root} and {data} become each harness's variables.
+// mcp/servers.json: one neutral list; {root}, {data} and {client} become each harness's values.
+// targets: extra keys merged into one output's copy of the server only.
+export type McpTargets = Partial<Record<'agentPlugins' | 'claude' | 'antigravity' | 'gemini', Record<string, unknown>>>;
+
 export interface StdioServer {
   type: 'stdio';
   command: string;
   args?: string[];
   env?: Record<string, string>;
   cwd?: string;
+  targets?: McpTargets;
 }
 
 export interface HttpServer {
   type: 'http';
   url: string;
   headers?: Record<string, string>;
+  targets?: McpTargets;
 }
 
 export type McpServer = StdioServer | HttpServer;

@@ -128,10 +128,7 @@ test('MCP servers get each harness variable spelling', () => {
     local: { type: 'stdio', command: 'node', args: ['{root}/mcp/server.js'], env: { DATA: '{data}' } },
     remote: { type: 'http', url: 'https://example.com/mcp' },
   } }));
-  // Gemini has no data variable, so it must be off for {data} to be allowed.
-  const cfg = config();
-  (cfg.harnesses as Record<string, boolean>).gemini = false;
-  put(root, 'plugin.config.json', JSON.stringify(cfg));
+  // Gemini has no data variable: its copy leaves the DATA entry out (tested below).
   const p = plan(root);
   assert.deepEqual(p.errors, []);
   write(root, p);
@@ -155,6 +152,73 @@ test('{data} with Gemini on is an error, and so is a path in command', () => {
   const errors = plan(root).errors.join('\n');
   assert.match(errors, /a \(gemini\).*\{data\}/);
   assert.match(errors, /server b: command must be one bare token/);
+});
+
+test('Gemini leaves out env entries that use {data}, and keeps the rest', () => {
+  const root = fixture();
+  put(root, 'mcp/servers.json', JSON.stringify({ servers: {
+    s: { type: 'stdio', command: 'node', args: ['{root}/s.js'], env: { STATE: '{data}/state', MODE: 'x', ONLY: '{data}' } },
+    t: { type: 'stdio', command: 'node', args: ['{root}/t.js'], env: { STATE: '{data}' } },
+  } }));
+  const p = plan(root);
+  assert.deepEqual(p.errors, []);
+  write(root, p);
+  const g = read(root, 'gemini-extension.json');
+  assert.deepEqual(g.mcpServers.s.env, { MODE: 'x' });
+  assert.equal(g.mcpServers.t.env, undefined);
+  assert.deepEqual(read(root, '.mcp.json').mcpServers.s.env, { STATE: '${CLAUDE_PLUGIN_DATA}/state', MODE: 'x', ONLY: '${CLAUDE_PLUGIN_DATA}' });
+});
+
+test('{client} becomes the client type in single-harness files and is left out elsewhere', () => {
+  const root = fixture();
+  put(root, 'mcp/servers.json', JSON.stringify({ servers: {
+    s: { type: 'stdio', command: 'node', args: ['{root}/s.js'], env: { SUBHARNESS_CLIENT_TYPE: '{client}', K: 'v' } },
+  } }));
+  const p = plan(root);
+  assert.deepEqual(p.errors, []);
+  write(root, p);
+  assert.deepEqual(read(root, 'gemini-extension.json').mcpServers.s.env, { SUBHARNESS_CLIENT_TYPE: 'gemini', K: 'v' });
+  assert.deepEqual(read(root, 'mcp_config.json').mcpServers.s.env, { SUBHARNESS_CLIENT_TYPE: 'antigravity', K: 'v' });
+  assert.deepEqual(read(root, '.mcp.json').mcpServers.s.env, { K: 'v' });
+  assert.deepEqual(read(root, 'mcp.json').mcpServers.s.env, { K: 'v' });
+});
+
+test('{client} outside env is an error for outputs without a client type', () => {
+  const root = fixture();
+  put(root, 'mcp/servers.json', JSON.stringify({ servers: {
+    s: { type: 'stdio', command: 'node', args: ['--client-type', '{client}'] },
+  } }));
+  assert.match(plan(root).errors.join('\n'), /\(claude\).*\{client\}/);
+});
+
+test('targets are merged into one output only and never copied elsewhere', () => {
+  const root = fixture();
+  put(root, 'mcp/servers.json', JSON.stringify({ servers: {
+    s: {
+      type: 'stdio', command: 'node', args: ['{root}/s.js'],
+      targets: { antigravity: { timeoutSeconds: 600, tools: { agent: { eager: true } } }, gemini: { timeout: 600000 } },
+    },
+  } }));
+  const p = plan(root);
+  assert.deepEqual(p.errors, []);
+  write(root, p);
+  const a = read(root, 'mcp_config.json').mcpServers.s;
+  assert.equal(a.timeoutSeconds, 600);
+  assert.equal(a.tools.agent.eager, true);
+  assert.equal(read(root, 'gemini-extension.json').mcpServers.s.timeout, 600000);
+  for (const f of ['.mcp.json', 'mcp.json']) {
+    const s = read(root, f).mcpServers.s;
+    for (const k of ['timeoutSeconds', 'timeout', 'tools', 'targets']) assert.equal(s[k], undefined, `${f} ${k}`);
+  }
+  assert.equal(a.targets, undefined);
+});
+
+test('targets naming an unknown output is an error', () => {
+  const root = fixture();
+  put(root, 'mcp/servers.json', JSON.stringify({ servers: {
+    s: { type: 'stdio', command: 'node', args: ['x'], targets: { cursor: {} } },
+  } }));
+  assert.match(plan(root).errors.join('\n'), /targets/);
 });
 
 test('Gemini gets ${extensionPath} and a context file when GEMINI.md exists', () => {

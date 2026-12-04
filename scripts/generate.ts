@@ -193,13 +193,19 @@ export function readSkills(root: string, needVersion: boolean, errors: string[])
 
 // --- MCP: one neutral source, one output per harness spelling ------------------------------
 
-interface Vars { root: string; data?: string }
+interface Vars { root: string; data?: string; client?: string }
+
+// Placeholders that some harnesses have no value for: env entries using one are left out there,
+// any other use is an error.
+const OPTIONAL_VARS = ['data', 'client'] as const;
 
 function subst(s: string, v: Vars, where: string, errors: string[]): string {
-  if (s.includes('{data}') && v.data === undefined) {
-    errors.push(`${where}: {data} has no equivalent there; avoid it or turn that harness off`);
+  for (const k of OPTIONAL_VARS) {
+    if (s.includes(`{${k}}`) && v[k] === undefined) {
+      errors.push(`${where}: {${k}} has no equivalent there; avoid it or turn that harness off`);
+    }
   }
-  return s.replaceAll('{root}', v.root).replaceAll('{data}', v.data ?? '');
+  return s.replaceAll('{root}', v.root).replaceAll('{data}', v.data ?? '').replaceAll('{client}', v.client ?? '');
 }
 
 function substAll<T>(value: T, v: Vars, where: string, errors: string[]): T {
@@ -209,6 +215,13 @@ function substAll<T>(value: T, v: Vars, where: string, errors: string[]): T {
     return Object.fromEntries(Object.entries(value).map(([k, x]) => [k, substAll(x, v, where, errors)])) as T;
   }
   return value;
+}
+
+function deepMerge(base: unknown, extra: unknown): unknown {
+  if (!isObject(base) || !isObject(extra)) return extra;
+  const out: Record<string, unknown> = { ...base };
+  for (const [k, x] of Object.entries(extra)) out[k] = k in out ? deepMerge(out[k], x) : x;
+  return out;
 }
 
 function validateMcp(src: unknown, errors: string[]): McpSource | undefined {
@@ -224,23 +237,44 @@ function validateMcp(src: unknown, errors: string[]): McpSource | undefined {
     } else {
       errors.push(`mcp server ${name}: type must be "stdio" or "http"`);
     }
+    if (s.targets !== undefined) {
+      if (!isObject(s.targets)) errors.push(`mcp server ${name}: targets must be an object`);
+      else {
+        for (const [k, x] of Object.entries(s.targets)) {
+          if (!TARGETS.includes(k as Target)) errors.push(`mcp server ${name}: targets.${k} is not an output (${TARGETS.join(', ')})`);
+          else if (!isObject(x)) errors.push(`mcp server ${name}: targets.${k} must be an object`);
+        }
+      }
+    }
   }
   return src as unknown as McpSource;
 }
 
 type Target = 'agentPlugins' | 'claude' | 'antigravity' | 'gemini';
+const TARGETS: Target[] = ['agentPlugins', 'claude', 'antigravity', 'gemini'];
 
 const VARS: Record<Target, Vars> = {
   agentPlugins: { root: '${PLUGIN_ROOT}', data: '${PLUGIN_DATA}' },
   claude: { root: '${CLAUDE_PLUGIN_ROOT}', data: '${CLAUDE_PLUGIN_DATA}' },
-  antigravity: { root: '${PLUGIN_ROOT}', data: '${PLUGIN_DATA}' },
-  gemini: { root: '${extensionPath}' },
+  antigravity: { root: '${PLUGIN_ROOT}', data: '${PLUGIN_DATA}', client: 'antigravity' },
+  gemini: { root: '${extensionPath}', client: 'gemini' },
 };
 
 function mcpServers(src: McpSource, t: Target, errors: string[]): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const [name, s0] of Object.entries(src.servers)) {
+  for (const [name, s1] of Object.entries(src.servers)) {
+    // A harness with no value for a placeholder (Gemini has no data variable; Agent Plugins and
+    // Claude have no client type) gets no env entry that uses it: the program then falls back to
+    // its own default. The placeholder anywhere else stays an error.
+    const { targets, ...s2 } = s1;
+    let s0: McpServer = s2;
+    if (s0.type === 'stdio' && isObject(s0.env)) {
+      const missing = OPTIONAL_VARS.filter((k) => VARS[t][k] === undefined).map((k) => `{${k}}`);
+      const env = Object.fromEntries(Object.entries(s0.env).filter(([, x]) => !(typeof x === 'string' && missing.some((m) => x.includes(m)))));
+      s0 = { ...s0, env: Object.keys(env).length ? env : undefined };
+    }
     const s = substAll<McpServer>(s0, VARS[t], `mcp server ${name} (${t})`, errors);
+    const extra = substAll(targets?.[t] ?? {}, VARS[t], `mcp server ${name} targets.${t}`, errors);
     if (s.type === 'stdio') {
       const base = clean({ command: s.command, args: s.args, env: s.env, cwd: s.cwd });
       out[name] = t === 'agentPlugins' ? { type: 'stdio', ...base } : base;
@@ -253,6 +287,7 @@ function mcpServers(src: McpSource, t: Target, errors: string[]): Record<string,
     } else {
       out[name] = clean({ serverUrl: s.url, headers: s.headers });
     }
+    out[name] = deepMerge(out[name], extra);
   }
   return out;
 }
