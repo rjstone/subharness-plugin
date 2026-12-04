@@ -171,6 +171,32 @@ test("shape: environment markers decide before the connection", () => {
   }
 });
 
+test("shape: CLAUDECODE alone no longer decides; the client name does", async () => {
+  const { server, cleanup } = shapeServer({ env: { CLAUDECODE: "1", GEMINI_CLI: "1" } });
+  assert.equal(chosenShape(server), undefined);
+  const client = await connectAs(server, "codex-mcp-client");
+  try {
+    await client.listTools();
+    assert.deepEqual(chosenShape(server), { id: "codex", source: "client" });
+  } finally {
+    await client.close();
+    await server.close();
+    cleanup();
+  }
+});
+
+for (const argv of [["--client-type"], ["--client-type", "--foo"]]) {
+  test(`shape: ${argv.join(" ")} warns that it needs a value and is ignored`, () => {
+    const { server, lines, cleanup } = shapeServer({ argv, cfgEnv: { SUBHARNESS_CLIENT_TYPE: "gemini" } });
+    try {
+      assert.deepEqual(chosenShape(server), { id: "gemini", source: "environment" });
+      assert.deepEqual(lines, ["subharness: --client-type needs a value", "subharness: tool shape gemini (environment)"]);
+    } finally {
+      cleanup();
+    }
+  });
+}
+
 test("shape: --client-type nonsense warns on stderr and detection continues", async () => {
   const { server, lines, cleanup } = shapeServer({ argv: ["--client-type", "nonsense"] });
   const client = await connectAs(server, "codex-mcp-client");

@@ -38241,20 +38241,16 @@ function shapeFromName(name) {
 function shapeFromArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "--client-type") return argv[i + 1];
+    if (a === "--client-type") {
+      const v = argv[i + 1];
+      return v === void 0 || v.startsWith("--") ? "" : v;
+    }
     if (a.startsWith("--client-type=")) return a.slice("--client-type=".length);
   }
   return void 0;
 }
-var MARKERS = [
-  ["COPILOT_PLUGIN_ROOT", "copilot"],
-  ["GEMINI_CLI", "gemini"],
-  ["CLINE_CONNECTOR_CLI_LAUNCH", "cline"],
-  ["CLAUDECODE", "generic"]
-];
 function shapeFromEnv(env) {
-  for (const [name, id] of MARKERS) if (env[name]) return id;
-  return void 0;
+  return env.COPILOT_PLUGIN_ROOT ? "copilot" : void 0;
 }
 var CLIENTS = {
   "claude-code": "generic",
@@ -38887,6 +38883,10 @@ function chosenShape(server2) {
 function decideEarly(argv, cfg, env, log) {
   for (const [value, source] of [[shapeFromArgs(argv), "argument"], [cfg.clientType, "environment"]]) {
     if (value === void 0) continue;
+    if (value === "" && source === "argument") {
+      log("subharness: --client-type needs a value");
+      continue;
+    }
     const id2 = shapeFromName(value);
     if (id2) return { id: id2, source };
     log(`subharness: unknown client type "${value}", detecting instead`);

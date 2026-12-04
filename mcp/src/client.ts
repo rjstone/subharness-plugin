@@ -17,27 +17,26 @@ export function shapeFromName(name: string): ShapeId | undefined {
   return Object.hasOwn(NAMES, key) ? NAMES[key] : undefined;
 }
 
-/** The raw value of `--client-type X` or `--client-type=X`. */
+/** The raw value of `--client-type X` or `--client-type=X`; "" when the flag has no value (last, or before `--x`). */
 export function shapeFromArgs(argv: string[]): string | undefined {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "--client-type") return argv[i + 1];
+    if (a === "--client-type") {
+      const v = argv[i + 1];
+      return v === undefined || v.startsWith("--") ? "" : v;
+    }
     if (a.startsWith("--client-type=")) return a.slice("--client-type=".length);
   }
   return undefined;
 }
 
-const MARKERS: [string, ShapeId][] = [
-  ["COPILOT_PLUGIN_ROOT", "copilot"],
-  ["GEMINI_CLI", "gemini"],
-  ["CLINE_CONNECTOR_CLI_LAUNCH", "cline"],
-  ["CLAUDECODE", "generic"],
-];
-
-/** The first environment marker a harness sets for its MCP servers, in this order. */
+/**
+ * Environment markers: only the plugin-scoped COPILOT_PLUGIN_ROOT. Session-wide ones (CLAUDECODE, GEMINI_CLI,
+ * CLINE_CONNECTOR_CLI_LAUNCH) are inherited by every shell the harness starts, so another harness launched from
+ * there would carry them; those harnesses are covered by the default, our own setting or clientInfo instead.
+ */
 export function shapeFromEnv(env: NodeJS.ProcessEnv): ShapeId | undefined {
-  for (const [name, id] of MARKERS) if (env[name]) return id;
-  return undefined;
+  return env.COPILOT_PLUGIN_ROOT ? "copilot" : undefined;
 }
 
 const CLIENTS: Record<string, ShapeId> = {

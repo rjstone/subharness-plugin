@@ -60,8 +60,10 @@ tool name under 30 characters.
 1. `--client-type <shape-or-harness>` on the command line, else `SUBHARNESS_CLIENT_TYPE`. The
    generator writes it into harness-specific MCP files through a `{client}` placeholder; files
    several harnesses read (`.mcp.json`, `mcp.json`) leave it out.
-2. Environment markers: `COPILOT_PLUGIN_ROOT` -> copilot, `GEMINI_CLI` -> gemini,
-   `CLINE_CONNECTOR_CLI_LAUNCH` -> cline, `CLAUDECODE` -> generic (Claude), checked in that order.
+2. Environment marker: `COPILOT_PLUGIN_ROOT` -> copilot (set only for a plugin's MCP servers).
+   Session-wide markers (`CLAUDECODE`, `GEMINI_CLI`, `CLINE_CONNECTOR_CLI_LAUNCH`) are not used:
+   every shell the harness starts inherits them, so another harness run from that shell (Codex
+   from Claude Code's terminal) would get the wrong shape; 1, 3 and 4 cover those harnesses.
 3. `clientInfo.name`, exact match, read when the client's `initialized` notification arrives:
    `claude-code` -> generic, `gemini-cli-mcp-client` -> gemini, `codex-mcp-client` -> codex,
    `hermes-mcp-client` -> augment, `@cline/core` -> cline, `Visual Studio Code`,

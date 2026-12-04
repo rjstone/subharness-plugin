@@ -33,9 +33,10 @@ git).
      the generator into each harness's own MCP file. Files shared by several harnesses
      (`.mcp.json`: Claude, Cursor, Augment, Devin, Droid; `mcp.json`: Codex, Copilot, VS Code,
      Kiro) can't name one harness, so those fall through to 2.
-  2. **Environment markers** the harness sets for the server (Claude Code `CLAUDECODE`, Gemini
-     `GEMINI_CLI`, Copilot `COPILOT_PLUGIN_ROOT`, Cline `CLINE_CONNECTOR_CLI_LAUNCH`, ...), or
-     which variables a shared file's values were expanded from.
+  2. **Environment markers** scoped to the plugin's server: only Copilot's `COPILOT_PLUGIN_ROOT`
+     (or which variables a shared file's values were expanded from). Session-wide markers
+     (`CLAUDECODE`, `GEMINI_CLI`, `CLINE_CONNECTOR_CLI_LAUNCH`) are inherited by every shell the
+     harness starts, so another harness run from there would carry them: not used.
   3. **`clientInfo.name`**, exact match only (Augment sends `hermes-mcp-client`; `gemini mcp
      list` sends `mcp-test-client`, which is not a session).
   `clientInfo` is self-reported: use it only to choose the shape, never for permissions.

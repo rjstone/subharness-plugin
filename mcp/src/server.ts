@@ -57,6 +57,10 @@ function decideEarly(argv: string[], cfg: Config, env: NodeJS.ProcessEnv, log: (
   { id: ShapeId; source: ShapeSource } | undefined {
   for (const [value, source] of [[shapeFromArgs(argv), "argument"], [cfg.clientType, "environment"]] as const) {
     if (value === undefined) continue;
+    if (value === "" && source === "argument") {
+      log("subharness: --client-type needs a value");
+      continue;
+    }
     const id = shapeFromName(value);
     if (id) return { id, source };
     log(`subharness: unknown client type "${value}", detecting instead`);

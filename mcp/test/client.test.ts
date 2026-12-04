@@ -20,20 +20,20 @@ test("shapeFromName: shape ids and harness aliases, any case", () => {
 test("shapeFromArgs: --client-type X and --client-type=X", () => {
   assert.equal(shapeFromArgs(["--client-type", "gemini"]), "gemini");
   assert.equal(shapeFromArgs(["x", "--client-type=Codex", "y"]), "Codex");
-  assert.equal(shapeFromArgs(["--client-type"]), undefined);
+  assert.equal(shapeFromArgs(["--client-type"]), ""); // present without a value
+  assert.equal(shapeFromArgs(["--client-type", "--foo"]), "");
   assert.equal(shapeFromArgs([]), undefined);
   assert.equal(shapeFromArgs(["--other", "gemini"]), undefined);
 });
 
-test("shapeFromEnv: markers checked in order", () => {
+test("shapeFromEnv: only the plugin-scoped COPILOT_PLUGIN_ROOT decides", () => {
   assert.equal(shapeFromEnv({}), undefined);
   assert.equal(shapeFromEnv({ COPILOT_PLUGIN_ROOT: "/x" }), "copilot");
-  assert.equal(shapeFromEnv({ GEMINI_CLI: "1" }), "gemini");
-  assert.equal(shapeFromEnv({ CLINE_CONNECTOR_CLI_LAUNCH: "1" }), "cline");
-  assert.equal(shapeFromEnv({ CLAUDECODE: "1" }), "generic");
   assert.equal(shapeFromEnv({ COPILOT_PLUGIN_ROOT: "/x", CLAUDECODE: "1" }), "copilot");
-  assert.equal(shapeFromEnv({ GEMINI_CLI: "1", CLINE_CONNECTOR_CLI_LAUNCH: "1", CLAUDECODE: "1" }), "gemini");
-  assert.equal(shapeFromEnv({ CLINE_CONNECTOR_CLI_LAUNCH: "1", CLAUDECODE: "1" }), "cline");
+  // Inherited by every shell a harness starts, so a different harness run from there would carry them.
+  assert.equal(shapeFromEnv({ CLAUDECODE: "1" }), undefined);
+  assert.equal(shapeFromEnv({ GEMINI_CLI: "1" }), undefined);
+  assert.equal(shapeFromEnv({ CLINE_CONNECTOR_CLI_LAUNCH: "1" }), undefined);
 });
 
 test("shapeFromClientInfo: exact client names only", () => {
