@@ -350,6 +350,34 @@ Rulings made while building v0.1 (the build ledger has the reasons). They amend 
   that doesn't exist is an error; task ids are checked before use in paths; finished tasks are
   pruned at startup and on each `list`. The private server stops on SIGINT, SIGTERM, SIGHUP and
   when stdin closes, and is started again if it dies.
+- **Broad project directories** (whole-plugin review, 2026-12-04). A project directory (after
+  realpath) that is `/`, the home directory (`os.homedir()` or `$HOME`) or a folder above it is
+  refused for every agent unless `SUBHARNESS_ALLOW_BROAD_DIR=true`. Independently, the reader's
+  read and glob tools are denied well-known secret locations (`.ssh`, `.aws`, `.gnupg`, `.netrc`,
+  `.config/gh`, `.claude/.credentials*`, `.docker/config.json`, `.kube`; any case spelling, any
+  depth) and `/proc/*/environ` and `cmdline`; the shell already refuses dot-words and absolute
+  paths. opencode's grep tool takes its search pattern as the rule resource, so no path rule
+  reaches it.
+- **Reader and symlinks** (2026-12-04). opencode's file tools follow symlinks, so the reader can
+  read through one that leaves the project. Not refused: for a reader in a git work tree, `agent`
+  adds a one-line warning naming up to 5 tracked symlinks under the project that lead outside it
+  (the worktree check reused); untracked links are not checked.
+- **Timeouts** (2026-12-04). Each opencode API request has a limit (`SUBHARNESS_HTTP_TIMEOUT_MS`,
+  default 60 s; the event stream is not an API request and has none), reported as an error naming
+  the request. `stop` waits at most 10 s for a run to settle, then marks the task `stopped` with
+  the reason and frees its slot once; the abandoned run writes nothing more.
+- **Taking an editor's changes** (2026-12-04). The skill has the host review the whole diff first,
+  looking hard at hook and tool config (`.husky/`, `.githooks/`, `core.hooksPath`, `package.json`
+  scripts, lint-staged/eslint/prettier, `Makefile`, CI), and take changes without running the
+  repo's hooks: `git apply --index` of the worktree's staged diff from the user's tree, or a
+  commit and merge with `core.hooksPath=/dev/null` and `--no-verify`.
+- **Adopting unknown sessions** (2026-12-04). `wait` and `send_message` adopt a session the task
+  list doesn't know as read-only only if it did not work under `<stateDir>/worktrees`; an expired
+  editing task is refused ("start a new task"). Adopted sessions run in their own directory.
+- **Editor shell on resume** (2026-12-04). `send_message` replaces an editing task's session rules
+  with the current ones (`PATCH /api/session/{id}` replaces them), so turning
+  `SUBHARNESS_EDITOR_SHELL` off reaches tasks started while it was on; the record stores the
+  setting last applied.
 - **Version** comes from `plugin.config.json` at bundle time; `mcp/package.json` has none.
 - **Platforms.** Tested on Linux only; macOS and Windows are untested.
 - Live tests report a free-model 429 as skipped, not failed.

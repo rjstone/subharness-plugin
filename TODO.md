@@ -48,6 +48,14 @@ Details and reasons are in `docs/superpowers/plans/2026-12-03-subharness-v0.1-le
   load); the live MCP check is weak; `agents.live` leaves temp folders in `/tmp`; other test
   gaps listed in the ledger.
 - [ ] Docs: README note on the state-dir environment variables; the design doc's macOS line.
+- [ ] A server that holds a pruned record in memory writes it back to `tasks.json`
+  (`registry.ts` merge).
+- [ ] A detached private opencode server outlives a SIGKILLed MCP server: write a pid file and
+  reap leftovers at startup.
+- [ ] With isolation, a `cwd` in a subfolder should map to the same subfolder in the worktree.
+- [ ] The registry re-reads the whole `tasks.json` on every get and blocks on `Atomics.wait`
+  while locked.
+- [ ] Reader shell gap: a bundled short option such as `git diff -pO/abs/file`.
 
 ## Follow-ups from the first build
 
