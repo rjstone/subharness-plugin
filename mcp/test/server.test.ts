@@ -185,7 +185,7 @@ test("shape: CLAUDECODE alone no longer decides; the client name does", async ()
   }
 });
 
-for (const argv of [["--client-type"], ["--client-type", "--foo"]]) {
+for (const argv of [["--client-type"], ["--client-type", "--foo"], ["--client-type="]]) {
   test(`shape: ${argv.join(" ")} warns that it needs a value and is ignored`, () => {
     const { server, lines, cleanup } = shapeServer({ argv, cfgEnv: { SUBHARNESS_CLIENT_TYPE: "gemini" } });
     try {
@@ -214,7 +214,42 @@ test("shape: --client-type nonsense warns on stderr and detection continues", as
   }
 });
 
-test("shape: tools/list before initialized gets the generic tools, registered once", async () => {
+test("shape: tools/list before initialized from an unknown client gets the generic tools, registered once", async () => {
+  const { server, lines, cleanup } = shapeServer({});
+  const [serverSide, clientSide] = InMemoryTransport.createLinkedPair();
+  const replies = new Map<number, JSONRPCMessage>();
+  clientSide.onmessage = (m) => { if ("id" in m && typeof m.id === "number") replies.set(m.id, m); };
+  await server.connect(serverSide);
+  await clientSide.start();
+  const reply = async (id: number) => {
+    for (let i = 0; i < 100 && !replies.has(id); i++) await new Promise((r) => setTimeout(r, 5));
+    return replies.get(id) as { result?: { tools?: { name: string }[] }; error?: unknown };
+  };
+  try {
+    await clientSide.send({ jsonrpc: "2.0", id: 1, method: "initialize",
+      params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "some-other-client", version: "1" } } });
+    const init = await reply(1) as { result?: { capabilities?: { tools?: unknown } } };
+    assert.deepEqual(init.result?.capabilities?.tools, { listChanged: true });
+    await clientSide.send({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
+    const listed = await reply(2);
+    assert.equal(listed.error, undefined);
+    assert.deepEqual(listed.result?.tools?.map((t) => t.name).sort(), GENERIC);
+    assert.deepEqual(chosenShape(server), { id: "generic", source: "default" });
+    await clientSide.send({ jsonrpc: "2.0", method: "notifications/initialized" }); // too late: no second set
+    await clientSide.send({ jsonrpc: "2.0", id: 3, method: "tools/list", params: {} });
+    const again = await reply(3);
+    assert.deepEqual(again.result?.tools?.map((t) => t.name).sort(), GENERIC);
+    assert.deepEqual(chosenShape(server), { id: "generic", source: "default" });
+    assert.deepEqual(lines, ["subharness: tool shape generic (default)"]);
+  } finally {
+    await server.close();
+    cleanup();
+  }
+});
+
+const CODEX = ["close_agent", "list_agents", "models", "send_input", "spawn_agent", "wait_agent"];
+
+test("shape: tools/list before initialized from a known client gets its shape, registered once", async () => {
   const { server, lines, cleanup } = shapeServer({});
   const [serverSide, clientSide] = InMemoryTransport.createLinkedPair();
   const replies = new Map<number, JSONRPCMessage>();
@@ -233,14 +268,14 @@ test("shape: tools/list before initialized gets the generic tools, registered on
     await clientSide.send({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
     const listed = await reply(2);
     assert.equal(listed.error, undefined);
-    assert.deepEqual(listed.result?.tools?.map((t) => t.name).sort(), GENERIC);
-    assert.deepEqual(chosenShape(server), { id: "generic", source: "default" });
+    assert.deepEqual(listed.result?.tools?.map((t) => t.name).sort(), CODEX);
+    assert.deepEqual(chosenShape(server), { id: "codex", source: "client" });
     await clientSide.send({ jsonrpc: "2.0", method: "notifications/initialized" }); // too late: no second set
     await clientSide.send({ jsonrpc: "2.0", id: 3, method: "tools/list", params: {} });
     const again = await reply(3);
-    assert.deepEqual(again.result?.tools?.map((t) => t.name).sort(), GENERIC);
-    assert.deepEqual(chosenShape(server), { id: "generic", source: "default" });
-    assert.deepEqual(lines, ["subharness: tool shape generic (default)"]);
+    assert.deepEqual(again.result?.tools?.map((t) => t.name).sort(), CODEX);
+    assert.deepEqual(chosenShape(server), { id: "codex", source: "client" });
+    assert.deepEqual(lines, ["subharness: tool shape codex (client)"]);
   } finally {
     await server.close();
     cleanup();

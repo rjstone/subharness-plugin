@@ -38256,6 +38256,7 @@ var CLIENTS = {
   "claude-code": "generic",
   "gemini-cli-mcp-client": "gemini",
   "codex-mcp-client": "codex",
+  "copilot-cli": "copilot",
   "hermes-mcp-client": "augment",
   "@cline/core": "cline",
   "Visual Studio Code": "copilot",
@@ -39512,7 +39513,7 @@ function createServer2(deps = {}) {
     server2.sendToolListChanged = () => {
     };
     try {
-      registerTools(server2, toolDeps, SHAPES[id] ? id : "generic");
+      registerTools(server2, toolDeps, id);
     } finally {
       server2.sendToolListChanged = notify;
     }
@@ -39521,12 +39522,15 @@ function createServer2(deps = {}) {
   if (early) {
     decide(early.id, early.source);
   } else {
-    prepareLateTools(server2, () => decide("generic", "default"));
+    const fromClient = () => {
+      const id = shapeFromClientInfo(server2.server.getClientVersion()?.name);
+      decide(id ?? "generic", id ? "client" : "default");
+    };
+    prepareLateTools(server2, fromClient);
     const previous = server2.server.oninitialized;
     server2.server.oninitialized = () => {
       previous?.();
-      const id = shapeFromClientInfo(server2.server.getClientVersion()?.name);
-      decide(id ?? "generic", id ? "client" : "default");
+      fromClient();
     };
   }
   return server2;

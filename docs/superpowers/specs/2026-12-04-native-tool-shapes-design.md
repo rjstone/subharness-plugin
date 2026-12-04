@@ -66,12 +66,14 @@ tool name under 30 characters.
    from Claude Code's terminal) would get the wrong shape; 1, 3 and 4 cover those harnesses.
 3. `clientInfo.name`, exact match, read when the client's `initialized` notification arrives:
    `claude-code` -> generic, `gemini-cli-mcp-client` -> gemini, `codex-mcp-client` -> codex,
+   `copilot-cli` -> copilot (Copilot CLI 1.0.120, seen live),
    `hermes-mcp-client` -> augment, `@cline/core` -> cline, `Visual Studio Code`,
    `Visual Studio Code - Insiders`, `Code - OSS` -> copilot.
 4. Otherwise `generic`.
 
 When 1 or 2 decides, tools are registered before the connection; otherwise they are registered
-when `initialized` arrives (clients send `tools/list` after it). `clientInfo` picks only the
+when `initialized` arrives (clients send `tools/list` after it), or on an earlier tools request,
+from the `clientInfo` that `initialize` brought. `clientInfo` picks only the
 shape, never permissions. The chosen shape and its source go to stderr once.
 
 ## Generator (template)

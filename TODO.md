@@ -11,15 +11,16 @@ git).
   `npx -y subharness-mcp@<version>`, keeping the local bundle as the documented alternative.
   Template changes it needs (a `{version}` placeholder, a publish step) go into the template or
   `plugin-marketplace` first.
-- [ ] **Confirm `clientInfo` for Cursor, Antigravity, Copilot, Kiro, Devin and Amp with a
+- [ ] **Confirm `clientInfo` for Cursor, Antigravity, Kiro, Devin and Amp with a
   logged-in probe**, and add exact names to the detection list (`mcp/src/client.ts`). Native
   shapes and install outputs are done for Gemini CLI, Antigravity, Cursor, Codex, Copilot CLI,
   VS Code and Kiro (the maintainer, 2026-12-04; `docs/superpowers/specs/2026-12-04-native-tool-shapes-design.md`).
   Until then Cursor and Devin (which read the shared `.mcp.json`) get the `generic` shape unless
-  the user sets `SUBHARNESS_CLIENT_TYPE`.
+  the user sets `SUBHARNESS_CLIENT_TYPE`. `hermes-mcp-client` maps to augment; Nous Hermes Agent
+  may send the same name. Check when Hermes is enabled.
 - [ ] **Runtime tests with accounts**: a real subagent run from Gemini CLI, Codex, Antigravity,
-  Copilot CLI, Kiro, Cursor, Augment, Devin and VS Code (only the install and, for Gemini CLI and
-  Codex, the tool listing are tested; README "Install"). Augment: check that a plugin's
+  Copilot CLI, Kiro, Cursor, Augment, Devin and VS Code (only the install and, for Gemini CLI, Codex and
+  Copilot CLI, the tool listing are tested; README "Install"). Augment: check that a plugin's
   `.mcp.json` server starts once a model session runs.
 - Not planned:
   - **Pi: out of scope.** It needs a Pi-specific extension rather than MCP, and others already

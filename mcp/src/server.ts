@@ -14,7 +14,6 @@ import { TaskRegistry } from "./registry.ts";
 import { checkInterruptedWorktrees } from "./runner.ts";
 import { shapeFromArgs, shapeFromClientInfo, shapeFromEnv, shapeFromName } from "./client.ts";
 import type { ShapeSource } from "./client.ts";
-import { SHAPES } from "./shapes/index.ts";
 import type { ShapeId } from "./shapes/index.ts";
 import { registerTools } from "./tools.ts";
 import type { ToolDeps } from "./ops.ts";
@@ -128,7 +127,7 @@ export function createServer(deps: Partial<Deps> = {}): McpServer {
     const notify = server.sendToolListChanged;
     server.sendToolListChanged = () => {};
     try {
-      registerTools(server, toolDeps, SHAPES[id] ? id : "generic"); // a shape not written yet: generic
+      registerTools(server, toolDeps, id);
     } finally {
       server.sendToolListChanged = notify;
     }
@@ -138,12 +137,16 @@ export function createServer(deps: Partial<Deps> = {}): McpServer {
     decide(early.id, early.source);
   } else {
     // clientInfo arrives with `initialize`; decide when `initialized` follows, or on a tools request before it.
-    prepareLateTools(server, () => decide("generic", "default"));
+    // A tools request before `initialized` still has clientInfo from `initialize`.
+    const fromClient = () => {
+      const id = shapeFromClientInfo(server.server.getClientVersion()?.name);
+      decide(id ?? "generic", id ? "client" : "default");
+    };
+    prepareLateTools(server, fromClient);
     const previous = server.server.oninitialized;
     server.server.oninitialized = () => {
       previous?.();
-      const id = shapeFromClientInfo(server.server.getClientVersion()?.name);
-      decide(id ?? "generic", id ? "client" : "default");
+      fromClient();
     };
   }
   return server;

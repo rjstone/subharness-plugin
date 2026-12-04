@@ -13,7 +13,7 @@ schema, with sources. Facts marked [U] are unverified. Paths under `/tmp/hx` no 
 | Cursor 2026.12.02 | [cursor.md](cursor.md) | copied to `~/.cursor/plugins/local/`; no install command; MCP needs login | unverified (SDK default `cursor`) | `Task{description, prompt, subagent_type, model, resume, ...}` |
 | Antigravity 1.5.24 | [antigravity.md](antigravity.md) | PASS (`agy plugin install`); `--strict` validate fails on the full repo | needs Google login | `invoke_subagent`, `send_message`, `manage_subagents`, `define_subagent`; async |
 | Codex 0.174.0 | [codex.md](codex.md) | PASS (local marketplace) | `codex-mcp-client` | v1 `spawn_agent`, `send_input`, `resume_agent`, `wait_agent`, `close_agent`; v2 adds `followup_task`, `list_agents`, `stop_agent`, `interrupt_agent` |
-| Copilot CLI 1.0.120 | [copilot.md](copilot.md) | PASS; MCP needs GitHub login | unverified; env `COPILOT_PLUGIN_ROOT` | `task{mode: sync/background}`, `read_agent`, `write_agent`, `list_agents`, `stop_agent` |
+| Copilot CLI 1.0.120 | [copilot.md](copilot.md) | PASS; MCP runs in own-provider mode without a GitHub login (Phase B) | `copilot-cli` (Phase B); env `COPILOT_PLUGIN_ROOT` | `task{mode: sync/background}`, `read_agent`, `write_agent`, `list_agents`, `stop_agent` |
 | VS Code | [vscode.md](vscode.md) | research only | product name (`Visual Studio Code`) | Copilot's `task` family; older `runSubagent` |
 | Kiro 3.8.2 | [kiro.md](kiro.md) | PASS (`kiro-cli powers install`); MCP needs login | unverified | `invoke_sub_agent` (schema not published); ACP `agentCrew`, `sessionManagement` |
 | Augment Auggie 1.2.3 | [augment.md](augment.md) | PASS with caveats (enable by hand; plugin MCP didn't start headless) | `hermes-mcp-client` | `agent{prompt, description, subagent_type, run_in_background, resume, isolation, ...}`, `get-subagent-result`, `steer-subagent` |
@@ -80,5 +80,22 @@ listed: `spawn_agent{message, agent_type, model, isolation}`, `send_input{target
 Codex printed its usual warning that it won't create PATH helper binaries under a temporary
 folder; nothing was blocked by the network.
 
-Not re-run in Phase B: Antigravity, Copilot CLI and Kiro (their MCP servers need a login), and
+**Copilot CLI 1.0.120: PASS (bring-your-own-provider mode, no GitHub login).** With
+`COPILOT_PROVIDER_TYPE=openai`, `COPILOT_PROVIDER_BASE_URL`, `COPILOT_PROVIDER_API_KEY` and
+`COPILOT_MODEL` set, Copilot loaded the plugin and started its MCP server without a login.
+
+```
+IN  initialize  clientInfo {"name":"copilot-cli","version":"1.0.120"}
+ERR subharness: tool shape copilot (environment)
+OUT tools: task, read_agent, write_agent, list_agents, stop_agent, models
+```
+
+The shape came from `COPILOT_PLUGIN_ROOT`. The model sees the tools as `subharness-<tool>` (a
+hyphen, e.g. `subharness-task`). Server environment variable names from Copilot:
+`CLAUDE_PLUGIN_DATA`, `CLAUDE_PLUGIN_ROOT`, `COPILOT_AGENT_SESSION_ID`,
+`COPILOT_CLI_BINARY_VERSION`, `COPILOT_CLI_PATH`, `COPILOT_CLI_RESOLVED_DIST_DIR`, `COPILOT_MODEL`,
+`COPILOT_PLUGIN_DATA`, `COPILOT_PLUGIN_ROOT`, `COPILOT_SESSION_CWD`, `PLUGIN_DATA`, `PLUGIN_ROOT`,
+`SUBHARNESS_STATE_DIR`. `copilot-cli` was added to the exact client names (-> copilot).
+
+Not re-run in Phase B: Antigravity and Kiro (their MCP servers need a login), and
 Cursor, Augment, Devin and VS Code (no CLI install path or an account needed).

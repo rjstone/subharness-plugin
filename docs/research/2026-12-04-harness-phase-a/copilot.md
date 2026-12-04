@@ -37,7 +37,7 @@ MCP servers are not started until a session is authenticated.
 - `copilot -p "say hi"` -> `Error: No authentication information found.`
 - with `COPILOT_GITHUB_TOKEN=<dummy fine-grained-looking value>` -> `Authentication token found but could not be validated. Failed to fetch PAT user login (403): ... This GitHub API path is not available: sessions are bound to their configured repositories` (the agent proxy blocks api.github.com `/user`). (The dummy value was not a real token; nothing real was sent.)
 - `copilot --acp` (ACP over stdio): `initialize` answers, `session/new` -> `Authentication required (-32000)` (log: `no authentication available for this ACP connection`). No MCP server started, no probe.log.
-So clientInfo.name could not be observed. What is known: the MCP client lives in the Rust runtime; its `clientInfo` name string was not found in
+So clientInfo.name could not be observed here. **Phase B (2026-12-04): `{"name":"copilot-cli","version":"1.0.120"}`**, seen in bring-your-own-provider mode without a GitHub login (README, "Phase B live check"). What is known: the MCP client lives in the Rust runtime; its `clientInfo` name string was not found in
 runtime.node strings [U]. Candidate to confirm on a real login: probably a `copilot`-ish name. **Maintainer action**: run once with a real GitHub login
 (`copilot` then `/login`, or COPILOT_GITHUB_TOKEN) with the probe shim in place: `copilot -p "list tools" --allow-all-tools`, then read probe/probe.log.
 Needs hosts: api.github.com, github.com, api.githubcopilot.com (+ copilot-proxy/telemetry hosts).

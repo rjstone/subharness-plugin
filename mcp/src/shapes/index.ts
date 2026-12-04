@@ -20,5 +20,4 @@ export interface Shape {
   register(server: McpServer, ops: Ops, cfg: Config): void;
 }
 
-// Shapes not written yet are missing; later tasks add them.
-export const SHAPES = { generic, gemini, cline, codex, copilot, cursor, augment, devin, antigravity } as Record<ShapeId, Shape>;
+export const SHAPES: Record<ShapeId, Shape> = { generic, gemini, cline, codex, copilot, cursor, augment, devin, antigravity };

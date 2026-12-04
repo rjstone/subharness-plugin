@@ -9,8 +9,9 @@ default; editing happens in a separate git worktree that you review and merge yo
 
 One plugin installs into several harnesses from this repository. Status: **tested** = installed
 and used; **install tested** = the plugin installs (in Gemini CLI and Codex its MCP server also
-started and listed its tools; a real run needs a model key or account, and in Antigravity,
-Copilot CLI and Kiro the MCP server needs a login, so runtime is untested there); **untested** =
+started and listed its tools; a real run needs a model key or account, and in Antigravity and
+Kiro the MCP server needs a login, so runtime is untested there; Copilot CLI starts it without a
+login in its own-provider mode); **untested** =
 generated from the harness's docs, not yet installed; **manual** = add the MCP server by hand
 (below).
 
@@ -20,7 +21,7 @@ generated from the harness's docs, not yet installed; **manual** = add the MCP s
 | Gemini CLI | install tested | `gemini extensions install https://github.com/rjstone/subharness-plugin` (non-interactive installs need `GEMINI_CLI_TRUST_WORKSPACE=true` and `--consent`) |
 | Antigravity | install tested | `agy plugin install https://github.com/rjstone/subharness-plugin` |
 | Codex | install tested | `codex plugin marketplace add rjstone/subharness-plugin`, then `codex plugin add subharness@subharness` |
-| Copilot CLI | install tested | `copilot plugin marketplace add rjstone/subharness-plugin`, then `copilot plugin install subharness@subharness` |
+| Copilot CLI | install and tool listing tested (own-provider mode) | `copilot plugin marketplace add rjstone/subharness-plugin`, then `copilot plugin install subharness@subharness` |
 | Kiro | install tested | tested: `kiro-cli powers install <path to a clone>`; from Kiro's docs (untested): Powers panel > Add Custom Power > `https://github.com/rjstone/subharness-plugin` |
 | Cursor | untested | copy a clone to `~/.cursor/plugins/local/subharness` |
 | Augment Auggie | installed in Phase A; runtime untested | `auggie plugin marketplace add rjstone/subharness-plugin`, then enable it with `"enabledPlugins": {"subharness@subharness": true}` in Auggie's `settings.json` (the skill loaded; the MCP server did not start in a headless run without a model session) |

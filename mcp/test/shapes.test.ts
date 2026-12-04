@@ -954,3 +954,32 @@ test("antigravity invoke_subagent keeps started entries when a later one fails w
     await t.close();
   }
 });
+
+test("copilot task with mode background names read_agent, never wait", async () => {
+  const t = await copilotSession();
+  try {
+    t.backend.stepEveryMs = 20;
+    const r = await t.call("task", { description: "slow", prompt: "endless task", mode: "background" });
+    assert.equal(r.isError, false, r.text);
+    assert.match(r.text, /^Moved to the background; call read_agent with this agent_id\.\n\nagent_id: [A-Za-z0-9_-]+ \| status: (queued|running)/);
+    assert.doesNotMatch(r.text, /call wait|task_id/);
+    await t.call("stop_agent", { agent_id: /agent_id: ([A-Za-z0-9_-]+)/.exec(r.text)![1] });
+  } finally {
+    await t.close();
+  }
+});
+
+test("resume with isolation is refused", async () => {
+  const t = await codexSession({}, undefined, true, "devin");
+  try {
+    const first = await t.call("run_subagent", { title: "d", prompt: "p" });
+    const id = /agent_id: ([A-Za-z0-9_-]+)/.exec(first.text)![1];
+    const n = t.backend.prompts.length;
+    const r = await t.call("run_subagent", { title: "d", prompt: "more", resume: id, isolation: "worktree" });
+    assert.equal(r.isError, true, r.text);
+    assert.match(r.text, /resume continues the existing task; its agent and worktree can't change/);
+    assert.equal(t.backend.prompts.length, n);
+  } finally {
+    await t.close();
+  }
+});
