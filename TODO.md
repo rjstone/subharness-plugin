@@ -26,8 +26,8 @@ git).
 - [ ] **Native-shaped tools per harness** (the maintainer, 2026-12-04): the MCP server shows tool
   names, parameters and descriptions shaped like the host harness's own subagent tools (Claude
   Code's `Agent`/`SendMessage`, Gemini CLI's `invoke_agent`, Codex's `spawn_agent`, ...), and the
-  generic shape otherwise. The Phase A install tests and native schemas (2026-12-04) go into
-  `docs/research/` with the Phase B plan. Detecting the harness,
+  generic shape otherwise. The Phase A install tests and native schemas are in
+  `docs/research/2026-12-04-harness-phase-a/`. Detecting the harness,
   most reliable first (the maintainer: `clientInfo` can change without warning):
   1. **Set by us:** `--client-type <claude|gemini|...>` or `SUBHARNESS_CLIENT_TYPE`, written by
      the generator into each harness's own MCP file. Files shared by several harnesses
