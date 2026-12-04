@@ -38165,6 +38165,7 @@ var EDITOR = "subharness-editor";
 var PLUGIN_AGENTS = [READER, EDITOR];
 var TASK_ID = /^[A-Za-z0-9_-]+$/;
 var MODEL_GRACE_MS2 = 3e3;
+var REMOTE_POLL_MS = 1e3;
 var BACKGROUND_TEXT = "Moved to the background; call wait with this task_id.";
 var ToolError = class extends Error {
 };
@@ -38510,7 +38511,28 @@ ${statusLine(rec)}`);
     }
     const seconds = Math.min(args.timeout_seconds ?? cfg.foregroundSeconds, cfg.foregroundSeconds);
     const pending = ids.map((id) => running.get(id)?.promise).filter((p) => p !== void 0);
-    if (pending.length) await waitFor(pending, seconds, extra, ids);
+    const active = (id) => {
+      const st = registry2.get(id)?.status;
+      return st === "running" || st === "queued";
+    };
+    const timers = [];
+    for (const id of ids) {
+      if (running.has(id) || !active(id)) continue;
+      pending.push(new Promise((resolve3) => {
+        const iv = setInterval(() => {
+          if (!active(id)) {
+            clearInterval(iv);
+            resolve3();
+          }
+        }, REMOTE_POLL_MS);
+        timers.push(iv);
+      }));
+    }
+    try {
+      if (pending.length) await waitFor(pending, seconds, extra, ids);
+    } finally {
+      for (const iv of timers) clearInterval(iv);
+    }
     const out = ids.map((id) => {
       const rec = registry2.get(id);
       const body = rec.status === "running" || rec.status === "queued" ? statusLine(rec) : report(rec);

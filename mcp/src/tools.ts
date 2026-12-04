@@ -43,6 +43,7 @@ const EDITOR = "subharness-editor";
 const PLUGIN_AGENTS = [READER, EDITOR];
 const TASK_ID = /^[A-Za-z0-9_-]+$/;
 const MODEL_GRACE_MS = 3_000;
+const REMOTE_POLL_MS = 1_000;
 const BACKGROUND_TEXT = "Moved to the background; call wait with this task_id.";
 
 class ToolError extends Error {}
@@ -412,8 +413,22 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
       notes.set(id, "Adopted an opencode session this server had not seen; its run state is unknown, this is its last reply.");
     }
     const seconds = Math.min(args.timeout_seconds ?? cfg.foregroundSeconds, cfg.foregroundSeconds);
-    const pending = ids.map((id) => running.get(id)?.promise).filter((p): p is Promise<TaskRecord> => p !== undefined);
-    if (pending.length) await waitFor(pending, seconds, extra, ids);
+    const pending: Promise<unknown>[] = ids.map((id) => running.get(id)?.promise).filter((p): p is Promise<TaskRecord> => p !== undefined);
+    // A task another window's server runs: follow it through the shared task list.
+    const active = (id: string) => { const st = registry.get(id)?.status; return st === "running" || st === "queued"; };
+    const timers: NodeJS.Timeout[] = [];
+    for (const id of ids) {
+      if (running.has(id) || !active(id)) continue;
+      pending.push(new Promise<void>((resolve) => {
+        const iv = setInterval(() => { if (!active(id)) { clearInterval(iv); resolve(); } }, REMOTE_POLL_MS);
+        timers.push(iv);
+      }));
+    }
+    try {
+      if (pending.length) await waitFor(pending, seconds, extra, ids);
+    } finally {
+      for (const iv of timers) clearInterval(iv);
+    }
     const out = ids.map((id) => {
       const rec = registry.get(id)!;
       const body = rec.status === "running" || rec.status === "queued" ? statusLine(rec) : report(rec);

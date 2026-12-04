@@ -265,6 +265,36 @@ test("another window's live server owns its tasks: startup leaves them running; 
   }
 });
 
+test("wait follows a task another window runs, through the shared task list, until it ends or the wait times out", async () => {
+  const t = await setup({}, (stateDir) => {
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(join(stateDir, "tasks.json"), JSON.stringify({ tasks: [{
+      id: "ses_other", description: "elsewhere", agent: "subharness-reader", cwd: tmpdir(), mode: "read", status: "running",
+      createdAt: Date.now() - 1000, counters: { steps: 1, edits: 0, compactions: 0, nudges: 0 }, owner: process.ppid, updatedAt: Date.now() - 1000,
+    }] }));
+  });
+  try {
+    let started = Date.now();
+    const still = await t.call("wait", { task_id: "ses_other", timeout_seconds: 1 });
+    assert.ok(Date.now() - started >= 900, "wait must not return at once");
+    assert.match(still.text, /status: running/);
+    started = Date.now();
+    const pending = t.call("wait", { task_id: "ses_other", timeout_seconds: 10 });
+    await sleep(300);
+    const file = join(t.stateDir, "tasks.json");
+    const data = JSON.parse(readFileSync(file, "utf8"));
+    const rec = data.tasks.find((x: { id: string }) => x.id === "ses_other");
+    Object.assign(rec, { status: "completed", result: "done elsewhere", finishedAt: Date.now(), updatedAt: Date.now() });
+    writeFileSync(file, JSON.stringify(data));
+    const w = await pending;
+    assert.ok(Date.now() - started < 5000);
+    assert.match(w.text, /done elsewhere/);
+    assert.match(w.text, /status: completed/);
+  } finally {
+    await t.close();
+  }
+});
+
 test("a session that can't be created removes the worktree and branch made for it", async () => {
   const t = await setup();
   try {
