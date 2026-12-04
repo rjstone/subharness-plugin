@@ -30,8 +30,12 @@ git).
   fallback is used), and sends `clientInfo` `cursor-vscode` (now mapped to `cursor`). Needs network
   access to `api2/3/4.cursor.sh`, or every MCP server times out after 10 s. A model session needs a
   login. The legacy `cursor-agent` CLI's client name is still unknown.
-- [ ] Template: Cursor's MCP docs list `type: "stdio"` as required for stdio servers; `.mcp.json` has
-  none and still works (3.32.25). Consider adding it (Claude accepts it).
+- [ ] **Before a Cursor marketplace submission**: its checklist wants every `${VAR}` in a plugin's MCP
+  config declared in the manifest's `variables`; `.mcp.json` carries `${CLAUDE_PLUGIN_DATA}`, which
+  Cursor leaves literal. Template fix: give `.cursor-plugin/plugin.json` inline `mcpServers` without
+  `{data}` env entries (as Gemini's output does). Plugin `mcp.json` infers the transport, so no
+  `type` is needed (docs.grok.com/build/agents-window/reference/plugins, 2026-11-23).
+- [ ] Make `description` harness-neutral (it still says "Run Claude Code subagents") before v0.2.0.
 - [ ] **Runtime tests with accounts**: a real subagent run from Gemini CLI, Codex, Antigravity,
   Grok Build, Copilot CLI, Kiro, Cursor, Augment, Devin and VS Code (only the install and, for Gemini CLI, Codex and
   Copilot CLI, the tool listing are tested; README "Install"). Augment: check that a plugin's
