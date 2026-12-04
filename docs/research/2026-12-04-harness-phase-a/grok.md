@@ -19,6 +19,9 @@ x64. The `x.ai/cli/install.sh` route was refused by the sandbox network policy; 
 - Grok shape, live: after `d7c3bc0`, the same headless run registered `subharness__spawn_subagent`,
   `subharness__get_command_or_subagent_output`, `subharness__kill_command_or_subagent` and
   `subharness__models` (detected through the `grok-shell-` prefix, no client type set).
+- Local plugins: the TUI also loads `~/.grok/plugins/<name>` and a project's `.grok/plugins/<name>`
+  without installing. A symlink to a clone there works and is live (tested: discovered as
+  `scope=user root=~/.grok/plugins/subharness`, grok shape, 4 tools). Use it for development.
 - Quirk: a local-path install is a copy. `grok plugin update` reports "local symlink, already live"
   but keeps the old files; `grok plugin uninstall subharness --confirm` and a fresh install pick up
   changes.

@@ -23,8 +23,8 @@ generated from the harness's docs, not yet installed; **manual** = add the MCP s
 | Codex | install tested | `codex plugin marketplace add rjstone/subharness-plugin`, then `codex plugin add subharness@subharness` |
 | Copilot CLI | install and tool listing tested (own-provider mode) | `copilot plugin marketplace add rjstone/subharness-plugin`, then `copilot plugin install subharness@subharness` |
 | Kiro | install tested | tested: `kiro-cli powers install <path to a clone>`; from Kiro's docs (untested): Powers panel > Add Custom Power > `https://github.com/rjstone/subharness-plugin` |
-| Grok Build | install and MCP tested (no-login headless run) | `grok plugin install https://github.com/rjstone/subharness-plugin --trust` (or a local clone's path; `--trust` is required for a local path) |
-| Cursor / Grok Build Agents Window | MCP starts (no login, headless) | copy a clone to `~/.cursor/plugins/local/subharness` |
+| Grok Build Terminal UI | install and MCP tested (no-login headless run) | `grok plugin install https://github.com/rjstone/subharness-plugin --trust` (installs a copy). For development, link a clone instead: `ln -s <clone> ~/.grok/plugins/subharness` (or `.grok/plugins/` in a project); a link there is loaded live |
+| Cursor / Grok Build Agents Window | MCP starts (no login, headless) | copy a clone to `~/.cursor/plugins/local/subharness` (a real folder: a symlink to a clone elsewhere is skipped), then reload the window |
 | Augment Auggie | installed in Phase A; runtime untested | `auggie plugin marketplace add rjstone/subharness-plugin`, then enable it with `"enabledPlugins": {"subharness@subharness": true}` in Auggie's `settings.json` (the skill loaded; the MCP server did not start in a headless run without a model session) |
 | Devin | untested | `devin plugins install rjstone/subharness-plugin` |
 | VS Code | untested | setting `chat.plugins.marketplaces`: `["rjstone/subharness-plugin"]` |
