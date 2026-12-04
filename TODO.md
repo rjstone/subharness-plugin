@@ -34,7 +34,6 @@ git).
   `SUBHARNESS_EDITOR_SHELL`, is not confined to the worktree).
 - [ ] Test on macOS and Windows (case-insensitive file systems, process groups, `nice`).
 - [ ] An opt-in way to use keys saved with `opencode auth` in the private server.
-- [ ] **Release v0.1.0** (`scripts/release.sh 0.1.0`): waiting on the maintainer's go-ahead.
 - [ ] **OS-level sandbox for editors** (bubblewrap on Linux) so `SUBHARNESS_EDITOR_SHELL` can be
   confined to the worktree; permission-rule denies alone needed many fix rounds.
 - [ ] Other sub-harnesses behind the `Backend` interface.
