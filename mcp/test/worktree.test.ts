@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { changedFiles, createWorktree, isGitWorkTree, outwardSymlinks, removeWorktree, restoreDotGit } from "../src/worktree.ts";
+import { changedFiles, createWorktree, isGitWorkTree, outwardSymlinks, projectOutwardSymlinks, removeWorktree, restoreDotGit } from "../src/worktree.ts";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
 
@@ -143,4 +143,19 @@ test("createWorktree removes the worktree and branch when its git admin dir can'
   assert.equal(existsSync(join(state, "worktrees", "noadmin")), false);
   assert.equal(git(r, "branch", "--list", "subharness/*"), "");
   assert.doesNotMatch(git(r, "worktree", "list"), /noadmin/);
+});
+
+test("projectOutwardSymlinks: tracked links under a project folder that lead outside it, relative to it", async (t) => {
+  const d = repo(t);
+  mkdirSync(join(d, "sub", "deep"), { recursive: true });
+  writeFileSync(join(d, "sub", "in.txt"), "x");
+  symlinkSync("in.txt", join(d, "sub", "ok"));
+  symlinkSync("../a.txt", join(d, "sub", "up")); // inside the repo, outside the project folder
+  symlinkSync("/etc", join(d, "sub", "deep", "abs"));
+  symlinkSync("/etc", join(d, "top")); // outside the project folder: not listed
+  symlinkSync("/etc", join(d, "sub", "untracked"));
+  git(d, "add", "sub/ok", "sub/up", "sub/deep/abs", "sub/in.txt", "top");
+  git(d, "commit", "-q", "-m", "links");
+  assert.deepEqual(await projectOutwardSymlinks(join(d, "sub")), ["deep/abs", "up"]);
+  assert.deepEqual(await projectOutwardSymlinks(d), ["sub/deep/abs", "sub/up", "top"]); // any `..` counts, as for worktrees
 });

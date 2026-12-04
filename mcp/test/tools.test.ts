@@ -571,6 +571,31 @@ test("isolation is refused for a repo with a tracked symlink leaving the worktre
   }
 });
 
+test("a read-only task in a repo tracking symlinks that leave the project runs, with a warning naming up to 5 of them", async () => {
+  const t = await setup();
+  try {
+    const git = (...a: string[]) => execFileSync("git", ["-C", t.project, ...a], { stdio: "pipe", encoding: "utf8" });
+    git("init", "-q");
+    writeFileSync(join(t.project, "a.txt"), "a\n");
+    symlinkSync("a.txt", join(t.project, "ok-link"));
+    const clean = await t.call("agent", { prompt: "read", description: "read", cwd: t.project });
+    assert.doesNotMatch(clean.text, /Warning/); // untracked symlinks are not checked; no tracked ones yet
+    for (let i = 1; i <= 7; i++) symlinkSync(t.root, join(t.project, `out${i}`));
+    git("add", ".");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
+    const r = await t.call("agent", { prompt: "read", description: "read", cwd: t.project });
+    assert.equal(r.isError, false, r.text);
+    assert.match(r.text, /status: completed/);
+    const warning = r.text.split("\n").find((l) => l.startsWith("Warning:"));
+    assert.ok(warning, r.text);
+    assert.match(warning, /symlink/);
+    assert.match(warning, /out1, out2, out3, out4, out5 and 2 more/);
+    assert.doesNotMatch(warning, /ok-link/);
+  } finally {
+    await t.close();
+  }
+});
+
 test("an edit task whose worktree .git was changed is failed and the file restored", async () => {
   const t = await setup();
   try {

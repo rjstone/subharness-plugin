@@ -5,9 +5,10 @@ import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 const devNull = process.platform === "win32" ? "NUL" : "/dev/null";
 
-function git(dir: string, args: string[]): Promise<string> {
+function git(dir: string, args: string[], env?: NodeJS.ProcessEnv): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile("git", ["-C", dir, ...args], { maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
+    const o = { maxBuffer: 64 * 1024 * 1024, ...(env ? { env: { ...process.env, ...env } } : {}) };
+    execFile("git", ["-C", dir, ...args], o, (err, stdout, stderr) => {
       if (err) reject(new Error(`git ${args[0]} failed: ${String(stderr).trim() || err.message}`));
       else resolve(stdout);
     });
@@ -136,11 +137,25 @@ export async function removeWorktree(repoDir: string, wt: { path: string; branch
  * later `..` after following a link, so textual checks of dangling targets can't be trusted.
  */
 export async function outwardSymlinks(wt: { path: string; gitDir: string }): Promise<string[]> {
-  const root = realpathSync(wt.path);
+  return linksLeaving(wt.path, await worktreeGit(wt, ["ls-files", "-s", "-z"]), true);
+}
+
+/**
+ * The same check for a read-only task's project folder (any folder in a git work tree, not a worktree subharness
+ * made): tracked symlinks under `dir` that lead outside it, as sorted paths relative to `dir`. Untracked symlinks
+ * are not looked at. git runs with fsmonitor off and no system config.
+ */
+export async function projectOutwardSymlinks(dir: string): Promise<string[]> {
+  const out = await git(dir, ["-c", "core.fsmonitor=false", "ls-files", "-s", "-z"], { GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" });
+  return linksLeaving(dir, out, false);
+}
+
+/** The mode-120000 entries of `ls-files -s -z` output (paths relative to `dir`) that don't stay inside `dir`. */
+function linksLeaving(dir: string, lsFiles: string, excludeDotGit: boolean): string[] {
+  const root = realpathSync(dir);
   const dotGit = join(root, ".git");
-  const out = await worktreeGit(wt, ["ls-files", "-s", "-z"]);
   const bad: string[] = [];
-  for (const entry of out.split("\0")) {
+  for (const entry of lsFiles.split("\0")) {
     const tab = entry.indexOf("\t");
     if (tab < 0 || !entry.startsWith("120000 ")) continue;
     const rel = entry.slice(tab + 1);
@@ -151,7 +166,7 @@ export async function outwardSymlinks(wt: { path: string; gitDir: string }): Pro
       const real = realpathSync(link); // throws when dangling or a loop
       const r = relative(root, real);
       const inside = r !== "" && r !== ".." && !r.startsWith(`..${sep}`) && !isAbsolute(r);
-      if (!inside || real === dotGit || real.startsWith(dotGit + sep)) throw new Error("outside");
+      if (!inside || (excludeDotGit && (real === dotGit || real.startsWith(dotGit + sep)))) throw new Error("outside");
     } catch {
       bad.push(rel);
     }

@@ -37748,9 +37748,10 @@ import { execFile } from "node:child_process";
 import { lstatSync, mkdirSync as mkdirSync2, readdirSync, readFileSync as readFileSync3, readlinkSync, realpathSync, rmSync, writeFileSync as writeFileSync2 } from "node:fs";
 import { basename, isAbsolute as isAbsolute2, join as join4, relative, resolve, sep } from "node:path";
 var devNull = process.platform === "win32" ? "NUL" : "/dev/null";
-function git(dir, args) {
+function git(dir, args, env) {
   return new Promise((resolve3, reject) => {
-    execFile("git", ["-C", dir, ...args], { maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
+    const o = { maxBuffer: 64 * 1024 * 1024, ...env ? { env: { ...process.env, ...env } } : {} };
+    execFile("git", ["-C", dir, ...args], o, (err, stdout, stderr) => {
       if (err) reject(new Error(`git ${args[0]} failed: ${String(stderr).trim() || err.message}`));
       else resolve3(stdout);
     });
@@ -37849,11 +37850,17 @@ async function removeWorktree(repoDir, wt) {
   await git(repoDir, ["branch", "-D", wt.branch]);
 }
 async function outwardSymlinks(wt) {
-  const root = realpathSync(wt.path);
+  return linksLeaving(wt.path, await worktreeGit(wt, ["ls-files", "-s", "-z"]), true);
+}
+async function projectOutwardSymlinks(dir) {
+  const out = await git(dir, ["-c", "core.fsmonitor=false", "ls-files", "-s", "-z"], { GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" });
+  return linksLeaving(dir, out, false);
+}
+function linksLeaving(dir, lsFiles, excludeDotGit) {
+  const root = realpathSync(dir);
   const dotGit = join4(root, ".git");
-  const out = await worktreeGit(wt, ["ls-files", "-s", "-z"]);
   const bad = [];
-  for (const entry of out.split("\0")) {
+  for (const entry of lsFiles.split("\0")) {
     const tab = entry.indexOf("	");
     if (tab < 0 || !entry.startsWith("120000 ")) continue;
     const rel = entry.slice(tab + 1);
@@ -37864,7 +37871,7 @@ async function outwardSymlinks(wt) {
       const real2 = realpathSync(link);
       const r = relative(root, real2);
       const inside = r !== "" && r !== ".." && !r.startsWith(`..${sep}`) && !isAbsolute2(r);
-      if (!inside || real2 === dotGit || real2.startsWith(dotGit + sep)) throw new Error("outside");
+      if (!inside || excludeDotGit && (real2 === dotGit || real2.startsWith(dotGit + sep))) throw new Error("outside");
     } catch {
       bad.push(rel);
     }
@@ -38229,16 +38236,31 @@ function registerTools(server2, deps) {
       if (progress) clearInterval(progress);
     }
   };
-  const foreground = async (rec, promise2, background, extra) => {
-    if (background) return text(`Started in the background; call wait with this task_id.
+  const foreground = async (rec, promise2, background, extra, warning) => {
+    const w = warning ? `${warning}
+
+` : "";
+    if (background) return text(`${w}Started in the background; call wait with this task_id.
 
 ${statusLine(rec)}`);
     const done = await waitFor([promise2], cfg.foregroundSeconds, extra, [rec.id]);
-    if (!done) return text(`${BACKGROUND_TEXT}
+    if (!done) return text(`${w}${BACKGROUND_TEXT}
 
 ${statusLine(rec)}`);
     const r = await promise2;
-    return { content: [{ type: "text", text: report(r) }], isError: r.status === "failed" ? true : void 0 };
+    return { content: [{ type: "text", text: w + report(r) }], isError: r.status === "failed" ? true : void 0 };
+  };
+  const symlinkWarning = async (dir) => {
+    let links;
+    try {
+      if (!await isGitWorkTree(dir)) return void 0;
+      links = await projectOutwardSymlinks(dir);
+    } catch {
+      return void 0;
+    }
+    if (!links.length) return void 0;
+    const more = links.length > 5 ? ` and ${links.length - 5} more` : "";
+    return `Warning: the project tracks symlinks that lead outside it, which the read-only agent can read through: ${links.slice(0, 5).join(", ")}${more}.`;
   };
   const roots = async () => {
     if (!server2.server.getClientCapabilities()?.roots) return [];
@@ -38388,8 +38410,9 @@ ${statusLine(rec)}`);
     if (model !== void 0) rec.model = model;
     if (worktree) rec.worktree = worktree;
     if (args.max_turns !== void 0) rec.maxTurns = args.max_turns;
+    const warning = worktree ? void 0 : await symlinkWarning(dir);
     const promise2 = startRun(rec, args.prompt);
-    return foreground(rec, promise2, args.run_in_background, extra);
+    return foreground(rec, promise2, args.run_in_background, extra, warning);
   }));
   server2.registerTool("send_message", {
     description: "Send a follow-up message to a finished, stopped or interrupted task: the same subagent session continues with its earlier context. Also accepts an opencode session id this server has not seen (taken over read-only).",

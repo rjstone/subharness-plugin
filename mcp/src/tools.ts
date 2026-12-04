@@ -13,7 +13,7 @@ import { BackendUnavailable } from "./opencode.ts";
 import { broadDirProblem, resolveProjectDir } from "./project.ts";
 import type { TaskRecord, TaskRegistry } from "./registry.ts";
 import { runTask } from "./runner.ts";
-import { createWorktree, isGitWorkTree, outwardSymlinks, removeWorktree } from "./worktree.ts";
+import { createWorktree, isGitWorkTree, outwardSymlinks, projectOutwardSymlinks, removeWorktree } from "./worktree.ts";
 import type { Worktree } from "./worktree.ts";
 
 export interface ToolDeps {
@@ -141,12 +141,32 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
     }
   };
 
-  const foreground = async (rec: TaskRecord, promise: Promise<TaskRecord>, background: boolean | undefined, extra: Extra): Promise<Result> => {
-    if (background) return text(`Started in the background; call wait with this task_id.\n\n${statusLine(rec)}`);
+  const foreground = async (
+    rec: TaskRecord, promise: Promise<TaskRecord>, background: boolean | undefined, extra: Extra, warning?: string,
+  ): Promise<Result> => {
+    const w = warning ? `${warning}\n\n` : "";
+    if (background) return text(`${w}Started in the background; call wait with this task_id.\n\n${statusLine(rec)}`);
     const done = await waitFor([promise], cfg.foregroundSeconds, extra, [rec.id]);
-    if (!done) return text(`${BACKGROUND_TEXT}\n\n${statusLine(rec)}`);
+    if (!done) return text(`${w}${BACKGROUND_TEXT}\n\n${statusLine(rec)}`);
     const r = await promise;
-    return { content: [{ type: "text", text: report(r) }], isError: r.status === "failed" ? true : undefined };
+    return { content: [{ type: "text", text: w + report(r) }], isError: r.status === "failed" ? true : undefined };
+  };
+
+  /**
+   * opencode's file tools follow symlinks without checking where they lead, so a read-only agent can read through
+   * a tracked link that leaves the project. Not refused (reading is the user's own trust decision), but named.
+   */
+  const symlinkWarning = async (dir: string): Promise<string | undefined> => {
+    let links: string[];
+    try {
+      if (!(await isGitWorkTree(dir))) return undefined;
+      links = await projectOutwardSymlinks(dir);
+    } catch {
+      return undefined;
+    }
+    if (!links.length) return undefined;
+    const more = links.length > 5 ? ` and ${links.length - 5} more` : "";
+    return `Warning: the project tracks symlinks that lead outside it, which the read-only agent can read through: ${links.slice(0, 5).join(", ")}${more}.`;
   };
 
   const roots = async (): Promise<string[]> => {
@@ -297,8 +317,9 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
     if (model !== undefined) rec.model = model;
     if (worktree) rec.worktree = worktree;
     if (args.max_turns !== undefined) rec.maxTurns = args.max_turns;
+    const warning = worktree ? undefined : await symlinkWarning(dir);
     const promise = startRun(rec, args.prompt);
-    return foreground(rec, promise, args.run_in_background, extra);
+    return foreground(rec, promise, args.run_in_background, extra, warning);
   }));
 
   server.registerTool("send_message", {
