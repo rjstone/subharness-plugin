@@ -21,6 +21,17 @@ test("defaults with empty env", () => {
   assert.equal(c.maxOutputChars, 40000);
   assert.deepEqual(c.preferredProviders, []);
   assert.equal(c.stateDir, "/home/u/.local/state/subharness");
+  assert.equal(c.httpTimeoutMs, 60000);
+  assert.equal(c.allowBroadDir, false);
+});
+
+test("HTTP timeout and broad-directory opt-in", () => {
+  assert.equal(loadConfig({ SUBHARNESS_HTTP_TIMEOUT_MS: "2500" }).httpTimeoutMs, 2500);
+  assert.throws(() => loadConfig({ SUBHARNESS_HTTP_TIMEOUT_MS: "soon" }), /SUBHARNESS_HTTP_TIMEOUT_MS/);
+  assert.throws(() => loadConfig({ SUBHARNESS_HTTP_TIMEOUT_MS: "0" }), /SUBHARNESS_HTTP_TIMEOUT_MS/);
+  assert.equal(loadConfig({ SUBHARNESS_ALLOW_BROAD_DIR: "true" }).allowBroadDir, true);
+  assert.equal(loadConfig({ SUBHARNESS_ALLOW_BROAD_DIR: "0" }).allowBroadDir, false);
+  assert.throws(() => loadConfig({ SUBHARNESS_ALLOW_BROAD_DIR: "sure" }), /SUBHARNESS_ALLOW_BROAD_DIR/);
 });
 
 test("server modes", () => {

@@ -9,7 +9,8 @@ import { changedFiles, restoreDotGit } from "./worktree.ts";
 export interface RunDeps {
   cfg: Config;
   backend: Backend;
-  registry: TaskRegistry;
+  /** Only upsert is used: the tools pass a writer that goes quiet once stop gives up on the run. */
+  registry: Pick<TaskRegistry, "upsert">;
   now?: () => number;
   /** How often the time guards are checked (default 1000 ms). */
   tickMs?: number;

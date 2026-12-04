@@ -23,6 +23,17 @@ export interface ToolDeps {
   processCwd: string;
   /** Interval of progress notifications during foreground calls (default 10 s). */
   progressMs?: number;
+  /** How long stop waits for a run to settle before giving up on it (default 10 s). */
+  stopGraceMs?: number;
+}
+
+/** A run in this process. Once `detached` (stop gave up on it), it no longer writes the task's record. */
+interface Run {
+  promise: Promise<TaskRecord>;
+  ac: AbortController;
+  detached: boolean;
+  /** Frees the run's limiter slot (once; set when the run gets its slot). */
+  release?: () => void;
 }
 
 const READER = "subharness-reader";
@@ -45,7 +56,7 @@ const text = (t: string): Result => ({ content: [{ type: "text", text: t }] });
 
 function errorResult(e: unknown): Result {
   let msg = e instanceof Error ? e.message : String(e);
-  if (e instanceof BackendUnavailable && !msg.includes("SUBHARNESS_OPENCODE_BIN")) {
+  if (e instanceof BackendUnavailable && !msg.includes("SUBHARNESS_OPENCODE_BIN") && !msg.includes("SUBHARNESS_HTTP_TIMEOUT_MS")) {
     msg += ". Check that opencode v2 is installed: set SUBHARNESS_OPENCODE_BIN to its path, or SUBHARNESS_SERVER to a running opencode server.";
   }
   return { content: [{ type: "text", text: `Error: ${msg}` }], isError: true };
@@ -74,7 +85,8 @@ function checkId(id: string): string {
 export function registerTools(server: McpServer, deps: ToolDeps): void {
   const { cfg, backend, registry, limiter } = deps;
   const progressMs = deps.progressMs ?? 10_000;
-  const running = new Map<string, { promise: Promise<TaskRecord>; ac: AbortController }>();
+  const stopGraceMs = deps.stopGraceMs ?? 10_000;
+  const running = new Map<string, Run>();
   // Ids a send_message is preparing (awaiting the backend) before its run is registered in `running`.
   const reserved = new Set<string>();
 
@@ -82,10 +94,16 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
     const ac = new AbortController();
     rec.status = "queued";
     registry.upsert(rec);
+    const run: Run = { promise: undefined as unknown as Promise<TaskRecord>, ac, detached: false };
+    const writer = { upsert: (r: TaskRecord) => { if (!run.detached) registry.upsert(r); } };
     const promise = limiter
       // A run stopped while queued leaves the record alone: a later send_message may own it by then.
-      .run(() => (ac.signal.aborted ? Promise.resolve(rec) : runTask({ cfg, backend, registry }, rec, prompt, ac.signal)))
+      .run((release) => {
+        run.release = release;
+        return ac.signal.aborted ? Promise.resolve(rec) : runTask({ cfg, backend, registry: writer }, rec, prompt, ac.signal);
+      })
       .catch((e) => {
+        if (run.detached) return rec;
         rec.status = "failed";
         rec.error = e instanceof Error ? e.message : String(e);
         rec.finishedAt = Date.now();
@@ -95,7 +113,8 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
       .finally(() => {
         if (running.get(rec.id)?.promise === promise) running.delete(rec.id);
       });
-    running.set(rec.id, { promise, ac });
+    run.promise = promise;
+    running.set(rec.id, run);
     return promise;
   };
 
@@ -372,7 +391,24 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
       return text(report(rec));
     }
     entry.ac.abort();
-    return text(report(await entry.promise));
+    let timer: NodeJS.Timeout | undefined;
+    const settled = await Promise.race([
+      entry.promise,
+      new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), stopGraceMs); }),
+    ]);
+    clearTimeout(timer);
+    if (settled) return text(report(settled));
+    // The run did not settle (opencode may not answer the interrupt): give up on it. It keeps its record object
+    // but writes no more; the registry gets a copy marked stopped, and the run's slot is freed now (only once).
+    entry.detached = true;
+    entry.release?.();
+    if (running.get(id) === entry) running.delete(id);
+    const stopped: TaskRecord = {
+      ...rec, counters: { ...rec.counters }, status: "stopped", finishedAt: Date.now(),
+      error: `stopped by the caller; the run did not settle within ${stopGraceMs / 1000} s (opencode may not have answered the interrupt) and was abandoned`,
+    };
+    registry.upsert(stopped);
+    return text(report(stopped));
   }));
 
   server.registerTool("list", {

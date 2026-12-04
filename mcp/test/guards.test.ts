@@ -8,7 +8,7 @@ function cfg(o: Partial<Config> = {}): Config {
   return {
     server: { kind: "private" }, opencodeBin: "opencode", foregroundSeconds: 45,
     idleTimeoutSeconds: 10, hardTimeoutSeconds: 100, loopCompactions: 2, stallSteps: 3, readSteps: 3,
-    maxNudges: 2, maxTasks: 4, lowPriority: true, editorShell: false, maxOutputChars: 1000, preferredProviders: [],
+    maxNudges: 2, maxTasks: 4, lowPriority: true, editorShell: false, maxOutputChars: 1000, httpTimeoutMs: 60000, allowBroadDir: false, preferredProviders: [],
     stateDir: "x", ...o,
   };
 }

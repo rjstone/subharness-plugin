@@ -36804,6 +36804,11 @@ function int2(env, name, def) {
   if (!/^\d+$/.test(v)) throw new Error(`${name} must be a non-negative integer, got "${v}"`);
   return Number(v);
 }
+function positive(env, name, def) {
+  const n = int2(env, name, def);
+  if (n === 0) throw new Error(`${name} must be a positive integer, got "0"`);
+  return n;
+}
 function bool(env, name, def) {
   const v = str(env, name);
   if (v === void 0) return def;
@@ -36846,6 +36851,8 @@ function loadConfig(env, platform = process.platform, home = homedir()) {
     lowPriority: bool(env, "SUBHARNESS_LOW_PRIORITY", true),
     editorShell: bool(env, "SUBHARNESS_EDITOR_SHELL", false),
     maxOutputChars: int2(env, "SUBHARNESS_MAX_OUTPUT", 4e4),
+    httpTimeoutMs: positive(env, "SUBHARNESS_HTTP_TIMEOUT_MS", 6e4),
+    allowBroadDir: bool(env, "SUBHARNESS_ALLOW_BROAD_DIR", false),
     preferredProviders: (str(env, "SUBHARNESS_PREFERRED_PROVIDERS") ?? "").split(",").map((s) => s.trim()).filter(Boolean),
     stateDir: stateDir(env, platform, home)
   };
@@ -36865,6 +36872,10 @@ var Limiter = class {
   get queued() {
     return this.#waiting.length;
   }
+  /**
+   * Runs `fn` once a slot is free. `fn` gets `release`, which frees the slot early (for a run given up on that has
+   * not settled yet); the slot is freed once, by whichever of `release` and the end of `fn` comes first.
+   */
   async run(fn, onQueued) {
     if (this.#active >= this.#max) {
       await new Promise((resolve2) => {
@@ -36874,12 +36885,18 @@ var Limiter = class {
     } else {
       this.#active++;
     }
-    try {
-      return await fn();
-    } finally {
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
       const next = this.#waiting.shift();
       if (next) next();
       else this.#active--;
+    };
+    try {
+      return await fn(release);
+    } finally {
+      release();
     }
   }
 };
@@ -37220,17 +37237,30 @@ var OpencodeBackend = class {
   }
   async api(method, path, body) {
     await this.start();
+    const ms = this.cfg.httpTimeoutMs;
+    const timedOut = () => new BackendUnavailable(
+      `opencode at ${this.url} did not answer ${method} ${path} within ${ms / 1e3} s (SUBHARNESS_HTTP_TIMEOUT_MS); it may be overloaded or hung`
+    );
+    const signal = AbortSignal.timeout(ms);
     let r;
+    let text2;
     try {
       r = await fetch(this.url + path, {
         method,
         headers: this.headers(body !== void 0),
-        body: body === void 0 ? void 0 : JSON.stringify(body)
+        body: body === void 0 ? void 0 : JSON.stringify(body),
+        signal
       });
     } catch (e) {
+      if (signal.aborted) throw timedOut();
       throw new BackendUnavailable(`opencode at ${this.url} did not answer ${method} ${path}: ${e.message}`);
     }
-    const text2 = await r.text();
+    try {
+      text2 = await r.text();
+    } catch (e) {
+      if (signal.aborted) throw timedOut();
+      throw new BackendUnavailable(`opencode at ${this.url} broke off its answer to ${method} ${path}: ${e.message}`);
+    }
     if (!r.ok) throw new Error(`opencode ${method} ${path} -> HTTP ${r.status}: ${text2.slice(0, 300)}`);
     return text2 ? JSON.parse(text2) : void 0;
   }
@@ -38077,7 +38107,7 @@ var ToolError = class extends Error {
 var text = (t) => ({ content: [{ type: "text", text: t }] });
 function errorResult(e) {
   let msg = e instanceof Error ? e.message : String(e);
-  if (e instanceof BackendUnavailable && !msg.includes("SUBHARNESS_OPENCODE_BIN")) {
+  if (e instanceof BackendUnavailable && !msg.includes("SUBHARNESS_OPENCODE_BIN") && !msg.includes("SUBHARNESS_HTTP_TIMEOUT_MS")) {
     msg += ". Check that opencode v2 is installed: set SUBHARNESS_OPENCODE_BIN to its path, or SUBHARNESS_SERVER to a running opencode server.";
   }
   return { content: [{ type: "text", text: `Error: ${msg}` }], isError: true };
@@ -38102,13 +38132,22 @@ function checkId(id) {
 function registerTools(server2, deps) {
   const { cfg, backend, registry: registry2, limiter } = deps;
   const progressMs = deps.progressMs ?? 1e4;
+  const stopGraceMs = deps.stopGraceMs ?? 1e4;
   const running = /* @__PURE__ */ new Map();
   const reserved = /* @__PURE__ */ new Set();
   const startRun = (rec, prompt) => {
     const ac = new AbortController();
     rec.status = "queued";
     registry2.upsert(rec);
-    const promise2 = limiter.run(() => ac.signal.aborted ? Promise.resolve(rec) : runTask({ cfg, backend, registry: registry2 }, rec, prompt, ac.signal)).catch((e) => {
+    const run = { promise: void 0, ac, detached: false };
+    const writer = { upsert: (r) => {
+      if (!run.detached) registry2.upsert(r);
+    } };
+    const promise2 = limiter.run((release) => {
+      run.release = release;
+      return ac.signal.aborted ? Promise.resolve(rec) : runTask({ cfg, backend, registry: writer }, rec, prompt, ac.signal);
+    }).catch((e) => {
+      if (run.detached) return rec;
       rec.status = "failed";
       rec.error = e instanceof Error ? e.message : String(e);
       rec.finishedAt = Date.now();
@@ -38117,7 +38156,8 @@ function registerTools(server2, deps) {
     }).finally(() => {
       if (running.get(rec.id)?.promise === promise2) running.delete(rec.id);
     });
-    running.set(rec.id, { promise: promise2, ac });
+    run.promise = promise2;
+    running.set(rec.id, run);
     return promise2;
   };
   const waitFor = async (promises, seconds, extra, ids) => {
@@ -38393,7 +38433,27 @@ ${report(rec)}`);
       return text(report(rec));
     }
     entry.ac.abort();
-    return text(report(await entry.promise));
+    let timer;
+    const settled = await Promise.race([
+      entry.promise,
+      new Promise((resolve2) => {
+        timer = setTimeout(() => resolve2(void 0), stopGraceMs);
+      })
+    ]);
+    clearTimeout(timer);
+    if (settled) return text(report(settled));
+    entry.detached = true;
+    entry.release?.();
+    if (running.get(id) === entry) running.delete(id);
+    const stopped = {
+      ...rec,
+      counters: { ...rec.counters },
+      status: "stopped",
+      finishedAt: Date.now(),
+      error: `stopped by the caller; the run did not settle within ${stopGraceMs / 1e3} s (opencode may not have answered the interrupt) and was abandoned`
+    };
+    registry2.upsert(stopped);
+    return text(report(stopped));
   }));
   server2.registerTool("list", {
     description: "List tasks (newest first, with status and worktree) and the two agent types agent can use.",
@@ -38446,7 +38506,8 @@ function createServer2(deps = {}) {
     registry: registry2,
     limiter: deps.limiter ?? new Limiter(Math.max(1, cfg.maxTasks)),
     processCwd: deps.processCwd ?? process.cwd(),
-    progressMs: deps.progressMs
+    progressMs: deps.progressMs,
+    stopGraceMs: deps.stopGraceMs
   });
   return server2;
 }

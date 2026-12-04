@@ -30,6 +30,7 @@ export interface Deps {
   /** Last-resort project directory (default: process.cwd()). */
   processCwd: string;
   progressMs: number;
+  stopGraceMs: number;
 }
 
 /** The opencode backend for a config: our agents are injected only into a private server. */
@@ -59,6 +60,7 @@ export function createServer(deps: Partial<Deps> = {}): McpServer {
     limiter: deps.limiter ?? new Limiter(Math.max(1, cfg.maxTasks)),
     processCwd: deps.processCwd ?? process.cwd(),
     progressMs: deps.progressMs,
+    stopGraceMs: deps.stopGraceMs,
   });
   return server;
 }

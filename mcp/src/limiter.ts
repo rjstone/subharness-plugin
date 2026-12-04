@@ -16,7 +16,11 @@ export class Limiter {
     return this.#waiting.length;
   }
 
-  async run<T>(fn: () => Promise<T>, onQueued?: () => void): Promise<T> {
+  /**
+   * Runs `fn` once a slot is free. `fn` gets `release`, which frees the slot early (for a run given up on that has
+   * not settled yet); the slot is freed once, by whichever of `release` and the end of `fn` comes first.
+   */
+  async run<T>(fn: (release: () => void) => Promise<T>, onQueued?: () => void): Promise<T> {
     if (this.#active >= this.#max) {
       await new Promise<void>((resolve) => {
         this.#waiting.push(resolve);
@@ -26,12 +30,18 @@ export class Limiter {
     } else {
       this.#active++;
     }
-    try {
-      return await fn();
-    } finally {
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
       const next = this.#waiting.shift();
       if (next) next();
       else this.#active--;
+    };
+    try {
+      return await fn(release);
+    } finally {
+      release();
     }
   }
 }

@@ -282,15 +282,29 @@ export class OpencodeBackend implements Backend {
 
   private async api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
     await this.start();
+    // Every call here is answered at once by opencode (a prompt returns once queued); the event stream, which
+    // stays open for a whole run, does not come through here.
+    const ms = this.cfg.httpTimeoutMs;
+    const timedOut = () => new BackendUnavailable(
+      `opencode at ${this.url} did not answer ${method} ${path} within ${ms / 1000} s (SUBHARNESS_HTTP_TIMEOUT_MS); it may be overloaded or hung`,
+    );
+    const signal = AbortSignal.timeout(ms);
     let r: Response;
+    let text: string;
     try {
       r = await fetch(this.url + path, {
-        method, headers: this.headers(body !== undefined), body: body === undefined ? undefined : JSON.stringify(body),
+        method, headers: this.headers(body !== undefined), body: body === undefined ? undefined : JSON.stringify(body), signal,
       });
     } catch (e) {
+      if (signal.aborted) throw timedOut();
       throw new BackendUnavailable(`opencode at ${this.url} did not answer ${method} ${path}: ${(e as Error).message}`);
     }
-    const text = await r.text();
+    try {
+      text = await r.text();
+    } catch (e) {
+      if (signal.aborted) throw timedOut();
+      throw new BackendUnavailable(`opencode at ${this.url} broke off its answer to ${method} ${path}: ${(e as Error).message}`);
+    }
     if (!r.ok) throw new Error(`opencode ${method} ${path} -> HTTP ${r.status}: ${text.slice(0, 300)}`);
     return (text ? JSON.parse(text) : undefined) as T;
   }

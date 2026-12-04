@@ -20,6 +20,10 @@ export interface Config {
   /** Give editing agents (run with isolation) a shell. Off: opencode can't keep shell commands in the worktree. */
   editorShell: boolean;
   maxOutputChars: number;
+  /** Limit for each request to opencode's HTTP API (not the event stream), in ms. */
+  httpTimeoutMs: number;
+  /** Allow `/`, the home directory or an ancestor of it as a task's project directory. */
+  allowBroadDir: boolean;
   preferredProviders: string[];
   stateDir: string;
 }
@@ -36,6 +40,12 @@ function int(env: Env, name: string, def: number): number {
   if (v === undefined) return def;
   if (!/^\d+$/.test(v)) throw new Error(`${name} must be a non-negative integer, got "${v}"`);
   return Number(v);
+}
+
+function positive(env: Env, name: string, def: number): number {
+  const n = int(env, name, def);
+  if (n === 0) throw new Error(`${name} must be a positive integer, got "0"`);
+  return n;
 }
 
 function bool(env: Env, name: string, def: boolean): boolean {
@@ -87,6 +97,8 @@ export function loadConfig(
     lowPriority: bool(env, "SUBHARNESS_LOW_PRIORITY", true),
     editorShell: bool(env, "SUBHARNESS_EDITOR_SHELL", false),
     maxOutputChars: int(env, "SUBHARNESS_MAX_OUTPUT", 40000),
+    httpTimeoutMs: positive(env, "SUBHARNESS_HTTP_TIMEOUT_MS", 60_000),
+    allowBroadDir: bool(env, "SUBHARNESS_ALLOW_BROAD_DIR", false),
     preferredProviders: (str(env, "SUBHARNESS_PREFERRED_PROVIDERS") ?? "")
       .split(",").map((s) => s.trim()).filter(Boolean),
     stateDir: stateDir(env, platform, home),

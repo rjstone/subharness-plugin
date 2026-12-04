@@ -30,7 +30,7 @@ and so on) and the skill `subharness:subharness`, which tells the model when and
 | `agent` | `prompt`, `description`, `subagent_type`, `model`, `run_in_background`, `isolation: "worktree"`, `cwd`, `max_turns` | Starts a subagent and returns its report (foreground) or a `task_id` (background). A foreground call that runs past `SUBHARNESS_FOREGROUND_SECONDS` moves to the background. |
 | `send_message` | `task_id`, `message`, `run_in_background` | Continues a finished, stopped or interrupted task with its history (and worktree). |
 | `wait` | `task_id` (one or a list), `timeout_seconds` | Returns the reports of finished tasks; a task still running shows `running`, so call `wait` again. |
-| `stop` | `task_id` | Interrupts a task and returns what it produced so far. |
+| `stop` | `task_id` | Interrupts a task and returns what it produced so far. A run that has not settled after 10 s is marked `stopped` and given up on. |
 | `list` | none | Tasks (newest first) with status and worktree path, and the two agent types `agent` accepts. |
 | `models` | `filter` | Models opencode can use, as `provider/model` ids; free ones are marked. |
 
@@ -132,6 +132,8 @@ Set these in the MCP server's environment (for Claude Code, the shell you start 
 | `SUBHARNESS_LOW_PRIORITY` | `true` | run the private server at low CPU priority |
 | `SUBHARNESS_EDITOR_SHELL` | `false` | give editing agents a shell (not sandboxed, see above) |
 | `SUBHARNESS_MAX_OUTPUT` | `40000` | characters of a report returned (0 = no cap) |
+| `SUBHARNESS_HTTP_TIMEOUT_MS` | `60000` | limit on each request to opencode's API (not the event stream of a run) |
+| `SUBHARNESS_ALLOW_BROAD_DIR` | `false` | allow `/`, your home folder or a folder above it as the project directory |
 | `SUBHARNESS_STATE_DIR` | set by the plugin to its data folder (`${CLAUDE_PLUGIN_DATA}` in Claude Code); unset: `$XDG_STATE_HOME/subharness`, `~/.local/state/subharness` or `%LOCALAPPDATA%\subharness` | registry, worktrees and the private server's state |
 
 When an MCP server exits, its running tasks are marked `interrupted` when the next server starts;

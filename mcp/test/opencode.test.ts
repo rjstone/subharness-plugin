@@ -23,8 +23,8 @@ function fakeBin(): string {
   return f;
 }
 
-function urlBackend(fake: Fake, extra: Record<string, unknown> = {}) {
-  const cfg = loadConfig({ SUBHARNESS_SERVER: `http://opencode:pw@127.0.0.1:${fake.port}`, SUBHARNESS_STATE_DIR: tmp() });
+function urlBackend(fake: Fake, extra: Record<string, unknown> = {}, env: Record<string, string> = {}) {
+  const cfg = loadConfig({ SUBHARNESS_SERVER: `http://opencode:pw@127.0.0.1:${fake.port}`, SUBHARNESS_STATE_DIR: tmp(), ...env });
   return new OpencodeBackend(cfg, extra);
 }
 
@@ -87,6 +87,29 @@ test("url mode: session, prompt, events, lastReply and interrupt use the recorde
     assert.equal(fake.requests.at(-1)?.path, `/api/session/${id}/interrupt`);
     assert.equal(fake.requests.at(-1)?.method, "POST");
     // basic auth from the URL's user info was sent (the fake answers 401 otherwise)
+  } finally { await b.stop(); await fake.stop(); }
+});
+
+test("a call opencode accepts but never answers fails after SUBHARNESS_HTTP_TIMEOUT_MS; the event stream has no such limit", async () => {
+  // POST .../interrupt is accepted and never answered.
+  const fake = await startFake({ password: "pw", extraRoutes: (req) => req.path.endsWith("/interrupt") });
+  const b = urlBackend(fake, {}, { SUBHARNESS_HTTP_TIMEOUT_MS: "300" });
+  try {
+    const id = await b.createSession({ cwd: "/w", title: "t" });
+    const ac = new AbortController();
+    const got: BackendEvent[] = [];
+    const done = (async () => { for await (const e of b.events(id, ac.signal)) { got.push(e); ac.abort(); } })();
+    const started = Date.now();
+    await assert.rejects(b.interrupt(id), (e: Error) => {
+      assert.ok(e instanceof BackendUnavailable, String(e));
+      assert.match(e.message, /did not answer POST \/api\/session\/.*\/interrupt within 0\.3 s.*SUBHARNESS_HTTP_TIMEOUT_MS/);
+      return true;
+    });
+    assert.ok(Date.now() - started < 3000);
+    await sleep(500); // longer than the timeout: the stream must still be open
+    fake.emit("session.step.started", { sessionID: id });
+    await done;
+    assert.deepEqual(got, [{ type: "step" }]);
   } finally { await b.stop(); await fake.stop(); }
 });
 

@@ -14,7 +14,7 @@ import { isolationRules } from "../src/agents.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function setup(env: Record<string, string> = {}, prepare?: (stateDir: string) => void, progressMs?: number) {
+async function setup(env: Record<string, string> = {}, prepare?: (stateDir: string) => void, progressMs?: number, stopGraceMs?: number) {
   const root = mkdtempSync(join(tmpdir(), "subharness-tools-"));
   const stateDir = join(root, "state");
   const project = join(root, "project");
@@ -22,7 +22,7 @@ async function setup(env: Record<string, string> = {}, prepare?: (stateDir: stri
   prepare?.(stateDir);
   const cfg = loadConfig({ SUBHARNESS_STATE_DIR: stateDir, ...env });
   const backend = new FakeBackend();
-  const server = createServer({ cfg, backend, processCwd: project, progressMs });
+  const server = createServer({ cfg, backend, processCwd: project, progressMs, stopGraceMs });
   const client = new Client({ name: "test", version: "0.0.0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -334,6 +334,37 @@ test("stop interrupts a running task and returns the partial text", async () => 
     assert.deepEqual(t.backend.interrupts, [id]);
     assert.match(s.text, /partial answer/);
     assert.match(s.text, /status: stopped/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("stop gives up waiting for a run that does not settle: the task is stopped and its slot freed exactly once", async () => {
+  const t = await setup({ SUBHARNESS_MAX_TASKS: "1" }, undefined, undefined, 300);
+  try {
+    t.backend.delayMs = 60_000;
+    t.backend.interruptHangs = true;
+    const r = await t.call("agent", { prompt: "long", description: "hung", run_in_background: true });
+    const id = taskId(r.text)!;
+    await sleep(50);
+    const started = Date.now();
+    const s = await t.call("stop", { task_id: id });
+    assert.ok(Date.now() - started < 3000, "stop must not wait for the run");
+    assert.match(s.text, /status: stopped/);
+    assert.match(s.text, /did not settle within 0\.3 s/);
+    // the slot is free: a new task runs at once
+    t.backend.interruptHangs = false;
+    t.backend.delayMs = 400;
+    const a = await t.call("agent", { prompt: "a", description: "a", run_in_background: true });
+    assert.match(a.text, /status: running/);
+    // the old run settles now; it must neither free a second slot nor rewrite the stopped record
+    t.backend.releaseInterrupts();
+    await sleep(100);
+    const b = await t.call("agent", { prompt: "b", description: "b", run_in_background: true });
+    assert.match((await t.call("list")).text, new RegExp(`${taskId(b.text)}.*status: queued`));
+    const w = await t.call("wait", { task_id: id });
+    assert.match(w.text, /did not settle within 0\.3 s/);
+    await t.call("wait", { task_id: [taskId(a.text)!, taskId(b.text)!] });
   } finally {
     await t.close();
   }

@@ -38,3 +38,30 @@ test("a rejecting fn frees its slot", async () => {
   assert.equal(await good, "ok");
   assert.equal(l.active, 0);
 });
+
+test("release frees the slot early, once; the end of fn does not free it again", async () => {
+  const l = new Limiter(1);
+  const d = deferred();
+  let release!: () => void;
+  const first = l.run(async (r) => { release = r; await d.promise; });
+  await tick();
+  assert.equal(l.active, 1);
+  release();
+  release();
+  assert.equal(l.active, 0);
+  const second = deferred();
+  const started: string[] = [];
+  const p2 = l.run(async () => { started.push("second"); await second.promise; });
+  const p3 = l.run(async () => { started.push("third"); });
+  await tick();
+  assert.deepEqual(started, ["second"]); // the slot went to one waiter only
+  d.resolve();
+  await first;
+  await tick();
+  assert.deepEqual(started, ["second"], "the first fn's end must not free a second slot");
+  assert.equal(l.active, 1);
+  second.resolve();
+  await Promise.all([p2, p3]);
+  assert.deepEqual(started, ["second", "third"]);
+  assert.equal(l.active, 0);
+});

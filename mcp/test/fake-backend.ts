@@ -20,6 +20,9 @@ export class FakeBackend implements Backend {
     { id: "anthropic/claude-opus-5-5", provider: "anthropic", name: "Claude Opus 5.5", free: false, variants: ["high"] },
     { id: "opencode/kimi-k3-free", provider: "opencode", name: "Kimi K3", free: true, variants: [] },
   ];
+  /** When true, interrupt hangs until releaseInterrupts() (an opencode that stopped answering). */
+  interruptHangs = false;
+  #hung: (() => void)[] = [];
   stopped = 0;
   #n = 0;
   #listeners = new Map<string, Set<(ev: BackendEvent) => void>>();
@@ -87,8 +90,14 @@ export class FakeBackend implements Backend {
     return this.#replies.get(id) ?? "";
   }
 
+  /** Lets every hung interrupt finish (and the turn end with the partial reply). */
+  releaseInterrupts(): void {
+    for (const r of this.#hung.splice(0)) r();
+  }
+
   async interrupt(id: string): Promise<void> {
     this.interrupts.push(id);
+    if (this.interruptHangs) await new Promise<void>((r) => this.#hung.push(r));
     const iv = this.#intervals.get(id);
     if (iv) {
       clearInterval(iv);
