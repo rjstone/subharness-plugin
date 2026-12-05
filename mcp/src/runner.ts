@@ -161,6 +161,7 @@ export async function runTask(deps: RunDeps, rec: TaskRecord, text: string, sign
             await interrupt();
           } else if (v.kind === "stop") {
             outcome = { status: "stopped", error: `stopped by the run guard: ${v.reason}` };
+            // An interrupt abandoned after the grace may still reach opencode later (a paused server resuming); a send_message that resumed the same session by then could have its new turn aborted (TODO.md).
             await bounded(interrupt(), grace);
           }
           saveSoon();
@@ -170,6 +171,7 @@ export async function runTask(deps: RunDeps, rec: TaskRecord, text: string, sign
         const t = monitor.checkTime(now());
         if (t.kind === "stop") {
           outcome = { status: "stopped", error: `stopped by the run guard: ${t.reason}` };
+          // Late-interrupt caveat as above.
           await bounded(interrupt(), grace);
         }
       }
@@ -187,8 +189,8 @@ export async function runTask(deps: RunDeps, rec: TaskRecord, text: string, sign
     if (outcome.status === "completed") report = await backend.lastReply(rec.id);
     else {
       // A stopped or failed run may sit on an opencode that no longer answers: do not wait for its reply.
+      // On purpose, a slow reply read after a caller stop (capped at guardGraceMs) may give an empty partial report.
       const read = backend.lastReply(rec.id);
-      read.catch(() => {});
       report = (await bounded(read, grace)) ?? "";
     }
   } catch (e) {

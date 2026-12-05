@@ -38199,8 +38199,6 @@ async function runTask(deps, rec, text3, signal) {
     if (outcome.status === "completed") report2 = await backend.lastReply(rec.id);
     else {
       const read = backend.lastReply(rec.id);
-      read.catch(() => {
-      });
       report2 = await bounded(read, grace) ?? "";
     }
   } catch (e) {

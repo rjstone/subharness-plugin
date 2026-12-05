@@ -24,6 +24,9 @@ planned tests passed.
   after correctly refused writes; not seen again in 8 runs. Likely the model claiming a refusal
   without trying the write.
 - [x] The real 45 s foreground limit: passed (`SUBHARNESS_IDLE_TIMEOUT` is now tested too).
+- [ ] Low priority: a guard stop abandons its `interrupt` after the grace period, but the call may
+  still reach a paused opencode that resumes within the HTTP timeout; if `send_message` resumed
+  the same session meanwhile, that stale interrupt could abort the new turn.
 - [ ] Not yet tested: a restart of the real harness, two real Claude Code windows, runtime runs
   in other harnesses.
 
