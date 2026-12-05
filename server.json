@@ -7,22 +7,51 @@
     "source": "github",
     "subfolder": "mcp"
   },
-  "version": "0.2.5",
+  "version": "0.3.0",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "subharness-mcp",
-      "version": "0.2.5",
+      "version": "0.3.0",
       "runtimeHint": "npx",
-      "transport": { "type": "stdio" },
+      "transport": {
+        "type": "stdio"
+      },
       "environmentVariables": [
-        { "name": "SUBHARNESS_MODEL", "description": "Default model for every agent (else opencode's default).", "isRequired": false },
-        { "name": "SUBHARNESS_READ_MODEL", "description": "Default model for read-only runs when no model is given.", "isRequired": false },
-        { "name": "SUBHARNESS_PREFERRED_PROVIDERS", "description": "Comma-separated providers preferred when a loose model name matches several.", "isRequired": false },
-        { "name": "SUBHARNESS_SERVER", "description": "opencode server to use: private (default), shared or an http(s):// URL.", "isRequired": false, "default": "private" },
-        { "name": "SUBHARNESS_MAX_TASKS", "description": "Tasks running at once; more are queued.", "isRequired": false, "default": "4" },
-        { "name": "SUBHARNESS_OPENCODE_BIN", "description": "The opencode binary.", "isRequired": false, "default": "opencode" }
+        {
+          "name": "SUBHARNESS_MODEL",
+          "description": "Default model for every agent (else opencode's default).",
+          "isRequired": false
+        },
+        {
+          "name": "SUBHARNESS_READ_MODEL",
+          "description": "Default model for read-only runs when no model is given.",
+          "isRequired": false
+        },
+        {
+          "name": "SUBHARNESS_PREFERRED_PROVIDERS",
+          "description": "Comma-separated providers preferred when a loose model name matches several.",
+          "isRequired": false
+        },
+        {
+          "name": "SUBHARNESS_SERVER",
+          "description": "opencode server to use: private (default), shared or an http(s):// URL.",
+          "isRequired": false,
+          "default": "private"
+        },
+        {
+          "name": "SUBHARNESS_MAX_TASKS",
+          "description": "Tasks running at once; more are queued.",
+          "isRequired": false,
+          "default": "4"
+        },
+        {
+          "name": "SUBHARNESS_OPENCODE_BIN",
+          "description": "The opencode binary.",
+          "isRequired": false,
+          "default": "opencode"
+        }
       ]
     }
   ]

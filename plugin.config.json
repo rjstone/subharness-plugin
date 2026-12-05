@@ -1,7 +1,7 @@
 {
   "name": "subharness",
   "displayName": "subharness",
-  "version": "0.2.5",
+  "version": "0.3.0",
   "description": "Run subagents on any model opencode can reach, from Claude Code, Codex, Gemini CLI, Copilot, Cursor, Grok Build and other coding agents. A Node MCP server mirrors each harness's own subagent tools, so a task can go to a cheaper or different model while your agent stays the orchestrator.",
   "shortDescription": "Subagents on any model",
   "author": {
