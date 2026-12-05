@@ -1,6 +1,6 @@
 {
   "name": "subharness-mcp",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "MCP server that runs subagents on any model opencode can reach (the subharness plugin, bundled into one file).",
   "license": "MIT",
   "repository": {
