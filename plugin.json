@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "subharness",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "Run subagents on any model opencode can reach, from Claude Code, Codex, Gemini CLI, Copilot, Cursor, Grok Build and other coding agents. A Node MCP server mirrors each harness's own subagent tools, so a task can go to a cheaper or different model while your agent stays the orchestrator.",
   "author": {
     "name": "rjstone",
