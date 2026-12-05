@@ -529,6 +529,32 @@ test("an idle-timeout stop does not wait for an opencode that stopped answering"
   }
 });
 
+test("a stall nudge with a hung interrupt does not block the idle guard", async () => {
+  const t = await setup({ SUBHARNESS_IDLE_TIMEOUT: "1", SUBHARNESS_STALL_STEPS: "3" }, undefined, undefined, 300);
+  try {
+    const git = (...a: string[]) => execFileSync("git", ["-C", t.project, ...a], { stdio: "pipe" });
+    git("init", "-q");
+    writeFileSync(join(t.project, "a.txt"), "a\n");
+    git("add", ".");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
+    t.backend.stepEveryMs = 20;
+    t.backend.stepLimit = 3; // three steps without an edit: a stall nudge, then silence
+    t.backend.interruptHangs = true;
+    t.backend.lastReplyHangs = true;
+    const r = await t.call("agent", { prompt: "x", description: "nudge", subagent_type: "subharness-editor", isolation: "worktree", cwd: t.project, run_in_background: true });
+    const id = taskId(r.text)!;
+    const started = Date.now();
+    let w = await t.call("wait", { task_id: id });
+    for (let i = 0; i < 8 && !/status: stopped/.test(w.text); i++) w = await t.call("wait", { task_id: id });
+    assert.ok(Date.now() - started < 4500, `stopped within the idle limit plus the grace (${Date.now() - started} ms)`);
+    assert.match(w.text, /run guard: idle/);
+  } finally {
+    t.backend.releaseInterrupts();
+    t.backend.lastReplyHangs = false;
+    await t.close();
+  }
+});
+
 test("stop gives up waiting for a run that does not settle: the task is stopped and its slot freed exactly once", async () => {
   const t = await setup({ SUBHARNESS_MAX_TASKS: "1" }, undefined, undefined, 300);
   try {

@@ -158,7 +158,8 @@ export async function runTask(deps: RunDeps, rec: TaskRecord, text: string, sign
           sync();
           if (v.kind === "nudge" && pendingNudge === undefined) {
             pendingNudge = v.message;
-            await interrupt();
+            // Bounded: a hung opencode must not block the loop (the idle and hard guards run in it); the nudge goes out on the next idle event.
+            await bounded(interrupt(), grace);
           } else if (v.kind === "stop") {
             outcome = { status: "stopped", error: `stopped by the run guard: ${v.reason}` };
             // An interrupt abandoned after the grace may still reach opencode later (a paused server resuming); a send_message that resumed the same session by then could have its new turn aborted (TODO.md).

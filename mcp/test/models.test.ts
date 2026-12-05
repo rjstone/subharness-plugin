@@ -98,11 +98,17 @@ test("resolveModel: different models of one provider stay ambiguous, preferred o
   assert.ok("candidates" in resolveModel("foo 1", ms, ["openrouter"]));
 });
 
-test("resolveModel: size-like tags are different models; plain beats tagged; a lone tagged one resolves", () => {
-  const sizes = [m("ollama/llama3:8b", "Llama 3"), m("ollama/llama3:70b", "Llama 3"), m("other/llama3", "Llama 3")];
-  assert.ok("candidates" in resolveModel("llama3", sizes, ["ollama"]));
+test("resolveModel: a numeric-start tag (size, version) is part of the model name", () => {
+  const sizes = [m("a/llama3:8b", "Llama 3"), m("b/llama3:70b", "Llama 3")];
+  assert.ok("candidates" in resolveModel("llama3", sizes, ["a"]));
+  const qwen = [m("ollama/qwen3:8b", "Qwen 3"), m("ollama/qwen3:32b", "Qwen 3"), m("openrouter/qwen/qwen3", "Qwen 3")];
+  assert.ok("candidates" in resolveModel("qwen3", qwen, ["openrouter"]));
+  assert.deepEqual(resolveModel("qwen3 8b", qwen, ["openrouter"]), { id: "ollama/qwen3:8b" });
   const plain = [m("ollama/llama3:8b", "Llama 3"), m("ollama/llama3", "Llama 3"), m("other/llama3", "Llama 3")];
-  assert.deepEqual(resolveModel("llama3", plain, ["ollama"]), { id: "ollama/llama3" });
-  const one = [m("ollama/llama3:8b", "Llama 3"), m("other/llama3", "Llama 3")];
-  assert.deepEqual(resolveModel("llama3", one, ["ollama"]), { id: "ollama/llama3:8b" });
+  assert.ok("candidates" in resolveModel("llama3", plain, ["ollama"]));
+});
+
+test("resolveModel: different versions of one family stay ambiguous even with a preferred provider", () => {
+  const ms = [m("opencode-go/deepseek-v4.1-flash", "DeepSeek V4.1 Flash"), m("opencode-go/deepseek-v4-flash", "DeepSeek V4 Flash")];
+  assert.ok("candidates" in resolveModel("deepseek flash", ms, ["opencode-go"]));
 });

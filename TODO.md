@@ -6,29 +6,15 @@ git).
 
 ## Runtime test findings (v0.2.2, 2026-12-05)
 
-From a separate test session (Claude Code, opencode 2.4.5, cheap opencode-go models): 14 of 16
-planned tests passed.
+From a separate test session (Claude Code, opencode 2.4.5, cheap opencode-go models); the
+findings are fixed except:
 
-- [x] The reader could read `.git/config` (a remote URL can hold a token). Fixed: `.git/config`
-  and `.git/config.worktree` are secret locations for the reader's read and glob tools.
-- [x] `SUBHARNESS_PREFERRED_PROVIDERS` does not settle a loose name whose matches differ only by
-  a `:tag` suffix: with `opencode-go` preferred, `"glm 5.3 flash"` is still ambiguous because
-  OpenRouter also lists `glm-5.3-flash:tee`. Fixed (design:
-  `docs/superpowers/specs/2026-12-05-model-suffix-tiebreak-design.md` on `maintenance`).
-- [x] Idle-stop bug: with `SUBHARNESS_IDLE_TIMEOUT=20` and the opencode server paused
-  (`kill -STOP`), the task stayed `running` until +120-150 s, then `stopped by the run guard:
-  idle`: the guard stop awaited `interrupt()` and the final `lastReply()`, each up to
-  `SUBHARNESS_HTTP_TIMEOUT_MS` (60 s) on a hung server. Fixed: the outcome is set first and both
-  calls wait at most the grace period (`guardGraceMs`, 5 s or `stopGraceMs` if smaller).
-- [x] Closed, not reproduced: in one editor run a legitimate write (`ok.txt`) was refused right
-  after correctly refused writes; not seen again in 8 runs. Likely the model claiming a refusal
-  without trying the write.
-- [x] The real 45 s foreground limit: passed (`SUBHARNESS_IDLE_TIMEOUT` is now tested too).
 - [ ] Low priority: a guard stop abandons its `interrupt` after the grace period, but the call may
   still reach a paused opencode that resumes within the HTTP timeout; if `send_message` resumed
   the same session meanwhile, that stale interrupt could abort the new turn.
 - [ ] Not yet tested: a restart of the real harness, two real Claude Code windows, runtime runs
-  in other harnesses.
+  in other harnesses, whether the reader's grep tool can see `.git/config` (ripgrep skips hidden
+  folders by default; check live).
 
 ## subharness
 

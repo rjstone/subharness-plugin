@@ -38171,7 +38171,7 @@ async function runTask(deps, rec, text3, signal) {
           sync();
           if (v.kind === "nudge" && pendingNudge === void 0) {
             pendingNudge = v.message;
-            await interrupt();
+            await bounded(interrupt(), grace);
           } else if (v.kind === "stop") {
             outcome = { status: "stopped", error: `stopped by the run guard: ${v.reason}` };
             await bounded(interrupt(), grace);
@@ -38315,7 +38315,7 @@ function modelTokens(s) {
 }
 var modelPart = (m) => m.id.slice(m.id.indexOf("/") + 1);
 var modelKey = (m) => modelPart(m).split("/").pop().toLowerCase();
-var TAG_RE = /:[^:/]*$/;
+var TAG_RE = /:[^0-9:/][^:/]*$/;
 var hasTag = (m) => TAG_RE.test(modelKey(m));
 var sameModelKey = (m) => modelTokens(modelKey(m).replace(TAG_RE, "")).join(" ");
 var baseId = (m) => m.id.toLowerCase().replace(TAG_RE, "");

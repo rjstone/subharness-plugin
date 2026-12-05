@@ -14,6 +14,8 @@ export class FakeBackend implements Backend {
   permissionsError?: Error;
   /** When set, a turn emits a step this often and never finishes on its own (until interrupted). */
   stepEveryMs?: number;
+  /** With stepEveryMs: stop emitting after this many steps (the turn then goes silent). */
+  stepLimit?: number;
   prompts: { id: string; text: string; agent: string; model?: string }[] = [];
   /** Session rule replacements, in order, with how many prompts had been sent before each. */
   permissionUpdates: { id: string; permissions: PermissionRule[]; promptsBefore: number }[] = [];
@@ -56,7 +58,12 @@ export class FakeBackend implements Backend {
     await this.start();
     this.prompts.push({ id, ...o });
     if (this.stepEveryMs !== undefined) {
-      const iv = setInterval(() => this.#emit(id, { type: "step" }), this.stepEveryMs);
+      let n = 0;
+      const iv = setInterval(() => {
+        if (this.stepLimit !== undefined && n >= this.stepLimit) return;
+        n++;
+        this.#emit(id, { type: "step" });
+      }, this.stepEveryMs);
       this.#intervals.set(id, iv);
       return;
     }
