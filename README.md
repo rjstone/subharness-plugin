@@ -91,24 +91,44 @@ and so is any unknown parameter: nothing is dropped silently.
 
 ### Cline and Amp (manual MCP setup)
 
-Cline and Amp have no plugin form for subharness yet, so add its MCP server by hand. Clone this
-repo (`git clone https://github.com/rjstone/subharness-plugin`) and use the full path to its
-`mcp/dist/server.js`. The skill is not installed this way; the tools' own descriptions still
-explain how to use them.
+Cline and Amp have no plugin form for subharness yet, so add its MCP server by hand. The server
+is published on npm as `subharness-mcp`, so the command is `npx -y subharness-mcp` (Node 22.18 or
+later). `npx -y subharness-mcp@<version>` pins a version; without a pin npx runs the latest. The
+skill is not installed this way; the tools' own descriptions still explain how to use them.
 
-- **Cline CLI:** `cline mcp add subharness --yes -- node <repo>/mcp/dist/server.js`. Cline gives
+```json
+{
+  "mcpServers": {
+    "subharness": {
+      "command": "npx",
+      "args": ["-y", "subharness-mcp"]
+    }
+  }
+}
+```
+
+Provider keys and the other settings (`SUBHARNESS_STATE_DIR`, `SUBHARNESS_CLIENT_TYPE`, ...) go in
+the server's `env` in that entry (see "Keys" and the settings table below).
+
+- **Cline CLI:** `cline mcp add subharness --yes -- npx -y subharness-mcp`. Cline gives
   an MCP call 60 seconds by default, so set `"timeout": 600` on the `subharness` entry in
   `~/.cline/data/settings/cline_mcp_settings.json`. Cline's own subagents get no MCP tools, so
   only the main agent can use subharness.
-- **Amp:** `amp mcp add subharness -- node <repo>/mcp/dist/server.js` (needs an Amp account).
+- **Amp:** `amp mcp add subharness -- npx -y subharness-mcp` (needs an Amp account).
   Amp offers MCP tools through its tool search rather than as separate tools.
+
+Alternative without npm: clone this repo (`git clone https://github.com/rjstone/subharness-plugin`)
+and run `node <repo>/mcp/dist/server.js` instead, with the full path (for example
+`cline mcp add subharness --yes -- node <repo>/mcp/dist/server.js`).
 
 Each server keeps its tasks in `$XDG_STATE_HOME/subharness` (else `~/.local/state/subharness`);
 set `SUBHARNESS_STATE_DIR` in the server's environment to change that.
 
-The server is also published on npm as `subharness-mcp`: `npx -y subharness-mcp` starts it for any
-MCP client, without the plugin. Publishing is staged: after the first staged publish npm serves a
-public `0.0.0-stage` placeholder until the maintainer approves the real version.
+The npm package (`subharness-mcp`, live since `0.2.4`; `latest` is `0.2.5`) is the same server the
+plugin bundles, and `npx -y subharness-mcp` starts it for any MCP client, with or without the
+plugin. Releases are published staged, with provenance, after the maintainer's approval on npmjs.com.
+The plugin itself keeps running its bundled copy. The server is also listed in the
+[MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.rjstone/subharness` (after the next release).
 
 ## Requirements
 
