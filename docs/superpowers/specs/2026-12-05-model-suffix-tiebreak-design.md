@@ -28,13 +28,23 @@ Picked (the user, 2026-12-05): A with B's word comparison. C was rejected becaus
 
 ## Design
 
-- `sameModelKey(m)`: the last segment of the model part of the id, with a trailing `:tag`
-  removed, as its `modelTokens` joined by a space.
-- The "all one model" check uses `sameModelKey` instead of `modelKey`.
-- Preferred provider: among that provider's matches, take the one without a `:tag`, else the
-  first. The maker rule does the same when one maker has several matches.
+As built after review (2026-12-05; the first version below the line was refined by two reviews):
+
+- A **variant tag** is a trailing `:tag` on the last id segment that does not start with a digit
+  (`:free`, `:tee`). A tag starting with a digit (`:8b`, `:70b`, `:0`) names a different size or
+  version and is part of the model name.
+- `sameModelKey(m)`: the last id segment without its variant tag, as its `modelTokens` joined by
+  a space. The "all one model" check uses it instead of `modelKey`.
+- `baseId(m)`: the whole id without its variant tag. Within one provider (the first preferred
+  provider that has matches, or the maker), the matches resolve only when they share one
+  `baseId`: the plain id wins, a lone tagged id wins, anything else returns the candidates (it
+  does not fall through to the next preferred provider).
 - Asking for a variant still works: `"glm 5.3 flash tee"` or `"... free"` match only ids with
   that word, and an exact id always wins.
+
+First version (superseded): "among that provider's matches, take the one without a `:tag`, else
+the first". Reviews showed it could pick one of several different models (two vendor paths in one
+provider; `llama3:8b` vs `:70b`), against the anti-goal.
 
 ## Left to the builder
 
