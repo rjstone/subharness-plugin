@@ -24,18 +24,24 @@ generated from the harness's docs, not yet installed; **manual** = add the MCP s
 
 | Harness | Status | Install |
 |---|---|---|
-| Claude Code | tested | `/plugin marketplace add rjstone/subharness-plugin`, then `/plugin install subharness@subharness` |
+| Claude Code | tested | `/plugin marketplace add rjstone/plugin-marketplace`, then `/plugin install subharness@rjstone` |
 | Gemini CLI | install tested | `gemini extensions install https://github.com/rjstone/subharness-plugin` (non-interactive installs need `GEMINI_CLI_TRUST_WORKSPACE=true` and `--consent`) |
 | Antigravity | install tested | `agy plugin install https://github.com/rjstone/subharness-plugin` |
-| Codex | install tested | `codex plugin marketplace add rjstone/subharness-plugin`, then `codex plugin add subharness@subharness` |
-| Copilot CLI | install and tool listing tested (own-provider mode) | `copilot plugin marketplace add rjstone/subharness-plugin`, then `copilot plugin install subharness@subharness` |
+| Codex | install tested | `codex plugin marketplace add rjstone/plugin-marketplace`, then `codex plugin add subharness@rjstone` (or pick it in `/plugins`) |
+| Copilot CLI | install and tool listing tested (own-provider mode) | `copilot plugin marketplace add rjstone/plugin-marketplace`, then `copilot plugin install subharness@rjstone` |
 | Kiro | install tested | tested: `kiro-cli powers install <path to a clone>`; from Kiro's docs (untested): Powers panel > Add Custom Power > `https://github.com/rjstone/subharness-plugin` |
 | Grok Build Terminal UI | install and MCP tested (no-login headless run) | `grok plugin install https://github.com/rjstone/subharness-plugin --trust` (installs a copy). For development, link a clone instead: `ln -s <clone> ~/.grok/plugins/subharness` (or `.grok/plugins/` in a project); a link there is loaded live |
 | Cursor / Grok Build Agents Window | MCP starts (no login, headless) | copy a clone to `~/.cursor/plugins/local/subharness` (a real folder: a symlink to a clone elsewhere is skipped), then reload the window |
-| Augment Auggie | installed in Phase A; runtime untested | `auggie plugin marketplace add rjstone/subharness-plugin`, then enable it with `"enabledPlugins": {"subharness@subharness": true}` in Auggie's `settings.json` (the skill loaded; the MCP server did not start in a headless run without a model session) |
+| Augment Auggie | installed in Phase A; runtime untested | `auggie plugin marketplace add rjstone/plugin-marketplace`, then enable it with `"enabledPlugins": {"subharness@rjstone": true}` in Auggie's `settings.json` (the skill loaded; the MCP server did not start in a headless run without a model session) |
 | Devin | untested | `devin plugins install rjstone/subharness-plugin` |
-| VS Code | untested | setting `chat.plugins.marketplaces`: `["rjstone/subharness-plugin"]` |
+| VS Code | untested | setting `chat.plugins.marketplaces`: `["rjstone/plugin-marketplace"]` |
 | Cline, Amp | manual | see "Cline and Amp" below |
+
+The marketplace lines use [rjstone/plugin-marketplace](https://github.com/rjstone/plugin-marketplace) (marketplace name `rjstone`), which
+installs the latest release and also lists the author's other plugins. This repo also carries its
+own one-plugin marketplace manifest (`.claude-plugin/marketplace.json`, marketplace `subharness`):
+add `rjstone/subharness-plugin` as the marketplace and install `subharness@subharness` to follow
+`main` instead.
 
 The plugin adds the MCP server `subharness` and the skill `subharness`, which tells the model when
 and how to use the tools. In Claude Code the tools appear as
@@ -257,6 +263,58 @@ Set these in the MCP server's environment (for Claude Code, the shell you start 
 
 When an MCP server exits, its running tasks are marked `interrupted` when the next server starts;
 `send_message` resumes one.
+
+## Setup script
+
+To prepare a machine or a cloud container before the primary harness starts (a setup script, a
+dotfiles step, a CI job), configure subharness with shell commands; nothing needs the harness to
+be running. subharness reads two things: its environment, which it inherits from the harness, and
+the global opencode config, which its private opencode server reads (`$XDG_CONFIG_HOME/opencode/`,
+by default `~/.config/opencode/`; project config is ignored, see "Server modes").
+
+```sh
+# 1. opencode v2 on the PATH (or point SUBHARNESS_OPENCODE_BIN at it)
+npm install -g @opencode/cli
+
+# 2. Providers opencode doesn't ship, plus any per-provider settings. Providers it already knows
+#    (see `opencode models`) need no entry unless you change something, such as a header.
+mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
+cat > "${XDG_CONFIG_HOME:-$HOME/.config}/opencode/opencode.json" <<'EOF'
+{
+  "$schema": "https://opencode.ai/config.json",
+  "providers": {
+    "myprov": {
+      "name": "My provider",
+      "package": "aisdk:@ai-sdk/openai-compatible",
+      "env": ["MYPROV_API_KEY"],
+      "settings": { "baseURL": "https://api.example.com/v1" },
+      "models": { "some-model": {} }
+    },
+    "openrouter": { "headers": { "X-Extra-Header": "value" } }
+  }
+}
+EOF
+
+# 3. Settings, exported in the shell that starts the harness (or a profile file it reads)
+export SUBHARNESS_MODEL=myprov/some-model
+export SUBHARNESS_PREFERRED_PROVIDERS=myprov,opencode
+export SUBHARNESS_MAX_TASKS=2
+
+# 4. Check what opencode sees (a private server, like subharness uses)
+opencode models --standalone | grep '^myprov/'
+```
+
+- Keys: the private server gets variables ending in `_API_KEY`, `_API_TOKEN` and the other
+  provider names listed under "Keys"; anything else needs `SUBHARNESS_PASS_ENV`. Keep keys out of
+  the script and the config file: set them in your secret store or the environment's settings,
+  and refer to them with `env` (as above) or `"apiKey": "{env:MY_KEY}"`.
+- Hosted environments with a setup script (cloud agent sessions): the script usually runs as
+  root before the session, so `~` is root's home. Put variables in the environment's own
+  settings rather than `export` lines, which end with the script. If an egress proxy adds
+  provider credentials for you, set each key variable to a placeholder so opencode offers the
+  provider, and allow the provider's API host in the network settings.
+- Model ids in settings are `provider/model` as `opencode models` prints them (a provider's own
+  id may contain a `/` too, as in `cline-pass/cline-pass/kimi-k3`).
 
 ## Credits
 
