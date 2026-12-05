@@ -1,7 +1,21 @@
 {
   "name": "subharness-mcp",
   "version": "0.2.5",
-  "description": "MCP server that runs subagents on any model opencode can reach (the subharness plugin, bundled into one file).",
+  "description": "MCP server that runs subagents on any model opencode can reach, from Claude Code, Codex, Gemini CLI, Copilot, Cursor and other coding agents. One bundled file.",
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "subagents",
+    "opencode",
+    "claude-code",
+    "codex",
+    "gemini-cli",
+    "copilot",
+    "cursor",
+    "ai-agents",
+    "llm"
+  ],
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -9,9 +23,21 @@
     "directory": "mcp"
   },
   "homepage": "https://github.com/rjstone/subharness-plugin#readme",
+  "bugs": {
+    "url": "https://github.com/rjstone/subharness-plugin/issues"
+  },
+  "author": {
+    "name": "rjstone",
+    "url": "https://github.com/rjstone"
+  },
+  "mcpName": "io.github.rjstone/subharness",
   "type": "module",
   "engines": {
     "node": ">=22.18"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   },
   "bin": {
     "subharness-mcp": "dist/server.js"
