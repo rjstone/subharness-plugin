@@ -1,5 +1,11 @@
 # subharness
 
+[![version](https://raw.githubusercontent.com/rjstone/subharness-plugin/badges/version.svg)](https://github.com/rjstone/subharness-plugin/releases)
+[![skills](https://raw.githubusercontent.com/rjstone/subharness-plugin/badges/skills.svg)](https://github.com/rjstone/subharness-plugin/tree/main/skills)
+[![check](https://raw.githubusercontent.com/rjstone/subharness-plugin/badges/check.svg)](https://github.com/rjstone/subharness-plugin/actions/workflows/check.yml)
+![tests](https://raw.githubusercontent.com/rjstone/subharness-plugin/badges/tests.svg)
+![license](https://raw.githubusercontent.com/rjstone/subharness-plugin/badges/license.svg)
+
 Run subagents on any model opencode can reach, from Claude Code, Codex, Gemini CLI, Copilot,
 Cursor, Grok Build and other coding agents. subharness is a plugin whose Node MCP server mirrors
 each harness's own subagent tools, so a task can go to a cheaper or different model while your
