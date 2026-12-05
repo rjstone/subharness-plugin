@@ -39584,7 +39584,7 @@ function registerTools(server2, deps, shape = "generic") {
 
 // src/server.ts
 function serverVersion() {
-  if (true) return "0.2.2";
+  if (true) return "0.2.3";
   const url2 = new URL("../../plugin.config.json", import.meta.url);
   return JSON.parse(readFileSync4(url2, "utf8")).version;
 }
