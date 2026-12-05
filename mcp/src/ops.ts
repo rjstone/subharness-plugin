@@ -15,7 +15,7 @@ import { resolveModel } from "./models.ts";
 import { BackendUnavailable } from "./opencode.ts";
 import { broadDirProblem, resolveProjectDir } from "./project.ts";
 import type { TaskRecord, TaskRegistry } from "./registry.ts";
-import { checkInterruptedWorktrees, runTask } from "./runner.ts";
+import { bounded, checkInterruptedWorktrees, runTask } from "./runner.ts";
 import { createWorktree, isGitWorkTree, outwardSymlinks, projectOutwardSymlinks, removeWorktree } from "./worktree.ts";
 import type { Worktree } from "./worktree.ts";
 
@@ -173,6 +173,8 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
   const running = new Map<string, Run>();
   // Ids a send_message is preparing (awaiting the backend) before its run is registered in `running`.
   const reserved = new Set<string>();
+  // Interrupts a guard stop abandoned (the server did not answer in time), by task id; see RunDeps.
+  const pendingInterrupts = new Map<string, Promise<void>>();
 
   const startRun = (rec: TaskRecord, prompt: string) => {
     const ac = new AbortController();
@@ -184,7 +186,7 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
       // A run stopped while queued leaves the record alone: a later send_message may own it by then.
       .run((release) => {
         run.release = release;
-        return ac.signal.aborted ? Promise.resolve(rec) : runTask({ cfg, backend, registry: writer, guardGraceMs: Math.min(stopGraceMs, 5000) }, rec, prompt, ac.signal);
+        return ac.signal.aborted ? Promise.resolve(rec) : runTask({ cfg, backend, registry: writer, guardGraceMs: Math.min(stopGraceMs, 5000), pendingInterrupts }, rec, prompt, ac.signal);
       })
       .catch((e) => {
         if (run.detached) return rec;
@@ -435,6 +437,9 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
           rec.editorShell = cfg.editorShell;
         }
         delete rec.result;
+        // A stale interrupt reaching the new turn would end it empty: let an abandoned one settle first (bounded).
+        const stale = pendingInterrupts.get(id);
+        if (stale) await bounded(stale, cfg.httpTimeoutMs);
         warning = rec.worktree ? undefined : await symlinkWarning(rec.cwd);
         promise = startRun(rec, args.message);
       } finally {

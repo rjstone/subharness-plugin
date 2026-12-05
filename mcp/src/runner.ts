@@ -16,10 +16,15 @@ export interface RunDeps {
   tickMs?: number;
   /** The longest a guard stop waits for opencode to answer the interrupt, and then the reply read (default 5000 ms). */
   guardGraceMs?: number;
+  /**
+   * Interrupts a guard stop gave up on, by task id. runTask adds one when the server did not answer in time and
+   * removes it once it settles; send_message awaits it (bounded) before sending a new turn to that task.
+   */
+  pendingInterrupts?: Map<string, Promise<void>>;
 }
 
 /** Resolves with `p`'s value, or undefined once `ms` pass or `p` fails; the timer is always cleared. */
-async function bounded<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
+export async function bounded<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
   let timer: NodeJS.Timeout | undefined;
   try {
     return await Promise.race([
@@ -32,6 +37,7 @@ async function bounded<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
 }
 
 const SAVE_EVERY_MS = 1000;
+export const EMPTY_TURN = "the turn ended without an answer; it may have been interrupted";
 export const DOT_GIT_MODIFIED = "worktree .git was modified by the subagent; restored";
 
 /**
@@ -113,6 +119,29 @@ export async function runTask(deps: RunDeps, rec: TaskRecord, text: string, sign
     else signal.addEventListener("abort", () => resolve("abort"), { once: true });
   });
   const interrupt = () => backend.interrupt(rec.id).catch(() => {});
+  // An interrupt the server did not answer within the grace: remembered for send_message (see RunDeps).
+  const pending = deps.pendingInterrupts;
+  let interruptTimedOut = false;
+  let guardDeadline = 0;
+  const boundedInterrupt = async () => {
+    const p = interrupt();
+    guardDeadline = Date.now() + grace;
+    let timer: NodeJS.Timeout | undefined;
+    const answered = await Promise.race([
+      p.then(() => true),
+      new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), grace); }),
+    ]);
+    clearTimeout(timer);
+    if (!answered) {
+      interruptTimedOut = true;
+      if (pending) {
+        pending.set(rec.id, p);
+        void p.then(() => { if (pending.get(rec.id) === p) pending.delete(rec.id); });
+      }
+    }
+  };
+  let guardStopped = false;
+  let output = false; // any text, step, edit or compaction event in this run
   let outcome: { status: TaskRecord["status"]; error?: string } | undefined;
   let providerError: string | undefined;
   let pendingNudge: string | undefined;
@@ -151,19 +180,26 @@ export async function runTask(deps: RunDeps, rec: TaskRecord, text: string, sign
             sync();
             registry.upsert(rec);
           } else {
-            outcome = providerError === undefined ? { status: "completed" } : { status: "failed", error: providerError };
+            outcome = providerError !== undefined ? { status: "failed", error: providerError }
+              : output ? { status: "completed" }
+              : { status: "failed", error: EMPTY_TURN };
           }
         } else {
+          output = true;
           const v = monitor.observe(ev, now());
           sync();
           if (v.kind === "nudge" && pendingNudge === undefined) {
             pendingNudge = v.message;
             // Bounded: a hung opencode must not block the loop (the idle and hard guards run in it); the nudge goes out on the next idle event.
-            await bounded(interrupt(), grace);
+            // An interrupt abandoned here may still land later, on the nudge turn or on a send_message turn; send_message waits for it (pendingInterrupts).
+            await boundedInterrupt();
           } else if (v.kind === "stop") {
             outcome = { status: "stopped", error: `stopped by the run guard: ${v.reason}` };
-            // An interrupt abandoned after the grace may still reach opencode later (a paused server resuming); a send_message that resumed the same session by then could have its new turn aborted (TODO.md).
-            await bounded(interrupt(), grace);
+            guardStopped = true;
+            // An interrupt abandoned after the grace may still reach opencode later (a paused server resuming) and
+            // abort a turn started after it: the nudge turn, or a send_message turn. send_message therefore awaits
+            // an abandoned interrupt (pendingInterrupts) before it sends, and an empty turn fails (EMPTY_TURN).
+            await boundedInterrupt();
           }
           saveSoon();
         }
@@ -172,8 +208,9 @@ export async function runTask(deps: RunDeps, rec: TaskRecord, text: string, sign
         const t = monitor.checkTime(now());
         if (t.kind === "stop") {
           outcome = { status: "stopped", error: `stopped by the run guard: ${t.reason}` };
+          guardStopped = true;
           // Late-interrupt caveat as above.
-          await bounded(interrupt(), grace);
+          await boundedInterrupt();
         }
       }
     }
@@ -188,7 +225,10 @@ export async function runTask(deps: RunDeps, rec: TaskRecord, text: string, sign
   let report = "";
   try {
     if (outcome.status === "completed") report = await backend.lastReply(rec.id);
-    else {
+    else if (guardStopped) {
+      // One grace for the whole guard stop: no read when the server did not answer the interrupt, else only the time left.
+      if (!interruptTimedOut) report = (await bounded(backend.lastReply(rec.id), Math.max(0, guardDeadline - Date.now()))) ?? "";
+    } else {
       // A stopped or failed run may sit on an opencode that no longer answers: do not wait for its reply.
       // On purpose, a slow reply read after a caller stop (capped at guardGraceMs) may give an empty partial report.
       const read = backend.lastReply(rec.id);

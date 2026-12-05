@@ -519,12 +519,91 @@ test("an idle-timeout stop does not wait for an opencode that stopped answering"
     const started = Date.now();
     let w = await t.call("wait", { task_id: id });
     for (let i = 0; i < 8 && !/status: stopped/.test(w.text); i++) w = await t.call("wait", { task_id: id });
-    assert.ok(Date.now() - started < 4500, `stopped within the idle limit plus the grace (${Date.now() - started} ms)`);
+    assert.ok(Date.now() - started < 3200, `stopped within the idle limit plus one grace (${Date.now() - started} ms)`);
     assert.match(w.text, /status: stopped/);
     assert.match(w.text, /run guard: idle/);
   } finally {
     t.backend.releaseInterrupts();
     t.backend.lastReplyHangs = false;
+    await t.close();
+  }
+});
+
+test("a guard stop with a hung interrupt ends within one grace, not two", async () => {
+  const t = await setup({ SUBHARNESS_IDLE_TIMEOUT: "1" }, undefined, undefined, 2000);
+  try {
+    t.backend.delayMs = 60_000;
+    t.backend.interruptHangs = true;
+    t.backend.lastReplyHangs = true;
+    const r = await t.call("agent", { prompt: "x", description: "idle", run_in_background: true });
+    const id = taskId(r.text)!;
+    const started = Date.now();
+    let w = await t.call("wait", { task_id: id });
+    for (let i = 0; i < 8 && !/status: stopped/.test(w.text); i++) w = await t.call("wait", { task_id: id });
+    // idle verdict by about 2 s (tick granularity) + one 2 s grace; two graces would be 5 s or more
+    assert.ok(Date.now() - started < 4600, `one grace after the verdict (${Date.now() - started} ms)`);
+    assert.match(w.text, /run guard: idle/);
+  } finally {
+    t.backend.releaseInterrupts();
+    t.backend.lastReplyHangs = false;
+    await t.close();
+  }
+});
+
+test("send_message waits for an interrupt a guard stop abandoned before it sends the new turn", async () => {
+  const t = await setup({ SUBHARNESS_IDLE_TIMEOUT: "1" }, undefined, undefined, 300);
+  try {
+    t.backend.delayMs = 60_000;
+    t.backend.interruptHangs = true;
+    const r = await t.call("agent", { prompt: "x", description: "idle", run_in_background: true });
+    const id = taskId(r.text)!;
+    let w = await t.call("wait", { task_id: id });
+    for (let i = 0; i < 8 && !/status: stopped/.test(w.text); i++) w = await t.call("wait", { task_id: id });
+    assert.match(w.text, /run guard: idle/);
+    t.backend.delayMs = 0;
+    const sent = t.call("send_message", { task_id: id, message: "again" });
+    await sleep(300);
+    assert.equal(t.backend.prompts.length, 1, "the new prompt must wait for the abandoned interrupt");
+    t.backend.interruptHangs = false;
+    t.backend.releaseInterrupts();
+    const done = await sent;
+    assert.equal(t.backend.prompts.length, 2);
+    assert.match(done.text, /status: completed/);
+  } finally {
+    t.backend.releaseInterrupts();
+    await t.close();
+  }
+});
+
+test("send_message stops waiting for an abandoned interrupt after the HTTP timeout", async () => {
+  const t = await setup({ SUBHARNESS_IDLE_TIMEOUT: "1", SUBHARNESS_HTTP_TIMEOUT_MS: "400" }, undefined, undefined, 300);
+  try {
+    t.backend.delayMs = 60_000;
+    t.backend.interruptHangs = true;
+    const r = await t.call("agent", { prompt: "x", description: "idle", run_in_background: true });
+    const id = taskId(r.text)!;
+    let w = await t.call("wait", { task_id: id });
+    for (let i = 0; i < 8 && !/status: stopped/.test(w.text); i++) w = await t.call("wait", { task_id: id });
+    t.backend.delayMs = 0;
+    const sent = t.call("send_message", { task_id: id, message: "again", run_in_background: true });
+    await sleep(100);
+    assert.equal(t.backend.prompts.length, 1);
+    await sent;
+    assert.equal(t.backend.prompts.length, 2, "sent after the bound although the interrupt never settled");
+  } finally {
+    t.backend.releaseInterrupts();
+    await t.close();
+  }
+});
+
+test("a turn that ends idle with no text and no steps fails instead of completing", async () => {
+  const t = await setup();
+  try {
+    t.backend.steps = 0;
+    const r = await t.call("agent", { prompt: "x", description: "empty" });
+    assert.match(r.text, /status: failed/);
+    assert.match(r.text, /the turn ended without an answer; it may have been interrupted/);
+  } finally {
     await t.close();
   }
 });
@@ -546,7 +625,7 @@ test("a stall nudge with a hung interrupt does not block the idle guard", async 
     const started = Date.now();
     let w = await t.call("wait", { task_id: id });
     for (let i = 0; i < 8 && !/status: stopped/.test(w.text); i++) w = await t.call("wait", { task_id: id });
-    assert.ok(Date.now() - started < 4500, `stopped within the idle limit plus the grace (${Date.now() - started} ms)`);
+    assert.ok(Date.now() - started < 3200, `stopped within the idle limit plus one grace (${Date.now() - started} ms)`);
     assert.match(w.text, /run guard: idle/);
   } finally {
     t.backend.releaseInterrupts();
