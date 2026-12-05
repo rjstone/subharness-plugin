@@ -23,13 +23,20 @@ in `TODO.md`.
 
 ## The maintenance branch
 
-"Use this template" copies only the default branch, so what a new plugin should not inherit
-lives on the branch `maintenance`: the template family's specs and plans (`docs/superpowers/`),
-the drift script, its test and the list of files a plugin keeps identical to this branch
-(`scripts/template-files.txt`). Its `README.md` says how to change them. This branch's `check`
-fails if that list names a path that is no longer here, so take a path off the list (on
-`maintenance`) before deleting or renaming it here, and add a new shared file here before
-listing it there.
+Project files a plugin install does not need live on this repo's orphan branch `maintenance`,
+not on `main`: research and spikes (`docs/research/`), acceptance notes (`docs/acceptance/`)
+and the superpowers specs and plans (`docs/superpowers/`), at the same paths. Marketplaces and
+installers (the claude.ai marketplace sync among them) shallow-clone the tagged branch, so
+anything on `main` ships with every install (the user, 2026-12-05).
+
+- Check it out beside your clone: `git fetch origin maintenance && git worktree add
+  ../subharness-maintenance maintenance`. Its `README.md` says what is there.
+- Commit specs, plans and research there; code goes to `main` through a branch and a PR. A spec
+  or plan written on a feature branch moves to `maintenance` before that branch merges.
+- Refer to those files as "`docs/...` on the `maintenance` branch".
+- This is a trial in this repo only: the template (whose own `maintenance` branch holds the drift
+  script and the shared-file list, see "Staying in step with the template") is unchanged until
+  the idea has settled (the user, 2026-12-05).
 
 <!-- template-reference: everything below is copied from rjstone/harness-plugin-template; change it there, then apply it (see "Staying in step with the template") -->
 ## Making a plugin from the template

@@ -1,9 +1,0 @@
-same       system=INJECTED model={"id":"m1","providerID":"mock","variant":"deep"} steps=3 mode=subagent
-user-only  system=USER-ONLY model=undefined steps=undefined mode=subagent
-proj-only  system=PROJ-ONLY model=undefined steps=undefined mode=subagent
-inj-only   system=INJ-ONLY model=undefined steps=undefined mode=subagent
-same.permissions: [{"action":"*","resource":"*","effect":"allow"},{"action":"read","resource":"*.env","effect":"ask"},{"action":"read","resource":"*.env.*","effect":"ask"},{"action":"read","resource":"*.env.example","effect":"allow"},{"action":"shell","resource":"*","effect":"deny"},{"action":"shell","resource":"git status*","effect":"allow"},{"action":"*","resource":"*","effect":"deny"},{"action":"browser","resource":"*","effect":"deny"},{"action":"skill","resource":"browser","effect":"deny"}]
-session agent/model: same {"id":"m1","providerID":"mock","variant":"default"}
-model request system prompt contains INJECTED: true | PROJECT: false | USER: false
-session without model -> session.model: undefined
-  request used model: undefined reasoning_effort: undefined

@@ -14,7 +14,7 @@ planned tests passed.
 - [x] `SUBHARNESS_PREFERRED_PROVIDERS` does not settle a loose name whose matches differ only by
   a `:tag` suffix: with `opencode-go` preferred, `"glm 5.3 flash"` is still ambiguous because
   OpenRouter also lists `glm-5.3-flash:tee`. Fixed (design:
-  `docs/superpowers/specs/2026-12-05-model-suffix-tiebreak-design.md`).
+  `docs/superpowers/specs/2026-12-05-model-suffix-tiebreak-design.md` on `maintenance`).
 - [x] Idle-stop bug: with `SUBHARNESS_IDLE_TIMEOUT=20` and the opencode server paused
   (`kill -STOP`), the task stayed `running` until +120-150 s, then `stopped by the run guard:
   idle`: the guard stop awaited `interrupt()` and the final `lastReply()`, each up to
@@ -40,7 +40,7 @@ planned tests passed.
 - [ ] **Confirm `clientInfo` for Cursor, Antigravity, Kiro, Devin and Amp (Grok Build is done: `grok-shell-` prefix, verified live) with a
   logged-in probe**, and add exact names to the detection list (`mcp/src/client.ts`). Native
   shapes and install outputs are done for Gemini CLI, Antigravity, Cursor, Codex, Copilot CLI,
-  VS Code and Kiro (the maintainer, 2026-12-04; `docs/superpowers/specs/2026-12-04-native-tool-shapes-design.md`).
+  VS Code and Kiro (the maintainer, 2026-12-04; `docs/superpowers/specs/2026-12-04-native-tool-shapes-design.md` on `maintenance`).
   Until then Cursor and Devin (which read the shared `.mcp.json`) get the `generic` shape unless
   the user sets `SUBHARNESS_CLIENT_TYPE`. `hermes-mcp-client` maps to augment; Nous Hermes Agent
   may send the same name. Check when Hermes is enabled.
@@ -93,7 +93,7 @@ planned tests passed.
 
 ## Deferred minors from the v0.1 reviews (for v0.1.x)
 
-Details and reasons are in `docs/superpowers/plans/2026-12-03-subharness-v0.1-ledger.md`.
+Details and reasons are in `docs/superpowers/plans/2026-12-03-subharness-v0.1-ledger.md` on the `maintenance` branch.
 
 - [ ] After a reboot, a reused process id can make a dead window's task look owned and running.
 - [ ] Stale-lock removal is check-then-delete: two servers can race on a stale registry lock.
