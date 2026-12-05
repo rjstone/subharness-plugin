@@ -129,7 +129,6 @@ the plugin uses it; **doc** = described here only, not in the template.
 ├── amp/                          doc   Amp plugin module (<name>/index.ts)
 ├── scripts/                      core  the generator (build.ts, generate.ts, types.ts, frontmatter.ts),
 │                                       ci.sh (the repo's own checks), release.sh (makes a release's changes)
-│                                       release-extra.sh (this plugin: npm ci + rebuild mcp/dist/server.js)
 │                                       release-extra.sh (opt, the plugin's own: more release steps)
 ├── .tests/                       core  build.test.ts (generator tests; node:test, throwaway
 │                                       folders, no network). A dot folder because `claude plugin
