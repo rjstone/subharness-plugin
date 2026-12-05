@@ -1,0 +1,57 @@
+# Starts npm-publish.yml after a release. The release workflow tags with GITHUB_TOKEN, whose events
+# start no other workflow (except workflow_dispatch), so this one watches it finish and dispatches
+# the publish on the release tag. No secrets and no id-token here. Not template-shared; see
+# AGENTS.md "npm package". Actions are pinned by SHA, as in the shared CI.
+name: npm-relay
+on:
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+permissions:
+  actions: write
+  contents: read
+jobs:
+  relay:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == github.event.repository.default_branch &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      contains(fromJSON('["push", "workflow_dispatch"]'), github.event.workflow_run.event)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Dispatch npm-publish on the release tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          # The vX.Y.Z tags on a commit. ls-remote lists an annotated tag's commit on its peeled
+          # "^{}" line, a lightweight tag's on its own. With several such tags on one commit the
+          # first is used; npm-publish's version check fails safely on a mismatch.
+          release_tag() {
+            git ls-remote --tags "https://github.com/$REPO" 'refs/tags/v*' |
+              awk -v sha="$1" '$1 == sha { sub("refs/tags/", "", $2); sub(/\^\{\}$/, "", $2); print $2 }' |
+              { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | head -n 1
+          }
+          tag=$(release_tag "$HEAD_SHA")
+          if [ -z "$tag" ] && [ "$RUN_EVENT" = workflow_dispatch ]; then
+            # A release started from GitHub commits "chore(release): vX.Y.Z" on top of the commit the
+            # run started from and tags that child, so look for it.
+            child=$(gh api "repos/$REPO/commits?sha=$DEFAULT_BRANCH&per_page=30" --jq \
+              ".[] | select(.parents[0].sha == \"$HEAD_SHA\" and (.commit.message | startswith(\"chore(release): v\"))) | .sha" |
+              head -n 1)
+            if [ -n "$child" ]; then
+              echo "release commit $child"
+              tag=$(release_tag "$child")
+            fi
+          fi
+          if [ -z "$tag" ]; then
+            echo "::warning::no vX.Y.Z tag found for $HEAD_SHA: not a release, or the tag is missing; nothing dispatched"
+            exit 0
+          fi
+          echo "dispatching npm-publish.yml on $tag"
+          gh api -X POST "repos/$REPO/actions/workflows/npm-publish.yml/dispatches" -f ref="refs/tags/$tag"
