@@ -67,6 +67,24 @@ on the `maintenance` branch). `mcp/package.json`'s version equals `plugin.config
 - `mcp/package.json` carries the npm metadata (keywords, author, bugs, `publishConfig`, and `mcpName`,
   the MCP Registry's ownership field).
 
+### MCP Registry (the user, 2026-12-05)
+
+`server.json` at the root lists the package in the official MCP Registry as `io.github.rjstone/subharness`
+(equal to `mcpName` in `mcp/package.json`; its description is capped at 100 characters by the schema).
+`scripts/release-extra.sh` sets its versions and `scripts/ci.sh` checks them.
+
+- npm publishes are staged and wait for approval, and the registry checks that the npm version is live
+  with a matching `mcpName`, so publishing can't happen inside `npm-publish.yml`.
+  `.github/workflows/mcp-registry.yml` syncs instead: every 6 hours (minute 17) and on Run workflow it
+  runs `check` (no permissions, no checkout; npm's `latest` against
+  `GET /v0.1/servers/<name, / as %2F>/versions/latest` on registry.modelcontextprotocol.io; 404 = not
+  listed). Only when npm's latest has the right `mcpName` and is newer than the registry's does
+  `publish` run: checkout of `v<version>`, `mcp-publisher` (pinned `MCP_PUBLISHER_VERSION`, verified with
+  cosign as the registry's GitHub Actions doc does), `login github-oidc`, `publish`.
+- npm's `0.2.5` has no `mcpName`, so the first listing comes after the next release; until then each
+  check prints a notice and stops. To list now, run the workflow by hand after that release is live.
+- Bump `MCP_PUBLISHER_VERSION` and the cosign-installer SHA deliberately, from the registry's docs.
+
 <!-- template-reference: everything below is copied from rjstone/harness-plugin-template; change it there, then apply it (see "Staying in step with the template") -->
 ## Making a plugin from the template
 

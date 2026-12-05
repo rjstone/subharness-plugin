@@ -27,6 +27,8 @@ F4 (a guard stop took two graces) and F5 (a late interrupt ended a resumed turn 
 
 - [ ] npm: delete the dead secret `NPM_TOKEN` from the `npm` environment (the token itself was deleted
   on npmjs.com, 2026-12-05). Trusted publishing is live: `0.2.5` was published by OIDC with provenance.
+- [ ] MCP Registry: after the next release is live on npm, check that `mcp-registry` lists
+  `io.github.rjstone/subharness` (Run workflow if the 6-hour check hasn't yet).
 - [ ] **Confirm `clientInfo` for Cursor, Antigravity, Kiro, Devin and Amp (Grok Build is done: `grok-shell-` prefix, verified live) with a
   logged-in probe**, and add exact names to the detection list (`mcp/src/client.ts`). Native
   shapes and install outputs are done for Gemini CLI, Antigravity, Cursor, Codex, Copilot CLI,

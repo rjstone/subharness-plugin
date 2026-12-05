@@ -127,7 +127,8 @@ set `SUBHARNESS_STATE_DIR` in the server's environment to change that.
 The npm package (`subharness-mcp`, live since `0.2.4`; `latest` is `0.2.5`) is the same server the
 plugin bundles, and `npx -y subharness-mcp` starts it for any MCP client, with or without the
 plugin. Releases are published staged, with provenance, after the maintainer's approval on npmjs.com.
-The plugin itself keeps running its bundled copy.
+The plugin itself keeps running its bundled copy. The server is also listed in the
+[MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.rjstone/subharness` (after the next release).
 
 ## Requirements
 
