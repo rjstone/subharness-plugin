@@ -9,7 +9,7 @@ git).
 Second runtime test (Claude Code, opencode 2.4.5, a paused server). Fixed on `fix/testing-2-findings`:
 F4 (a guard stop took two graces) and F5 (a late interrupt ended a resumed turn empty).
 
-- F2, accepted: grep's `path` can point at `.git`, so it can show `.git/config` (README "Known gaps").
+- F2, accepted: grep's `path` can point at `.git`, so it can show `.git/config` (REFERENCE.md "Known gaps").
 - [ ] A dead window's running task shows `running` in another window's `list` and `wait` until a
   subharness server starts (it is marked `interrupted` only at startup); `send_message` already
   adopts it. Checking the owner pid in `list`/`wait` would show `interrupted` sooner (minor).
@@ -25,10 +25,6 @@ F4 (a guard stop took two graces) and F5 (a late interrupt ended a resumed turn 
 
 ## subharness
 
-- [ ] npm: delete the dead secret `NPM_TOKEN` from the `npm` environment (the token itself was deleted
-  on npmjs.com, 2026-12-05). Trusted publishing is live: `0.2.5` was published by OIDC with provenance.
-- [ ] MCP Registry: after the next release is live on npm, check that `mcp-registry` lists
-  `io.github.rjstone/subharness` (Run workflow if the 6-hour check hasn't yet).
 - [ ] **Confirm `clientInfo` for Cursor, Antigravity, Kiro, Devin and Amp (Grok Build is done: `grok-shell-` prefix, verified live) with a
   logged-in probe**, and add exact names to the detection list (`mcp/src/client.ts`). Native
   shapes and install outputs are done for Gemini CLI, Antigravity, Cursor, Codex, Copilot CLI,
@@ -101,7 +97,7 @@ Details and reasons are in `docs/superpowers/plans/2026-12-03-subharness-v0.1-le
 - [ ] Tests: the `opencode.live` mock test is flaky (it should wait for the mock provider to
   load); the live MCP check is weak; `agents.live` leaves temp folders in `/tmp`; other test
   gaps listed in the ledger.
-- [ ] Docs: README note on the state-dir environment variables; the design doc's macOS line.
+- [ ] Docs: the design doc's macOS line (`docs/` on the `maintenance` branch).
 - [ ] A server that holds a pruned record in memory writes it back to `tasks.json`
   (`registry.ts` merge).
 - [ ] A detached private opencode server outlives a SIGKILLed MCP server: write a pid file and
