@@ -47,7 +47,9 @@ on the `maintenance` branch). `mcp/package.json`'s version equals `plugin.config
 - `.github/workflows/npm-relay.yml`: when `release` completes on the default branch, finds the
   `vX.Y.Z` tag at that commit and dispatches `npm-publish.yml` on it (the release workflow tags with
   `GITHUB_TOKEN`, whose events start no other workflow). No secrets, no `id-token`.
-- `.github/workflows/npm-publish.yml`: refuses any ref but a `vX.Y.Z` tag equal to the package version;
+- `.github/workflows/npm-publish.yml`: refuses any ref but a `vX.Y.Z` tag equal to the package version
+  that sits on a `chore(release): vX.Y.Z` commit on the default branch (a stray tag elsewhere does not
+  publish; this stands in for a tag ruleset, which can't exempt the release workflow's `GITHUB_TOKEN`);
   runs in the GitHub environment `npm` (2-minute wait, deployment tags `v*.*.*`) and runs
   `npm stage publish`, so every release waits for the maintainer's 2FA approval on npmjs.com.
 - Credentials: variable `USE_TOKEN` = `1` passes the secret `NPM_TOKEN` (a staging token) to the
