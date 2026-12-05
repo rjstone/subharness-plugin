@@ -33,7 +33,7 @@ server is also on npm as `subharness-mcp` for any other MCP client.
 | Antigravity | installs | `agy plugin install https://github.com/rjstone/subharness-plugin` |
 | Grok Build Terminal UI | installs | `grok plugin install https://github.com/rjstone/subharness-plugin --trust` |
 | Cursor / Grok Build Agents Window | installs | copy a clone to `~/.cursor/plugins/local/subharness`, then reload the window |
-| Kiro | installs | Powers panel > Add Custom Power > `https://github.com/rjstone/subharness-plugin` |
+| Kiro | installs | `kiro-cli powers install <path to a clone>` (or, untested: Powers panel > Add Custom Power > `https://github.com/rjstone/subharness-plugin`) |
 | Augment Auggie | installs | `auggie plugin marketplace add rjstone/plugin-marketplace`, then enable `subharness@rjstone` |
 | Devin | untested | `devin plugins install rjstone/subharness-plugin` |
 | VS Code | untested | setting `chat.plugins.marketplaces`: `["rjstone/plugin-marketplace"]` |
@@ -112,8 +112,9 @@ be overridden the same way. Parameters and detection: [REFERENCE.md](REFERENCE.m
 ## What subagents may do
 
 - **Read-only (default):** read and search files inside the project and run a few read-only
-  commands (`ls`, `cat`, `git log`, `git diff`, ...). Key files and folders (`.env`, `.ssh`,
-  `.aws`, `.git/config` and others) are blocked. No web access, no other MCP tools.
+  commands (`ls`, `cat`, `git log`, `git diff`, ...). The read tool refuses key files and folders
+  (`.env`, `.ssh`, `.aws`, `.git/config` and others), though grep has known gaps. No web access, no
+  other MCP tools.
 - **Editing (worktree):** subharness creates a git worktree on a new `subharness/...` branch and
   the agent edits only there. Changes are left uncommitted for you to review and merge. Check
   the diff before you take it, especially files that run code (git hooks, `package.json` scripts,
@@ -128,9 +129,9 @@ known gaps are in [REFERENCE.md](REFERENCE.md#read-only-and-editing-agents).
 
 subharness runs its own private opencode server, which **does not see keys saved with
 `opencode auth login`**. Give keys as environment variables (`OPENROUTER_API_KEY` and so on) or in
-your opencode config as `"apiKey": "{env:MY_KEY}"`. The private server gets only provider-style
-variables (names ending in `_API_KEY`, `_API_TOKEN`, `_BASE_URL` and a few more); pass others with
-`SUBHARNESS_PASS_ENV`. opencode's free models are rate-limited, and subharness doesn't switch models
+your opencode config as `"apiKey": "{env:MY_KEY}"`. The private server gets a limited environment:
+basics such as `PATH` and `HOME`, proxy settings, and provider variables (names ending in `_API_KEY`,
+`_API_TOKEN`, `_BASE_URL` and a few more); pass others with `SUBHARNESS_PASS_ENV`. opencode's free models are rate-limited, and subharness doesn't switch models
 for you when one is.
 
 ### Setup script

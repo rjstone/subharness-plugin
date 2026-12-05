@@ -97,7 +97,7 @@ Details and reasons are in `docs/superpowers/plans/2026-12-03-subharness-v0.1-le
 - [ ] Tests: the `opencode.live` mock test is flaky (it should wait for the mock provider to
   load); the live MCP check is weak; `agents.live` leaves temp folders in `/tmp`; other test
   gaps listed in the ledger.
-- [ ] Docs: REFERENCE.md note on the state-dir environment variables; the design doc's macOS line.
+- [ ] Docs: the design doc's macOS line (`docs/` on the `maintenance` branch).
 - [ ] A server that holds a pruned record in memory writes it back to `tasks.json`
   (`registry.ts` merge).
 - [ ] A detached private opencode server outlives a SIGKILLed MCP server: write a pid file and

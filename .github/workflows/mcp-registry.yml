@@ -30,6 +30,7 @@ jobs:
           NPM_PACKAGE: subharness-mcp
         run: |
           set -euo pipefail
+          export LC_ALL=C
           echo "publish=false" >> "$GITHUB_OUTPUT"
           # Remote values are printed only after they match a narrow pattern, so a crafted value can't
           # start a workflow command (a newline followed by ::...::) or reach the outputs.
@@ -65,8 +66,19 @@ jobs:
             echo "::error::registry's latest version is not a semver version (value not shown)"
             exit 1
           fi
-          if [ -n "$registry_version" ] && \
-             [ "$(printf '%s\n%s\n' "$registry_version" "$npm_version" | sort -V | tail -n 1)" = "$registry_version" ]; then
+          # npm's latest is a release here. It is newer than a registry release when sort -V ranks it
+          # higher; against a registry pre-release, compare with its X.Y.Z core instead (sort -V would
+          # rank 0.3.0-rc1 above 0.3.0), so the release of that same version is listed too.
+          highest() { printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1; }
+          newer=false
+          if [ -z "$registry_version" ]; then
+            newer=true
+          elif [[ "$registry_version" =~ $prerelease_re ]]; then
+            if [ "$(highest "${registry_version%%-*}" "$npm_version")" = "$npm_version" ]; then newer=true; fi
+          elif [ "$(highest "$registry_version" "$npm_version")" != "$registry_version" ]; then
+            newer=true
+          fi
+          if [ "$newer" = false ]; then
             echo "::notice::in sync: registry has ${registry_version}, npm latest is $npm_version"
             exit 0
           fi
@@ -109,16 +121,18 @@ jobs:
       - name: Set the versions in server.json from the tag's package.json
         env:
           EXPECTED_VERSION: ${{ needs.check.outputs.version }}
+          MCP_NAME: io.github.rjstone/subharness
         run: |
           set -euo pipefail
           version=$(jq -r .version mcp/package.json)
           if [ "$version" != "$EXPECTED_VERSION" ]; then
-            echo "::error::mcp/package.json at tag v$EXPECTED_VERSION has version '$version'"
+            echo "::error::mcp/package.json at tag v$EXPECTED_VERSION has another version"
             exit 1
           fi
           mcp_name=$(jq -r '.mcpName // empty' mcp/package.json)
-          if [ "$mcp_name" != "$(jq -r .name server.json)" ]; then
-            echo "::error::server.json's name differs from mcp/package.json's mcpName at the tag"
+          server_name=$(jq -r '.name // empty' server.json)
+          if [ "$mcp_name" != "$MCP_NAME" ] || [ "$server_name" != "$MCP_NAME" ]; then
+            echo "::error::mcp/package.json's mcpName or server.json's name at the tag is not $MCP_NAME"
             exit 1
           fi
           jq --arg v "$version" '.version = $v | .packages[].version = $v' server.json > server.tmp

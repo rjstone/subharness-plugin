@@ -32,7 +32,17 @@ The plugin adds the MCP server `subharness` and the skill `subharness`, which te
 and how to use the tools. In Claude Code the tools appear as
 `mcp__plugin_subharness_subharness__agent` and so on, and the skill as `subharness:subharness`.
 
+The marketplace lines in the README use [rjstone/plugin-marketplace](https://github.com/rjstone/plugin-marketplace)
+(marketplace name `rjstone`), which installs the latest release and also lists the author's other
+plugins. This repo also carries its own one-plugin marketplace manifest
+(`.claude-plugin/marketplace.json`, marketplace `subharness`): add `rjstone/subharness-plugin` as the
+marketplace and install `subharness@subharness` to follow `main` instead.
+
 ## Other MCP clients
+
+Cline and Amp have no plugin form for subharness yet, so their users (and any other MCP client) add
+the server by hand with `npx -y subharness-mcp` (see the README). `npx -y subharness-mcp@<version>`
+pins a version; without a pin npx runs the latest.
 
 Provider keys and the other settings (`SUBHARNESS_STATE_DIR`, `SUBHARNESS_CLIENT_TYPE`, ...) go in
 the server's `env` in that entry (see "Keys and the environment" and "Settings" below).
@@ -247,7 +257,7 @@ When an MCP server exits, its running tasks are marked `interrupted` when the ne
 - Keys: the private server gets variables ending in `_API_KEY`, `_API_TOKEN` and the other
   provider names listed under "Keys and the environment"; anything else needs `SUBHARNESS_PASS_ENV`. Keep keys out of
   the script and the config file: set them in your secret store or the environment's settings,
-  and refer to them with `env` (as above) or `"apiKey": "{env:MY_KEY}"`.
+  and refer to them with `env` (as in the README's setup script) or `"apiKey": "{env:MY_KEY}"`.
 - Hosted environments with a setup script (cloud agent sessions): the script usually runs as
   root before the session, so `~` is root's home. Put variables in the environment's own
   settings rather than `export` lines, which end with the script. If an egress proxy adds
