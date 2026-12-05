@@ -10,8 +10,13 @@ Second runtime test (Claude Code, opencode 2.4.5, a paused server). Fixed on `fi
 F4 (a guard stop took two graces) and F5 (a late interrupt ended a resumed turn empty).
 
 - F2, accepted: grep's `path` can point at `.git`, so it can show `.git/config` (README "Known gaps").
-- [ ] Not yet tested: a restart of the real harness, two real Claude Code windows, runtime runs in
-  other harnesses.
+- [ ] A dead window's running task shows `running` in another window's `list` and `wait` until a
+  subharness server starts (it is marked `interrupted` only at startup); `send_message` already
+  adopts it. Checking the owner pid in `list`/`wait` would show `interrupted` sooner (minor).
+- Passed with real Claude Code windows (testing 2): a harness killed mid-task leaves the task
+  `interrupted` and `send_message` resumes it; two windows share the task list and refuse `stop`
+  and `send_message` on the other window's running task.
+- [ ] Not yet tested: runtime runs in harnesses other than Claude Code.
 
 ## subharness
 
