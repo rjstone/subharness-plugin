@@ -519,12 +519,207 @@ test("an idle-timeout stop does not wait for an opencode that stopped answering"
     const started = Date.now();
     let w = await t.call("wait", { task_id: id });
     for (let i = 0; i < 8 && !/status: stopped/.test(w.text); i++) w = await t.call("wait", { task_id: id });
-    assert.ok(Date.now() - started < 4500, `stopped within the idle limit plus the grace (${Date.now() - started} ms)`);
+    assert.ok(Date.now() - started < 3200, `stopped within the idle limit plus one grace (${Date.now() - started} ms)`);
     assert.match(w.text, /status: stopped/);
     assert.match(w.text, /run guard: idle/);
   } finally {
     t.backend.releaseInterrupts();
     t.backend.lastReplyHangs = false;
+    await t.close();
+  }
+});
+
+test("a guard stop with a hung interrupt ends within one grace, not two", async () => {
+  const t = await setup({ SUBHARNESS_IDLE_TIMEOUT: "1" }, undefined, undefined, 2000);
+  try {
+    t.backend.delayMs = 60_000;
+    t.backend.interruptHangs = true;
+    t.backend.lastReplyHangs = true;
+    const r = await t.call("agent", { prompt: "x", description: "idle", run_in_background: true });
+    const id = taskId(r.text)!;
+    const started = Date.now();
+    let w = await t.call("wait", { task_id: id });
+    for (let i = 0; i < 8 && !/status: stopped/.test(w.text); i++) w = await t.call("wait", { task_id: id });
+    // idle verdict by about 2 s (tick granularity) + one 2 s grace; two graces would be 5 s or more
+    assert.ok(Date.now() - started < 4600, `one grace after the verdict (${Date.now() - started} ms)`);
+    assert.match(w.text, /run guard: idle/);
+  } finally {
+    t.backend.releaseInterrupts();
+    t.backend.lastReplyHangs = false;
+    await t.close();
+  }
+});
+
+test("send_message waits for an interrupt a guard stop abandoned before it sends the new turn", async () => {
+  const t = await setup({ SUBHARNESS_IDLE_TIMEOUT: "1" }, undefined, undefined, 300);
+  try {
+    t.backend.delayMs = 60_000;
+    t.backend.interruptHangs = true;
+    const r = await t.call("agent", { prompt: "x", description: "idle", run_in_background: true });
+    const id = taskId(r.text)!;
+    let w = await t.call("wait", { task_id: id });
+    for (let i = 0; i < 8 && !/status: stopped/.test(w.text); i++) w = await t.call("wait", { task_id: id });
+    assert.match(w.text, /run guard: idle/);
+    t.backend.delayMs = 0;
+    const sent = t.call("send_message", { task_id: id, message: "again" });
+    await sleep(300);
+    assert.equal(t.backend.prompts.length, 1, "the new prompt must wait for the abandoned interrupt");
+    t.backend.interruptHangs = false;
+    t.backend.releaseInterrupts();
+    const done = await sent;
+    assert.equal(t.backend.prompts.length, 2);
+    assert.match(done.text, /status: completed/);
+  } finally {
+    t.backend.releaseInterrupts();
+    await t.close();
+  }
+});
+
+test("send_message stops waiting for an abandoned interrupt after the HTTP timeout", async () => {
+  const t = await setup({ SUBHARNESS_IDLE_TIMEOUT: "1", SUBHARNESS_HTTP_TIMEOUT_MS: "400" }, undefined, undefined, 300);
+  try {
+    t.backend.delayMs = 60_000;
+    t.backend.interruptHangs = true;
+    const r = await t.call("agent", { prompt: "x", description: "idle", run_in_background: true });
+    const id = taskId(r.text)!;
+    let w = await t.call("wait", { task_id: id });
+    for (let i = 0; i < 8 && !/status: stopped/.test(w.text); i++) w = await t.call("wait", { task_id: id });
+    t.backend.delayMs = 0;
+    const sent = await t.call("send_message", { task_id: id, message: "again", run_in_background: true });
+    assert.match(sent.text, /status: (queued|running)/, "a background send_message returns at once");
+    await sleep(100);
+    assert.equal(t.backend.prompts.length, 1);
+    await t.call("wait", { task_id: id });
+    assert.equal(t.backend.prompts.length, 2, "sent after the bound although the interrupt never settled");
+  } finally {
+    t.backend.releaseInterrupts();
+    await t.close();
+  }
+});
+
+test("send_message waits for the interrupt of a caller stop that was given up on", async () => {
+  const t = await setup({ SUBHARNESS_HTTP_TIMEOUT_MS: "1500" }, undefined, undefined, 300);
+  try {
+    t.backend.delayMs = 60_000;
+    t.backend.interruptHangs = true;
+    const r = await t.call("agent", { prompt: "x", description: "hung", run_in_background: true });
+    const id = taskId(r.text)!;
+    await sleep(50);
+    const s = await t.call("stop", { task_id: id });
+    assert.match(s.text, /did not settle/);
+    t.backend.delayMs = 0;
+    const sent = await t.call("send_message", { task_id: id, message: "again", run_in_background: true });
+    assert.match(sent.text, /status: (queued|running)/);
+    await sleep(300);
+    assert.equal(t.backend.prompts.length, 1, "the new prompt waits for the stop's interrupt");
+    t.backend.interruptHangs = false;
+    t.backend.releaseInterrupts();
+    const w = await t.call("wait", { task_id: id });
+    assert.equal(t.backend.prompts.length, 2);
+    assert.match(w.text, /status: completed/);
+  } finally {
+    t.backend.releaseInterrupts();
+    await t.close();
+  }
+});
+
+test("a send_message waiting for an abandoned interrupt can be stopped while queued", async () => {
+  const t = await setup({ SUBHARNESS_IDLE_TIMEOUT: "1" }, undefined, undefined, 300);
+  try {
+    t.backend.delayMs = 60_000;
+    t.backend.interruptHangs = true;
+    const r = await t.call("agent", { prompt: "x", description: "idle", run_in_background: true });
+    const id = taskId(r.text)!;
+    let w = await t.call("wait", { task_id: id });
+    for (let i = 0; i < 8 && !/status: stopped/.test(w.text); i++) w = await t.call("wait", { task_id: id });
+    const sent = await t.call("send_message", { task_id: id, message: "again", run_in_background: true });
+    assert.match(sent.text, /status: queued/);
+    const s = await t.call("stop", { task_id: id });
+    assert.doesNotMatch(s.text, /not running/);
+    assert.equal(t.backend.prompts.length, 1);
+    t.backend.interruptHangs = false;
+    t.backend.releaseInterrupts();
+    await sleep(400);
+    assert.equal(t.backend.prompts.length, 1, "a run stopped while queued sends no prompt");
+    assert.match((await t.call("wait", { task_id: id })).text, /status: stopped/);
+  } finally {
+    t.backend.releaseInterrupts();
+    await t.close();
+  }
+});
+
+test("a stale idle before a nudge prompt's own turn starts is ignored", async () => {
+  const t = await setup({ SUBHARNESS_STALL_STEPS: "3", SUBHARNESS_IDLE_TIMEOUT: "2" }, undefined, undefined, 300);
+  try {
+    const git = (...a: string[]) => execFileSync("git", ["-C", t.project, ...a], { stdio: "pipe" });
+    git("init", "-q");
+    writeFileSync(join(t.project, "a.txt"), "a\n");
+    git("add", ".");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
+    t.backend.stepEveryMs = 20;
+    t.backend.stepLimit = 3;
+    t.backend.staleIdleOnPrompt = true;
+    t.backend.staleIdleMinPrompt = 2; // only the nudge prompt gets a stale idle
+    const r = await t.call("agent", { prompt: "x", description: "nudge", subagent_type: "subharness-editor", isolation: "worktree", cwd: t.project, run_in_background: true });
+    const id = taskId(r.text)!;
+    let w = await t.call("wait", { task_id: id });
+    for (let i = 0; i < 8 && /status: (running|queued)/.test(w.text); i++) w = await t.call("wait", { task_id: id });
+    assert.ok(t.backend.prompts.length >= 2, "a nudge was sent");
+    assert.doesNotMatch(w.text, /status: completed/, "the stale idle did not end the run");
+  } finally {
+    await t.close();
+  }
+});
+
+test("a timed-out nudge interrupt does not empty the report of a later guard stop", async () => {
+  const t = await setup({ SUBHARNESS_IDLE_TIMEOUT: "1", SUBHARNESS_STALL_STEPS: "3" }, undefined, undefined, 300);
+  try {
+    const git = (...a: string[]) => execFileSync("git", ["-C", t.project, ...a], { stdio: "pipe" });
+    git("init", "-q");
+    writeFileSync(join(t.project, "a.txt"), "a\n");
+    git("add", ".");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
+    t.backend.stepEveryMs = 20;
+    t.backend.stepLimit = 3;
+    t.backend.interruptHangs = true; // the nudge interrupt times out
+    t.backend.reply = "the report";
+    const r = await t.call("agent", { prompt: "x", description: "nudge", subagent_type: "subharness-editor", isolation: "worktree", cwd: t.project, run_in_background: true });
+    const id = taskId(r.text)!;
+    await sleep(500);
+    t.backend.interruptHangs = false; // the later guard stop's interrupt answers
+    t.backend.releaseInterrupts();
+    let w = await t.call("wait", { task_id: id });
+    for (let i = 0; i < 8 && !/status: stopped/.test(w.text); i++) w = await t.call("wait", { task_id: id });
+    assert.match(w.text, /run guard/);
+    assert.match(w.text, /partial answer/);
+  } finally {
+    t.backend.releaseInterrupts();
+    await t.close();
+  }
+});
+
+test("a stale idle before the run's own turn starts is ignored", async () => {
+  const t = await setup();
+  try {
+    t.backend.staleIdleOnPrompt = true;
+    t.backend.delayMs = 100;
+    const r = await t.call("agent", { prompt: "x", description: "stale" });
+    assert.match(r.text, /status: completed/);
+    assert.match(r.text, /the report/);
+    assert.match(r.text, /steps 2/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("a turn that ends idle with no text and no steps fails instead of completing", async () => {
+  const t = await setup();
+  try {
+    t.backend.steps = 0;
+    const r = await t.call("agent", { prompt: "x", description: "empty" });
+    assert.match(r.text, /status: failed/);
+    assert.match(r.text, /the turn ended without an answer; it may have been interrupted/);
+  } finally {
     await t.close();
   }
 });
@@ -546,7 +741,7 @@ test("a stall nudge with a hung interrupt does not block the idle guard", async 
     const started = Date.now();
     let w = await t.call("wait", { task_id: id });
     for (let i = 0; i < 8 && !/status: stopped/.test(w.text); i++) w = await t.call("wait", { task_id: id });
-    assert.ok(Date.now() - started < 4500, `stopped within the idle limit plus the grace (${Date.now() - started} ms)`);
+    assert.ok(Date.now() - started < 3200, `stopped within the idle limit plus one grace (${Date.now() - started} ms)`);
     assert.match(w.text, /run guard: idle/);
   } finally {
     t.backend.releaseInterrupts();

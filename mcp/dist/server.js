@@ -37160,6 +37160,10 @@ function parseModel(s) {
   return ref;
 }
 var EVENT_TYPES = [
+  "session.inbox.delivered",
+  // also a turn start: a prompt delivered into a still-running execution has no execution.started
+  "session.execution.started",
+  // the run's own turn start (turn_started); without it a run ignores every event
   "session.step.started",
   "session.tool.input.started",
   "session.tool.called",
@@ -37599,6 +37603,17 @@ var OpencodeBackend = class {
 };
 function mapEvent(type, d, tools) {
   switch (type) {
+    // Observed with opencode 2.4.5 (server paused, interrupt abandoned, then resumed with an immediate new message):
+    // the OLD turn's step/tool/failed events and its session.execution.interrupted arrive first, then the new
+    // message's session.inbox.enqueued, session.execution.started, session.inbox.delivered, and its own events,
+    // ending in session.execution.succeeded. So a run ignores events until its own execution.started.
+    // Also observed: a prompt sent while an execution is running gets session.inbox.enqueued (delivery "steer") and
+    // NO new execution.started; session.inbox.delivered follows when the current step ends, then its answer, and one
+    // execution.succeeded ends the single execution. Hence inbox.delivered is a turn start too. Failures (HTTP 401,
+    // 500, refused connection) always come after an execution.started.
+    case "session.execution.started":
+    case "session.inbox.delivered":
+      return [{ type: "turn_started" }];
     case "session.step.started":
       return [{ type: "step" }];
     case "session.tool.input.started":
@@ -38052,6 +38067,7 @@ async function bounded(p, ms) {
   }
 }
 var SAVE_EVERY_MS = 1e3;
+var EMPTY_TURN = "the turn ended without an answer; it may have been interrupted";
 var DOT_GIT_MODIFIED = "worktree .git was modified by the subagent; restored";
 function checkInterruptedWorktrees(registry2, now = Date.now) {
   const failed2 = [];
@@ -38123,11 +38139,42 @@ async function runTask(deps, rec, text3, signal) {
     if (signal.aborted) resolve4("abort");
     else signal.addEventListener("abort", () => resolve4("abort"), { once: true });
   });
-  const interrupt = () => backend.interrupt(rec.id).catch(() => {
-  });
+  const pending = deps.pendingInterrupts;
+  const interrupt = () => {
+    const p = backend.interrupt(rec.id).catch(() => {
+    });
+    if (pending) {
+      const prev = pending.get(rec.id);
+      const all = prev ? Promise.all([prev, p]).then(() => {
+      }) : p;
+      pending.set(rec.id, all);
+      void all.then(() => {
+        if (pending.get(rec.id) === all) pending.delete(rec.id);
+      });
+    }
+    return p;
+  };
+  let interruptTimedOut = false;
+  let guardDeadline = 0;
+  const boundedInterrupt = async () => {
+    const p = interrupt();
+    guardDeadline = Date.now() + grace;
+    let timer;
+    const answered = await Promise.race([
+      p.then(() => true),
+      new Promise((resolve4) => {
+        timer = setTimeout(() => resolve4(false), grace);
+      })
+    ]);
+    clearTimeout(timer);
+    interruptTimedOut = !answered;
+  };
+  let guardStopped = false;
+  let output2 = false;
   let outcome;
   let providerError;
   let pendingNudge;
+  let turnStarted = false;
   let wake;
   let tick = new Promise((resolve4) => {
     wake = resolve4;
@@ -38152,29 +38199,36 @@ async function runTask(deps, rec, text3, signal) {
       } else {
         next = pull();
         const ev = r.value;
-        if (ev.type === "error") {
+        if (ev.type === "turn_started") {
+          turnStarted = true;
+          monitor.observe(ev, now());
+        } else if (!turnStarted) {
+        } else if (ev.type === "error") {
           providerError = ev.message;
         } else if (ev.type === "idle") {
           if (pendingNudge !== void 0) {
             const nudge = pendingNudge;
             pendingNudge = void 0;
             providerError = void 0;
+            turnStarted = false;
             await backend.prompt(rec.id, { text: nudge, agent: rec.agent, model: rec.model });
             monitor.nudged();
             sync();
             registry2.upsert(rec);
           } else {
-            outcome = providerError === void 0 ? { status: "completed" } : { status: "failed", error: providerError };
+            outcome = providerError !== void 0 ? { status: "failed", error: providerError } : output2 ? { status: "completed" } : { status: "failed", error: EMPTY_TURN };
           }
         } else {
+          output2 = true;
           const v = monitor.observe(ev, now());
           sync();
           if (v.kind === "nudge" && pendingNudge === void 0) {
             pendingNudge = v.message;
-            await bounded(interrupt(), grace);
+            await boundedInterrupt();
           } else if (v.kind === "stop") {
             outcome = { status: "stopped", error: `stopped by the run guard: ${v.reason}` };
-            await bounded(interrupt(), grace);
+            guardStopped = true;
+            await boundedInterrupt();
           }
           saveSoon();
         }
@@ -38183,7 +38237,8 @@ async function runTask(deps, rec, text3, signal) {
         const t = monitor.checkTime(now());
         if (t.kind === "stop") {
           outcome = { status: "stopped", error: `stopped by the run guard: ${t.reason}` };
-          await bounded(interrupt(), grace);
+          guardStopped = true;
+          await boundedInterrupt();
         }
       }
     }
@@ -38197,7 +38252,9 @@ async function runTask(deps, rec, text3, signal) {
   let report2 = "";
   try {
     if (outcome.status === "completed") report2 = await backend.lastReply(rec.id);
-    else {
+    else if (guardStopped) {
+      if (!interruptTimedOut) report2 = await bounded(backend.lastReply(rec.id), Math.max(0, guardDeadline - Date.now())) ?? "";
+    } else {
       const read = backend.lastReply(rec.id);
       report2 = await bounded(read, grace) ?? "";
     }
@@ -38484,6 +38541,7 @@ function createOps(server2, deps) {
   const stopGraceMs = deps.stopGraceMs ?? 1e4;
   const running = /* @__PURE__ */ new Map();
   const reserved = /* @__PURE__ */ new Set();
+  const pendingInterrupts = /* @__PURE__ */ new Map();
   const startRun = (rec, prompt) => {
     const ac = new AbortController();
     rec.status = "queued";
@@ -38492,10 +38550,19 @@ function createOps(server2, deps) {
     const writer = { upsert: (r) => {
       if (!run.detached) registry2.upsert(r);
     } };
-    const promise2 = limiter.run((release) => {
+    const stale = pendingInterrupts.get(rec.id);
+    const go = () => limiter.run((release) => {
       run.release = release;
-      return ac.signal.aborted ? Promise.resolve(rec) : runTask({ cfg, backend, registry: writer, guardGraceMs: Math.min(stopGraceMs, 5e3) }, rec, prompt, ac.signal);
-    }).catch((e) => {
+      return ac.signal.aborted ? Promise.resolve(rec) : runTask({ cfg, backend, registry: writer, guardGraceMs: Math.min(stopGraceMs, 5e3), pendingInterrupts }, rec, prompt, ac.signal);
+    });
+    let onAbort;
+    const promise2 = (stale ? Promise.race([bounded(stale, cfg.httpTimeoutMs), new Promise((resolve4) => {
+      onAbort = () => resolve4();
+      ac.signal.addEventListener("abort", onAbort, { once: true });
+    })]).then(() => {
+      if (onAbort) ac.signal.removeEventListener("abort", onAbort);
+      return ac.signal.aborted ? rec : go();
+    }) : go()).catch((e) => {
       if (run.detached) return rec;
       rec.status = "failed";
       rec.error = e instanceof Error ? e.message : String(e);

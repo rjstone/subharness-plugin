@@ -15,7 +15,7 @@ import { resolveModel } from "./models.ts";
 import { BackendUnavailable } from "./opencode.ts";
 import { broadDirProblem, resolveProjectDir } from "./project.ts";
 import type { TaskRecord, TaskRegistry } from "./registry.ts";
-import { checkInterruptedWorktrees, runTask } from "./runner.ts";
+import { bounded, checkInterruptedWorktrees, runTask } from "./runner.ts";
 import { createWorktree, isGitWorkTree, outwardSymlinks, projectOutwardSymlinks, removeWorktree } from "./worktree.ts";
 import type { Worktree } from "./worktree.ts";
 
@@ -173,6 +173,8 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
   const running = new Map<string, Run>();
   // Ids a send_message is preparing (awaiting the backend) before its run is registered in `running`.
   const reserved = new Set<string>();
+  // Interrupts in flight (every one a run sends), by task id; see RunDeps.
+  const pendingInterrupts = new Map<string, Promise<void>>();
 
   const startRun = (rec: TaskRecord, prompt: string) => {
     const ac = new AbortController();
@@ -180,12 +182,19 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
     registry.upsert(rec);
     const run: Run = { promise: undefined as unknown as Promise<TaskRecord>, ac, detached: false };
     const writer = { upsert: (r: TaskRecord) => { if (!run.detached) registry.upsert(r); } };
-    const promise = limiter
+    // An interrupt a guard stop or stop abandoned may still land: wait for it (bounded) while the record shows queued, holding no slot.
+    const stale = pendingInterrupts.get(rec.id);
+    const go = () => limiter
       // A run stopped while queued leaves the record alone: a later send_message may own it by then.
       .run((release) => {
         run.release = release;
-        return ac.signal.aborted ? Promise.resolve(rec) : runTask({ cfg, backend, registry: writer, guardGraceMs: Math.min(stopGraceMs, 5000) }, rec, prompt, ac.signal);
-      })
+        return ac.signal.aborted ? Promise.resolve(rec) : runTask({ cfg, backend, registry: writer, guardGraceMs: Math.min(stopGraceMs, 5000), pendingInterrupts }, rec, prompt, ac.signal);
+      });
+    let onAbort: (() => void) | undefined;
+    const promise = (stale
+      ? Promise.race([bounded(stale, cfg.httpTimeoutMs), new Promise<void>((resolve) => { onAbort = () => resolve(); ac.signal.addEventListener("abort", onAbort, { once: true }); })])
+        .then(() => { if (onAbort) ac.signal.removeEventListener("abort", onAbort); return ac.signal.aborted ? rec : go(); })
+      : go())
       .catch((e) => {
         if (run.detached) return rec;
         rec.status = "failed";

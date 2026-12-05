@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "../src/config.ts";
 import type { BackendEvent } from "../src/backend.ts";
-import { OpencodeBackend, BackendUnavailable, mergeConfigContent, parseModel, PRIVATE_SETTINGS } from "../src/opencode.ts";
+import { OpencodeBackend, BackendUnavailable, EVENT_TYPES, mergeConfigContent, parseModel, PRIVATE_SETTINGS } from "../src/opencode.ts";
 import { startFake, scriptedTurn } from "./fake-opencode.ts";
 import type { Fake } from "./fake-opencode.ts";
 
@@ -73,7 +73,7 @@ test("url mode: session, prompt, events, lastReply and interrupt use the recorde
     const ev = fake.requests.find((r) => r.path === "/api/event");
     assert.ok(ev && ev.query.getAll("types").includes("session.text.delta"));
     assert.deepEqual(got, [
-      { type: "step" }, { type: "edit", path: "/w/new.txt" }, { type: "step" },
+      { type: "turn_started" }, { type: "step" }, { type: "edit", path: "/w/new.txt" }, { type: "step" },
       { type: "text", delta: "final " }, { type: "text", delta: "answer" }, { type: "idle" },
     ]);
     assert.equal(await b.lastReply(id), "final answer");
@@ -160,6 +160,23 @@ test("execution.failed becomes an error event then idle", async () => {
       { type: "error", message: "provider.free-limit (429): Free limit reached" },
       { type: "idle" },
     ]);
+  } finally { await b.stop(); await fake.stop(); }
+});
+
+test("inbox.delivered also marks the start of the run's turn", async () => {
+  const fake = await startFake({
+    password: "pw",
+    onPrompt: (f, id) => { f.emit("session.inbox.delivered", { sessionID: id }); f.emit("session.step.started", { sessionID: id }); },
+  });
+  const b = urlBackend(fake);
+  try {
+    const id = await b.createSession({ cwd: "/w", title: "t" });
+    const ac = new AbortController();
+    const got: BackendEvent[] = [];
+    const done = (async () => { for await (const e of b.events(id, ac.signal)) { got.push(e); if (e.type === "step") ac.abort(); } })();
+    await b.prompt(id, { text: "x", agent: "build" });
+    await done;
+    assert.deepEqual(got, [{ type: "turn_started" }, { type: "step" }]);
   } finally { await b.stop(); await fake.stop(); }
 });
 
@@ -367,4 +384,12 @@ test("the private server's injected config turns formatters and LSP servers off 
   assert.deepEqual(out, { providers: { p: {} }, formatter: false, lsp: false, agents: { mine: {}, ours: { mode: "subagent" } } });
   assert.deepEqual(JSON.parse(mergeConfigContent(undefined, {}, PRIVATE_SETTINGS)!), { formatter: false, lsp: false, agents: {} });
   assert.equal(mergeConfigContent("x", {}), "x"); // nothing to add: left alone
+});
+
+test("every event type mapEvent handles is in the subscription list (a missing one never arrives)", () => {
+  const src = readFileSync(new URL("../src/opencode.ts", import.meta.url), "utf8");
+  const body = src.slice(src.indexOf("function mapEvent("));
+  const handled = [...body.matchAll(/case "(session\.[a-z.]+)"/g)].map((m) => m[1]);
+  assert.ok(handled.includes("session.execution.started"), "mapEvent handles execution.started");
+  for (const t of handled) assert.ok(EVENT_TYPES.includes(t), `${t} is subscribed`);
 });

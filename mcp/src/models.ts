@@ -26,12 +26,12 @@ const modelKey = (m: ModelInfo) => modelPart(m).split("/").pop()!.toLowerCase();
 // start is a size or version (":8b", ":70b", ":1.5b", ":0") and part of the model name.
 const TAG_RE = /:[^0-9:/][^:/]*$/;
 const hasTag = (m: ModelInfo) => TAG_RE.test(modelKey(m));
-/** The model's identity for tie-breaking: last id segment, trailing variant ":tag" dropped (not a size such as ":8b"), as words. */
+/** The model's identity for tie-breaking: the last id segment as words, without a trailing ":tag" (but a size such as ":8b" stays). */
 const sameModelKey = (m: ModelInfo) => modelTokens(modelKey(m).replace(TAG_RE, "")).join(" ");
 const baseId = (m: ModelInfo) => m.id.toLowerCase().replace(TAG_RE, "");
 /**
- * Pick one id among a provider's matches, only when they are variant-":tag" versions of one id: the plain id, else the
- * only tagged one. Different ids, or several tags and no plain id (llama3:8b, llama3:70b), are not one choice.
+ * Pick one id among a provider's matches, only when they are versions of one id that differ by a ":tag": the plain
+ * id, else the only tagged one. Different ids, or several tags and no plain id (llama3:8b, llama3:70b), are not one choice.
  */
 function pickWithin(ms: ModelInfo[]): ModelInfo | undefined {
   if (new Set(ms.map(baseId)).size !== 1) return undefined;
@@ -44,8 +44,9 @@ function pickWithin(ms: ModelInfo[]): ModelInfo | undefined {
  * Exact id wins. Otherwise every word of the query must be a word of the model's id or name (versions match
  * exactly: "opus 5" does not find "claude-opus-5-5"). Several providers of the same model: the first of
  * `preferred`, then the model's maker (a provider another match names as the model's owner, or whose name is
- * part of the model id). Matches differing only by case, separators or a trailing non-numeric ":tag" (":free", ":tee"; a size such as ":8b" is part of the name)
- * count as one model, and within a provider the plain id beats its ":tag" variants. Anything still ambiguous
+ * part of the model id). Matches differing only by case, separators or a trailing non-numeric ":tag"
+ * (":free", ":tee"; a size such as ":8b" is part of the name) count as one model, and within a provider the
+ * plain id beats its ":tag" variants. Anything still ambiguous
  * returns the candidates. A "#variant" suffix is kept.
  */
 export function resolveModel(query: string, models: ModelInfo[], preferred: string[]): Resolution {

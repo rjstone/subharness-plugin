@@ -4,17 +4,24 @@ Open work for subharness and the harness plugin template it is built from. The l
 [`AGENTS.md`](AGENTS.md). Done items are removed (the history is in
 git).
 
-## Runtime test findings (v0.2.2, 2026-12-05)
+## Runtime test findings (v0.2.3, 2026-12-05)
 
-From a separate test session (Claude Code, opencode 2.4.5, cheap opencode-go models); the
-findings are fixed except:
+Second runtime test (Claude Code, opencode 2.4.5, a paused server). Fixed on `fix/testing-2-findings`:
+F4 (a guard stop took two graces) and F5 (a late interrupt ended a resumed turn empty).
 
-- [ ] Low priority: a guard stop abandons its `interrupt` after the grace period, but the call may
-  still reach a paused opencode that resumes within the HTTP timeout; if `send_message` resumed
-  the same session meanwhile, that stale interrupt could abort the new turn.
-- [ ] Not yet tested: a restart of the real harness, two real Claude Code windows, runtime runs
-  in other harnesses, whether the reader's grep tool can see `.git/config` (ripgrep skips hidden
-  folders by default; check live).
+- F2, accepted: grep's `path` can point at `.git`, so it can show `.git/config` (README "Known gaps").
+- [ ] A dead window's running task shows `running` in another window's `list` and `wait` until a
+  subharness server starts (it is marked `interrupted` only at startup); `send_message` already
+  adopts it. Checking the owner pid in `list`/`wait` would show `interrupted` sooner (minor).
+- Passed with real Claude Code windows (testing 2): a harness killed mid-task leaves the task
+  `interrupted` and `send_message` resumes it; two windows share the task list and refuse `stop`
+  and `send_message` on the other window's running task.
+- [ ] Provider retries: on a 5xx or a transport error opencode retries (`session.retry.scheduled`, up to ~11
+  attempts with backoff; ~85 s for a refused connection, longer for a 500) and each retry emits a new
+  `session.step.started`, so the idle guard never fires and the step counters grow (which can trigger
+  `SUBHARNESS_READ_STEPS` / `STALL_STEPS`). Consider mapping retry events to their own event: not a step,
+  and reported in progress ("retrying, attempt n").
+- [ ] Not yet tested: runtime runs in harnesses other than Claude Code.
 
 ## subharness
 
