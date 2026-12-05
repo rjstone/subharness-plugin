@@ -4,6 +4,23 @@ Open work for subharness and the harness plugin template it is built from. The l
 [`AGENTS.md`](AGENTS.md). Done items are removed (the history is in
 git).
 
+## Runtime test findings (v0.2.2, 2026-12-05)
+
+From a separate test session (Claude Code, opencode 2.4.5, cheap opencode-go models): 14 of 16
+planned tests passed.
+
+- [x] The reader could read `.git/config` (a remote URL can hold a token). Fixed: `.git/config`
+  and `.git/config.worktree` are secret locations for the reader's read and glob tools.
+- [ ] `SUBHARNESS_PREFERRED_PROVIDERS` does not settle a loose name whose matches differ only by
+  a `:tag` suffix: with `opencode-go` preferred, `"glm 5.3 flash"` is still ambiguous because
+  OpenRouter also lists `glm-5.3-flash:tee`. Fix in progress (design:
+  `docs/superpowers/specs/2026-12-05-model-suffix-tiebreak-design.md`).
+- [ ] Unexplained: in one editor run, a legitimate write (`ok.txt`) was refused right after
+  correctly refused writes (`opencode.json`, `.opencode/`); a fresh run wrote it. Being isolated
+  in the test session (first suspect: a rejected permission rejecting the other pending ones).
+- [ ] Not yet tested: the real 45 s foreground limit, `SUBHARNESS_IDLE_TIMEOUT`, a restart of the
+  real harness, two real Claude Code windows, runtime runs in other harnesses.
+
 ## subharness
 
 - [ ] **Publish to npm** (`subharness-mcp`, or a scoped name if taken) with trusted publishing

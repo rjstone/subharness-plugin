@@ -70,6 +70,8 @@ const ENV_FILES: Rule[] = [
  */
 const SECRET_LOCATIONS: readonly string[] = [
   ".ssh", ".aws", ".gnupg", ".netrc", ".config/gh", ".claude/.credentials*", ".docker/config.json", ".kube",
+  // a repo's own config: a remote URL or credential helper setting can hold a token (the rest of .git stays readable)
+  ".git/config", ".git/config.worktree",
 ];
 
 /**

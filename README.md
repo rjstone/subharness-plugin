@@ -143,7 +143,8 @@ days; worktrees are never deleted automatically.
   out (when the project is a git repository, `agent` warns about tracked links that leave it;
   untracked links are not checked). `.env` files (any case, any folder; `.env.example` excepted)
   are refused to the read tool, and well-known key folders and files (`.ssh`, `.aws`,
-  `.gnupg`, `.netrc`, `.config/gh`, `.claude/.credentials*`, `.docker/config.json`, `.kube`) and
+  `.gnupg`, `.netrc`, `.config/gh`, `.claude/.credentials*`, `.docker/config.json`, `.kube`, and a
+  repo's `.git/config` and `.git/config.worktree`, where a remote URL can hold a token) and
   `/proc/*/environ` and `cmdline` to the read tool (and to glob patterns that name them). The shell runs
   only `ls`, `cat`, `head`, `wc`, `pwd`, `git status`, `git log`, `git diff` and `git show`, with
   plain arguments: quotes, `\`, `$`, `=`, `~`, braces, brackets, redirects, pipes and command

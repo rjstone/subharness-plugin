@@ -36707,7 +36707,10 @@ var SECRET_LOCATIONS = [
   ".config/gh",
   ".claude/.credentials*",
   ".docker/config.json",
-  ".kube"
+  ".kube",
+  // a repo's own config: a remote URL or credential helper setting can hold a token (the rest of .git stays readable)
+  ".git/config",
+  ".git/config.worktree"
 ];
 function secretSpellings(loc) {
   let seen = 0;
