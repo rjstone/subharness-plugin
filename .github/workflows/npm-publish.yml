@@ -1,15 +1,21 @@
 # Publishes mcp/ to npm as subharness-mcp, staged: the release waits for the maintainer's 2FA
 # approval on npmjs.com. Runs only on a vX.Y.Z tag whose version equals mcp/package.json's, started
-# by npm-relay.yml (or by hand, Run workflow on the tag). Not template-shared; see AGENTS.md "npm package".
+# by npm-relay.yml (or by hand, Run workflow on the tag). The verify job installs and builds with
+# no credentials; the publish job holds the environment, the token and id-token and runs no install.
+# Not template-shared; see AGENTS.md "npm package". Actions are pinned by SHA, as in the shared CI.
 name: npm-publish
 on: workflow_dispatch
 permissions:
   contents: read
-  id-token: write   # trusted publishing (OIDC), used once USE_TOKEN is 0
+concurrency:
+  group: npm-publish-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
-  publish:
+  verify:
     runs-on: ubuntu-latest
-    environment: npm   # 2-minute wait; deployment tags v*.*.*; holds NPM_TOKEN
+    timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
       - name: Check the ref is a release tag
         env:
@@ -35,28 +41,48 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
+      - name: Install, check the bundle, pack (dry run)
+        working-directory: mcp
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node scripts/bundle.mjs --check
+          cp ../LICENSE LICENSE
+          npm pack --dry-run
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: npm   # 2-minute wait; deployment tags v*.*.*; holds NPM_TOKEN
+    permissions:
+      contents: read
+      id-token: write   # trusted publishing (OIDC), used once USE_TOKEN is 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
       - name: Install a pinned npm (staged publishing needs 11.15 or later)
         run: |
           npm install -g npm@11.21.3
           npm --version
-      - name: Install, check the bundle, pack
-        working-directory: mcp
-        run: |
-          npm ci --no-audit --no-fund
-          node scripts/bundle.mjs --check
-          cp ../LICENSE LICENSE
-          npm pack --dry-run
+      - name: Add the license
+        run: cp LICENSE mcp/LICENSE
       - name: Stage the publish (trusted publishing, no token)
         if: vars.USE_TOKEN != '1'
         working-directory: mcp
-        run: npm stage publish --access public
+        env:
+          NPM_CONFIG_REGISTRY: https://registry.npmjs.org/
+        run: npm stage publish --access public --ignore-scripts
       - name: Stage the publish (token, for the first publish)
         if: vars.USE_TOKEN == '1'
         working-directory: mcp
         env:
+          NPM_CONFIG_REGISTRY: https://registry.npmjs.org/
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           # setup-node's registry-url would set a placeholder NODE_AUTH_TOKEN in every step; instead
           # only this step gets a user config that reads the token from its environment.
           printf '%s\n' '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' > "$RUNNER_TEMP/npmrc"
-          NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/npmrc" npm stage publish --access public
+          NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/npmrc" npm stage publish --access public --ignore-scripts

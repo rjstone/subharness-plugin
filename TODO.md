@@ -27,7 +27,11 @@ F4 (a guard stop took two graces) and F5 (a late interrupt ended a resumed turn 
 
 - [ ] After the first approved npm publish (`subharness-mcp`): add the trusted publisher on
   npmjs.com (repo `rjstone/subharness-plugin`, workflow `npm-publish.yml`, environment `npm`), set
-  the variable `USE_TOKEN=0`, delete the secret `NPM_TOKEN` and revoke it on npmjs.com.
+  the variable `USE_TOKEN=0`, delete the secret `NPM_TOKEN` and revoke it on npmjs.com. A new
+  trusted-publisher config must complete its first successful publish within 2 days, so set
+  `USE_TOKEN=0` and run a release within 2 days of adding it. Configure it stage-only (no direct
+  `npm publish`), and set the package's Publishing access to disallow tokens before revoking
+  `NPM_TOKEN`.
 - [ ] Switch `mcp/servers.json` to a pinned `npx -y subharness-mcp@<version>`, keeping the local
   bundle as the documented alternative.
 - [ ] **Confirm `clientInfo` for Cursor, Antigravity, Kiro, Devin and Amp (Grok Build is done: `grok-shell-` prefix, verified live) with a

@@ -53,6 +53,8 @@ on the `maintenance` branch). `mcp/package.json`'s version equals `plugin.config
 - Credentials: variable `USE_TOKEN` = `1` passes the secret `NPM_TOKEN` (a staging token) to the
   publish step, the way for the first publish; `0` or unset passes no token and relies on trusted
   publishing (OIDC).
+- A `vX.Y.Z` tag pushed by hand is not relayed: run `npm-publish` on that tag by hand (Run workflow).
+- Both workflows pin actions by SHA, like the shared CI.
 - `mcp/servers.json` still runs the local bundle. Switching it to a pinned `npx` is a later step (`TODO.md`).
 - `mcp/LICENSE` is copied in by the publish workflow only; it is git-ignored.
 
