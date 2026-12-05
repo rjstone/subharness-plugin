@@ -25,12 +25,10 @@ F4 (a guard stop took two graces) and F5 (a late interrupt ended a resumed turn 
 
 ## subharness
 
-- [ ] Finish the switch to npm trusted publishing. Done: `subharness-mcp@0.2.4` published with the
-  staging token and approved (2026-12-05); trusted publisher added on npmjs.com (repo
-  `rjstone/subharness-plugin`, workflow `npm-publish.yml`, environment `npm`, `npm stage publish`
-  only), pending validation until 2026-12-07 09:05 UTC. Left: set `USE_TOKEN=0`, release before that
-  time and approve it (its first OIDC publish validates the config), then set the package's
-  Publishing access to disallow tokens, delete the secret `NPM_TOKEN` and revoke it on npmjs.com.
+- [ ] npm: delete the dead secret `NPM_TOKEN` from the `npm` environment (the token itself was deleted
+  on npmjs.com, 2026-12-05). Trusted publishing is live: `0.2.5` was published by OIDC with provenance.
+  Optional: the package's "Require two-factor authentication and disallow tokens" setting, if npm still
+  offers it.
 - [ ] Switch `mcp/servers.json` to a pinned `npx -y subharness-mcp@<version>`, keeping the local
   bundle as the documented alternative.
 - [ ] **Confirm `clientInfo` for Cursor, Antigravity, Kiro, Devin and Amp (Grok Build is done: `grok-shell-` prefix, verified live) with a

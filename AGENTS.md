@@ -52,9 +52,10 @@ on the `maintenance` branch). `mcp/package.json`'s version equals `plugin.config
   publish; this stands in for a tag ruleset, which can't exempt the release workflow's `GITHUB_TOKEN`);
   runs in the GitHub environment `npm` (2-minute wait, deployment tags `v*.*.*`) and runs
   `npm stage publish`, so every release waits for the maintainer's 2FA approval on npmjs.com.
-- Credentials: variable `USE_TOKEN` = `1` passes the secret `NPM_TOKEN` (a staging token) to the
-  publish step, the way for the first publish; `0` or unset passes no token and relies on trusted
-  publishing (OIDC).
+- Credentials: trusted publishing (OIDC) since `0.2.5`: npmjs.com trusts `npm-publish.yml` in the
+  `npm` environment, for `npm stage publish` only. Variable `USE_TOKEN` = `1` would pass a secret
+  `NPM_TOKEN` instead (only for the first publish of `0.2.4`; that token is deleted); `0` or unset
+  passes no token.
 - A `vX.Y.Z` tag pushed by hand is not relayed: run `npm-publish` on that tag by hand (Run workflow).
 - Both workflows pin actions by SHA, like the shared CI.
 - `mcp/servers.json` still runs the local bundle. Switching it to a pinned `npx` is a later step (`TODO.md`).
