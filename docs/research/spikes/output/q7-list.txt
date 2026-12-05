@@ -1,0 +1,33 @@
+GET /api/model empty on the first call, populated after 338 ms: 177 models
+providers in catalog: amazon-bedrock, opencode
+
+free (cost[] all zero): 10
+  opencode/seaglass-alpha-free  variants=[minimal,low,medium,high,xhigh,max] ctx=1048576 status=active enabled=true
+  opencode/tidepool-alpha-free  variants=[minimal,low,medium,high,xhigh,max] ctx=1048576 status=active enabled=true
+  opencode/hy4-flash-free  variants=[none,high] ctx=1048576 status=active enabled=true
+  opencode/iceman-free  variants=[] ctx=262144 status=active enabled=true
+  opencode/flint-40b-free  variants=[low,medium,high,xhigh,max] ctx=262144 status=active enabled=true
+  opencode/deepseek-v4.1-flash-free  variants=[low,high,max] ctx=200000 status=active enabled=true
+  opencode/nemotron-3.5-super-vl-free  variants=[none,minimal,low,medium,high,xhigh] ctx=1048576 status=active enabled=true
+  opencode/mimo-v2.6-flash-free  variants=[] ctx=200000 status=active enabled=true
+  opencode/nemotron-3.5-lightning-free  variants=[] ctx=262144 status=active enabled=true
+  opencode/big-pickle  variants=[] ctx=200000 status=active enabled=true
+
+example paid model cost field: {"id":"amazon-bedrock/us.amazon.ergo-1.0","cost":[{"input":1.1,"output":3.3,"cache":{"read":0.033,"write":1.375}}]}
+model keys: id,modelID,providerID,type,family,name,package,settings,capabilities,variants,time,cost,status,enabled,limit
+models with empty cost[] (unknown price; treat as 'unknown', not free): 0
+types param: 0 embedding models; default = chat only
+GET /api/model/default -> {"location":{"directory":"/tmp/spike-YZnIEA"},"data":{"id":"us.amazon.ergo-1.0","modelID":"us.amazon.ergo-1.0","providerID":"amazon-bedrock","type":"chat","family":"ergo","name":"Ergo 1.0 (US)","packa
+
+GET /api/provider -> [{"id":"amazon-bedrock","activation":"enabled","name":"Amazon Bedrock"},{"id":"opencode","activation":"enabled","name":"OpenCode"}]
+
+GET /api/agent keys: id,name,request,description,mode,hidden,permissions
+  build       mode=primary hidden=false steps=undefined model=undefined | The default agent. Executes tools based on configured permis
+  general     mode=subagent hidden=false steps=undefined model=undefined | General-purpose agent for researching complex questions and 
+  explore     mode=subagent hidden=false steps=undefined model=undefined | Fast agent specialized for exploring codebases. Use this whe
+  compaction  mode=primary hidden=true steps=undefined model=undefined | 
+  title       mode=primary hidden=true steps=undefined model=undefined | 
+  summary     mode=primary hidden=true steps=undefined model=undefined | 
+  plan        mode=primary hidden=false steps=undefined model=undefined | Read-only agent for exploring the codebase and planning work
+usable as a subagent (mode != primary, not hidden): general,explore
+GET /api/agent/{id} -> 200

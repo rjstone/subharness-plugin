@@ -1,0 +1,31 @@
+== 1. which variables move what (opencode debug paths, standalone)
+{} -> data /root/.local/share/opencode ; cache /root/.cache/opencode ; config /root/.config/opencode ; state /root/.local/state/opencode ; log /root/.local/share/opencode/log ; db /root/.local/share/opencode/opencode.db
+{"XDG_DATA_HOME":"/tmp/q2-S4Urd7/D"} -> data <t>/D/opencode ; cache /root/.cache/opencode ; config /root/.config/opencode ; state /root/.local/state/opencode ; log <t>/D/opencode/log ; db <t>/D/opencode/opencode.db
+{"XDG_STATE_HOME":"/tmp/q2-S4Urd7/S"} -> data /root/.local/share/opencode ; cache /root/.cache/opencode ; config /root/.config/opencode ; state <t>/S/opencode ; log /root/.local/share/opencode/log ; db /root/.local/share/opencode/opencode.db
+{"XDG_CACHE_HOME":"/tmp/q2-S4Urd7/C"} -> data /root/.local/share/opencode ; cache <t>/C/opencode ; config /root/.config/opencode ; state /root/.local/state/opencode ; log /root/.local/share/opencode/log ; db /root/.local/share/opencode/opencode.db
+{"XDG_CONFIG_HOME":"/tmp/q2-S4Urd7/G"} -> data /root/.local/share/opencode ; cache /root/.cache/opencode ; config <t>/G/opencode ; state /root/.local/state/opencode ; log /root/.local/share/opencode/log ; db /root/.local/share/opencode/opencode.db
+{"OPENCODE_DB":"/tmp/q2-S4Urd7/only.db"} -> data /root/.local/share/opencode ; cache /root/.cache/opencode ; config /root/.config/opencode ; state /root/.local/state/opencode ; log /root/.local/share/opencode/log ; db <t>/only.db
+
+== 2. a server with XDG_DATA_HOME+XDG_STATE_HOME+XDG_CACHE_HOME only: where do files go?
+session create 200
+credential create 200
+files:
+  <root>/data/opencode/log/opencode.log
+  <root>/data/opencode/opencode.db
+  <root>/data/opencode/opencode.db-shm
+  <root>/data/opencode/opencode.db-wal
+real db size unchanged by this server: true (a live shared service may still write it)
+
+== 3. credentials live in opencode.db (under XDG_DATA_HOME)
+restart same data dir  -> ["fake:openai"]
+different data dir     -> []
+copied opencode.db     -> ["fake:openai"]
+
+== 4. user config still read when only data/state/cache move (XDG_CONFIG_HOME untouched or pointed at the user's config)
+agents: build,general,explore,compaction,title,summary,plan,from-user-config | marker present: true
+opencode debug config sources: [ { "type": "document", "path": "<t>/G/opencode/opencode.json", "info": { "agents": { "from-user-config": { "system": "x", "description": "marker", "mode": "subagent" } } } }, { "type": "directory", "path": "/tmp/q2-S4Urd7/G/opencode" } ] 
+
+== 5. two servers sharing ONE data dir (no isolation between them)
+both start, both create: 200 200
+server1 sees: ["from-1","from-2"]  server2 sees: ["from-1","from-2"]
+logs mention lock/busy: false

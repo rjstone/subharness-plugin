@@ -1,0 +1,7 @@
+single turn: 4362 ms
+{"dir":"/tmp/q4-hakyUc/a","ms":4114,"wait":204,"sessionDir":"/tmp/q4-hakyUc/a","pwd":"/tmp/q4-hakyUc/a","outcome":"succeeded"}
+{"dir":"/tmp/q4-hakyUc/b","ms":4474,"wait":204,"sessionDir":"/tmp/q4-hakyUc/b","pwd":"/tmp/q4-hakyUc/b","outcome":"succeeded"}
+{"dir":"/tmp/q4-hakyUc/c","ms":4505,"wait":204,"sessionDir":"/tmp/q4-hakyUc/c","pwd":"/tmp/q4-hakyUc/c","outcome":"succeeded"}
+3 concurrent turns in 3 directories: wall 4520 ms vs 13086 ms if serialized -> concurrent: true
+each shell ran in its own session directory: true
+GET /api/session/active shape: {"data":{}}
