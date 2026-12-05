@@ -159,8 +159,9 @@ days; worktrees are never deleted automatically.
   `.env` missing from `.gitignore`) can show up in grep results. The glob tool's rules likewise
   match its pattern, so a broad pattern still lists the file names (names only, not contents)
   inside such a key folder within the project; outside the project the outside-directory check
-  still applies. And a `.env` committed to git shows up in `git diff`, `git log -p` and
-  `git show` output.
+  still applies. Grep's `path` argument can also point at `.git` (or any folder in the project), so
+  grep can show `.git/config` contents, a known gap like `.env`. And a `.env` committed to git
+  shows up in `git diff`, `git log -p` and `git show` output.
 - **Editing (`isolation: "worktree"`, type `subharness-editor`).** subharness creates a
   git worktree from the project's HEAD on a new `subharness/...` branch, in the plugin's data
   folder, and runs the agent there. The report lists the changed files; changes are left
@@ -246,7 +247,7 @@ Set these in the MCP server's environment (for Claude Code, the shell you start 
 | `SUBHARNESS_READ_MODEL` | none | default model for read-only runs when no `model` is given |
 | `SUBHARNESS_PREFERRED_PROVIDERS` | none | comma-separated providers preferred when a loose model name matches several; variants of one model differing only by a non-numeric `:tag` (`:free`, `:tee`) or by case count as one model and the plain id wins (`:8b`, `:70b` are different models) |
 | `SUBHARNESS_FOREGROUND_SECONDS` | `45` | foreground calls move to the background after this; also `wait`'s limit |
-| `SUBHARNESS_IDLE_TIMEOUT` | `900` | stop a run with no events for this many seconds (0 = off); a guard stop, like `stop`, may leave the turn running inside opencode for a while |
+| `SUBHARNESS_IDLE_TIMEOUT` | `900` | stop a run with no events for this many seconds (0 = off); a guard stop waits at most about 5 s for opencode, returns an empty report if opencode does not answer, and, like `stop`, may leave the turn running inside opencode for a while (`send_message` then waits for the interrupt, up to `SUBHARNESS_HTTP_TIMEOUT_MS`) |
 | `SUBHARNESS_TIMEOUT` | `0` | hard limit on a run's seconds (0 = off) |
 | `SUBHARNESS_LOOP_COMPACTIONS` | `2` | editing: context compactions without an edit before a nudge |
 | `SUBHARNESS_STALL_STEPS` | `40` | editing: steps without an edit before a nudge |

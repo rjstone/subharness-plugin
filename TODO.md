@@ -4,17 +4,14 @@ Open work for subharness and the harness plugin template it is built from. The l
 [`AGENTS.md`](AGENTS.md). Done items are removed (the history is in
 git).
 
-## Runtime test findings (v0.2.2, 2026-12-05)
+## Runtime test findings (v0.2.3, 2026-12-05)
 
-From a separate test session (Claude Code, opencode 2.4.5, cheap opencode-go models); the
-findings are fixed except:
+Second runtime test (Claude Code, opencode 2.4.5, a paused server). Fixed on `fix/testing-2-findings`:
+F4 (a guard stop took two graces) and F5 (a late interrupt ended a resumed turn empty).
 
-- [ ] Low priority: a guard stop abandons its `interrupt` after the grace period, but the call may
-  still reach a paused opencode that resumes within the HTTP timeout; if `send_message` resumed
-  the same session meanwhile, that stale interrupt could abort the new turn.
-- [ ] Not yet tested: a restart of the real harness, two real Claude Code windows, runtime runs
-  in other harnesses, whether the reader's grep tool can see `.git/config` (ripgrep skips hidden
-  folders by default; check live).
+- F2, accepted: grep's `path` can point at `.git`, so it can show `.git/config` (README "Known gaps").
+- [ ] Not yet tested: a restart of the real harness, two real Claude Code windows, runtime runs in
+  other harnesses.
 
 ## subharness
 
