@@ -38,6 +38,24 @@ anything on `main` ships with every install (the user, 2026-12-05).
   script and the shared-file list, see "Staying in step with the template") is unchanged until
   the idea has settled (the user, 2026-12-05).
 
+## npm package (trial in this repo, the user, 2026-12-05)
+
+The MCP server is published as `subharness-mcp` from `mcp/` (design: `docs/superpowers/specs/2026-12-05-npm-package-design.md`
+on the `maintenance` branch). `mcp/package.json`'s version equals `plugin.config.json`'s:
+`scripts/release-extra.sh` sets it at release and `scripts/ci.sh` checks it.
+
+- `.github/workflows/npm-relay.yml`: when `release` completes on the default branch, finds the
+  `vX.Y.Z` tag at that commit and dispatches `npm-publish.yml` on it (the release workflow tags with
+  `GITHUB_TOKEN`, whose events start no other workflow). No secrets, no `id-token`.
+- `.github/workflows/npm-publish.yml`: refuses any ref but a `vX.Y.Z` tag equal to the package version;
+  runs in the GitHub environment `npm` (2-minute wait, deployment tags `v*.*.*`) and runs
+  `npm stage publish`, so every release waits for the maintainer's 2FA approval on npmjs.com.
+- Credentials: variable `USE_TOKEN` = `1` passes the secret `NPM_TOKEN` (a staging token) to the
+  publish step, the way for the first publish; `0` or unset passes no token and relies on trusted
+  publishing (OIDC).
+- `mcp/servers.json` still runs the local bundle. Switching it to a pinned `npx` is a later step (`TODO.md`).
+- `mcp/LICENSE` is copied in by the publish workflow only; it is git-ignored.
+
 <!-- template-reference: everything below is copied from rjstone/harness-plugin-template; change it there, then apply it (see "Staying in step with the template") -->
 ## Making a plugin from the template
 

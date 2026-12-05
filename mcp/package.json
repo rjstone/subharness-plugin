@@ -1,21 +1,35 @@
 {
   "name": "subharness-mcp",
-  "private": true,
+  "version": "0.2.3",
+  "description": "MCP server that runs subagents on any model opencode can reach (the subharness plugin, bundled into one file).",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rjstone/subharness-plugin.git",
+    "directory": "mcp"
+  },
+  "homepage": "https://github.com/rjstone/subharness-plugin#readme",
   "type": "module",
-  "bin": { "subharness-mcp": "dist/server.js" },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "bin": {
+    "subharness-mcp": "dist/server.js"
+  },
+  "files": [
+    "dist/server.js"
+  ],
   "scripts": {
     "test": "node --test test/*.test.ts",
     "typecheck": "tsc -p .",
     "bundle": "node scripts/bundle.mjs",
     "bundle:check": "node scripts/bundle.mjs --check"
   },
-  "dependencies": {
-    "@modelcontextprotocol/sdk": "1.32.2",
-    "zod": "4.6.7"
-  },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@types/node": "^22",
     "esbuild": "0.28.2",
-    "typescript": "~5.9.0"
+    "typescript": "~5.9.0",
+    "zod": "4.6.7"
   }
 }

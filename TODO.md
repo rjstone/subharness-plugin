@@ -25,11 +25,11 @@ F4 (a guard stop took two graces) and F5 (a late interrupt ended a resumed turn 
 
 ## subharness
 
-- [ ] **Publish to npm** (`subharness-mcp`, or a scoped name if taken) with trusted publishing
-  (OIDC) in the release workflow, then switch `mcp/servers.json` to a pinned
-  `npx -y subharness-mcp@<version>`, keeping the local bundle as the documented alternative.
-  Template changes it needs (a `{version}` placeholder, a publish step) go into the template or
-  `plugin-marketplace` first.
+- [ ] After the first approved npm publish (`subharness-mcp`): add the trusted publisher on
+  npmjs.com (repo `rjstone/subharness-plugin`, workflow `npm-publish.yml`, environment `npm`), set
+  the variable `USE_TOKEN=0`, delete the secret `NPM_TOKEN` and revoke it on npmjs.com.
+- [ ] Switch `mcp/servers.json` to a pinned `npx -y subharness-mcp@<version>`, keeping the local
+  bundle as the documented alternative.
 - [ ] **Confirm `clientInfo` for Cursor, Antigravity, Kiro, Devin and Amp (Grok Build is done: `grok-shell-` prefix, verified live) with a
   logged-in probe**, and add exact names to the detection list (`mcp/src/client.ts`). Native
   shapes and install outputs are done for Gemini CLI, Antigravity, Cursor, Codex, Copilot CLI,

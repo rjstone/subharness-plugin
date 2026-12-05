@@ -106,6 +106,9 @@ explain how to use them.
 Each server keeps its tasks in `$XDG_STATE_HOME/subharness` (else `~/.local/state/subharness`);
 set `SUBHARNESS_STATE_DIR` in the server's environment to change that.
 
+The server is also published on npm as `subharness-mcp` (from the first approved release on; until
+then it is not there): `npx -y subharness-mcp` starts it for any MCP client, without the plugin.
+
 ## Requirements
 
 - Node 22.18 or later.

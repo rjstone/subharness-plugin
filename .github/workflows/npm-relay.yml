@@ -1,0 +1,35 @@
+# Starts npm-publish.yml after a release. The release workflow tags with GITHUB_TOKEN, whose events
+# start no other workflow (except workflow_dispatch), so this one watches it finish and dispatches
+# the publish on the release tag. No secrets and no id-token here. Not template-shared; see
+# AGENTS.md "npm package".
+name: npm-relay
+on:
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+permissions:
+  actions: write
+  contents: read
+jobs:
+  relay:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch npm-publish on the release tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          # ls-remote lists an annotated tag's commit on its peeled "^{}" line, a lightweight tag's on its own.
+          tags=$(git ls-remote --tags "https://github.com/$REPO" 'refs/tags/v*' |
+            awk -v sha="$HEAD_SHA" '$1 == sha { sub("refs/tags/", "", $2); sub(/\^\{\}$/, "", $2); print $2 }')
+          tag=$(printf '%s\n' "$tags" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
+          if [ -z "$tag" ]; then
+            echo "no vX.Y.Z tag at $HEAD_SHA: not a release, nothing to publish"
+            exit 0
+          fi
+          echo "dispatching npm-publish.yml on $tag"
+          gh api -X POST "repos/$REPO/actions/workflows/npm-publish.yml/dispatches" -f ref="$tag"
