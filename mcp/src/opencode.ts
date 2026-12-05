@@ -37,7 +37,9 @@ export function parseModel(s: string): ModelRef {
   return ref;
 }
 
-const EVENT_TYPES = [
+/** The event types the client subscribes to; mapEvent only ever sees these. */
+export const EVENT_TYPES = [
+  "session.execution.started", // the run's own turn start (turn_started); without it a run ignores every event
   "session.step.started",
   "session.tool.input.started",
   "session.tool.called",

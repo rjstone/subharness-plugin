@@ -37160,6 +37160,8 @@ function parseModel(s) {
   return ref;
 }
 var EVENT_TYPES = [
+  "session.execution.started",
+  // the run's own turn start (turn_started); without it a run ignores every event
   "session.step.started",
   "session.tool.input.started",
   "session.tool.called",
