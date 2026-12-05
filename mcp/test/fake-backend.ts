@@ -28,6 +28,8 @@ export class FakeBackend implements Backend {
   ];
   /** When true, a prompt first gets a stale `idle` (an earlier turn's late interrupt) before its turn starts. */
   staleIdleOnPrompt = false;
+  /** With staleIdleOnPrompt: only for the Nth prompt on (1 = every prompt, 2 = from the first nudge or resume). */
+  staleIdleMinPrompt = 1;
   /** When true, interrupt hangs until releaseInterrupts() (an opencode that stopped answering). */
   interruptHangs = false;
   /** When true, lastReply hangs until releaseInterrupts(). */
@@ -59,16 +61,18 @@ export class FakeBackend implements Backend {
   async prompt(id: string, o: { text: string; agent: string; model?: string }): Promise<void> {
     await this.start();
     this.prompts.push({ id, ...o });
-    if (this.staleIdleOnPrompt) setTimeout(() => this.#emit(id, { type: "idle" }), 5);
+    const stale = this.staleIdleOnPrompt && this.prompts.length >= this.staleIdleMinPrompt;
+    if (stale) setTimeout(() => this.#emit(id, { type: "idle" }), 5);
     if (this.stepEveryMs !== undefined) {
       let n = 0;
-      this.#emit(id, { type: "turn_started" });
+      const begin = () => { this.#emit(id, { type: "turn_started" });
       const iv = setInterval(() => {
         if (this.stepLimit !== undefined && n >= this.stepLimit) return;
         n++;
         this.#emit(id, { type: "step" });
       }, this.stepEveryMs);
-      this.#intervals.set(id, iv);
+      this.#intervals.set(id, iv); };
+      if (stale) setTimeout(begin, 15); else begin();
       return;
     }
     const t = setTimeout(() => {

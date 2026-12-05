@@ -39,6 +39,7 @@ export function parseModel(s: string): ModelRef {
 
 /** The event types the client subscribes to; mapEvent only ever sees these. */
 export const EVENT_TYPES = [
+  "session.inbox.delivered", // also a turn start: a prompt delivered into a still-running execution has no execution.started
   "session.execution.started", // the run's own turn start (turn_started); without it a run ignores every event
   "session.step.started",
   "session.tool.input.started",
@@ -498,8 +499,13 @@ function mapEvent(type: string, d: Record<string, any>, tools: Map<string, { nam
     // Observed with opencode 2.4.5 (server paused, interrupt abandoned, then resumed with an immediate new message):
     // the OLD turn's step/tool/failed events and its session.execution.interrupted arrive first, then the new
     // message's session.inbox.enqueued, session.execution.started, session.inbox.delivered, and its own events,
-    // ending in session.execution.succeeded. So a run ignores end events until its own execution.started.
-    case "session.execution.started": return [{ type: "turn_started" }];
+    // ending in session.execution.succeeded. So a run ignores events until its own execution.started.
+    // Also observed: a prompt sent while an execution is running gets session.inbox.enqueued (delivery "steer") and
+    // NO new execution.started; session.inbox.delivered follows when the current step ends, then its answer, and one
+    // execution.succeeded ends the single execution. Hence inbox.delivered is a turn start too. Failures (HTTP 401,
+    // 500, refused connection) always come after an execution.started.
+    case "session.execution.started":
+    case "session.inbox.delivered": return [{ type: "turn_started" }];
     case "session.step.started": return [{ type: "step" }];
     case "session.tool.input.started":
       if (typeof d.id === "string") tools.set(d.id, { name: String(d.name ?? "") });

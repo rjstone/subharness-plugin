@@ -163,6 +163,23 @@ test("execution.failed becomes an error event then idle", async () => {
   } finally { await b.stop(); await fake.stop(); }
 });
 
+test("inbox.delivered also marks the start of the run's turn", async () => {
+  const fake = await startFake({
+    password: "pw",
+    onPrompt: (f, id) => { f.emit("session.inbox.delivered", { sessionID: id }); f.emit("session.step.started", { sessionID: id }); },
+  });
+  const b = urlBackend(fake);
+  try {
+    const id = await b.createSession({ cwd: "/w", title: "t" });
+    const ac = new AbortController();
+    const got: BackendEvent[] = [];
+    const done = (async () => { for await (const e of b.events(id, ac.signal)) { got.push(e); if (e.type === "step") ac.abort(); } })();
+    await b.prompt(id, { text: "x", agent: "build" });
+    await done;
+    assert.deepEqual(got, [{ type: "turn_started" }, { type: "step" }]);
+  } finally { await b.stop(); await fake.stop(); }
+});
+
 test("models() marks free models; agents() leaves hidden ones out", async () => {
   const fake = await startFake({ password: "pw", lazyCalls: 3 });
   const b = urlBackend(fake);

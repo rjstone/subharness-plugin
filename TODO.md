@@ -16,6 +16,11 @@ F4 (a guard stop took two graces) and F5 (a late interrupt ended a resumed turn 
 - Passed with real Claude Code windows (testing 2): a harness killed mid-task leaves the task
   `interrupted` and `send_message` resumes it; two windows share the task list and refuse `stop`
   and `send_message` on the other window's running task.
+- [ ] Provider retries: on a 5xx or a transport error opencode retries (`session.retry.scheduled`, up to ~11
+  attempts with backoff; ~85 s for a refused connection, longer for a 500) and each retry emits a new
+  `session.step.started`, so the idle guard never fires and the step counters grow (which can trigger
+  `SUBHARNESS_READ_STEPS` / `STALL_STEPS`). Consider mapping retry events to their own event: not a step,
+  and reported in progress ("retrying, attempt n").
 - [ ] Not yet tested: runtime runs in harnesses other than Claude Code.
 
 ## subharness

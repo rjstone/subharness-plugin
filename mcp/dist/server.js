@@ -37160,6 +37160,8 @@ function parseModel(s) {
   return ref;
 }
 var EVENT_TYPES = [
+  "session.inbox.delivered",
+  // also a turn start: a prompt delivered into a still-running execution has no execution.started
   "session.execution.started",
   // the run's own turn start (turn_started); without it a run ignores every event
   "session.step.started",
@@ -37604,8 +37606,13 @@ function mapEvent(type, d, tools) {
     // Observed with opencode 2.4.5 (server paused, interrupt abandoned, then resumed with an immediate new message):
     // the OLD turn's step/tool/failed events and its session.execution.interrupted arrive first, then the new
     // message's session.inbox.enqueued, session.execution.started, session.inbox.delivered, and its own events,
-    // ending in session.execution.succeeded. So a run ignores end events until its own execution.started.
+    // ending in session.execution.succeeded. So a run ignores events until its own execution.started.
+    // Also observed: a prompt sent while an execution is running gets session.inbox.enqueued (delivery "steer") and
+    // NO new execution.started; session.inbox.delivered follows when the current step ends, then its answer, and one
+    // execution.succeeded ends the single execution. Hence inbox.delivered is a turn start too. Failures (HTTP 401,
+    // 500, refused connection) always come after an execution.started.
     case "session.execution.started":
+    case "session.inbox.delivered":
       return [{ type: "turn_started" }];
     case "session.step.started":
       return [{ type: "step" }];
@@ -38136,10 +38143,15 @@ async function runTask(deps, rec, text3, signal) {
   const interrupt = () => {
     const p = backend.interrupt(rec.id).catch(() => {
     });
-    pending?.set(rec.id, p);
-    void p.then(() => {
-      if (pending?.get(rec.id) === p) pending.delete(rec.id);
-    });
+    if (pending) {
+      const prev = pending.get(rec.id);
+      const all = prev ? Promise.all([prev, p]).then(() => {
+      }) : p;
+      pending.set(rec.id, all);
+      void all.then(() => {
+        if (pending.get(rec.id) === all) pending.delete(rec.id);
+      });
+    }
     return p;
   };
   let interruptTimedOut = false;
@@ -38170,7 +38182,6 @@ async function runTask(deps, rec, text3, signal) {
   const interval = setInterval(() => wake("tick"), tickMs);
   interval.unref();
   try {
-    turnStarted = false;
     await backend.prompt(rec.id, { text: text3, agent: rec.agent, model: rec.model });
     while (!outcome) {
       const r = await Promise.race([next, tick, aborted2]);
@@ -38544,7 +38555,14 @@ function createOps(server2, deps) {
       run.release = release;
       return ac.signal.aborted ? Promise.resolve(rec) : runTask({ cfg, backend, registry: writer, guardGraceMs: Math.min(stopGraceMs, 5e3), pendingInterrupts }, rec, prompt, ac.signal);
     });
-    const promise2 = (stale ? Promise.race([bounded(stale, cfg.httpTimeoutMs), new Promise((resolve4) => ac.signal.addEventListener("abort", () => resolve4(), { once: true }))]).then(go) : go()).catch((e) => {
+    let onAbort;
+    const promise2 = (stale ? Promise.race([bounded(stale, cfg.httpTimeoutMs), new Promise((resolve4) => {
+      onAbort = () => resolve4();
+      ac.signal.addEventListener("abort", onAbort, { once: true });
+    })]).then(() => {
+      if (onAbort) ac.signal.removeEventListener("abort", onAbort);
+      return ac.signal.aborted ? rec : go();
+    }) : go()).catch((e) => {
       if (run.detached) return rec;
       rec.status = "failed";
       rec.error = e instanceof Error ? e.message : String(e);

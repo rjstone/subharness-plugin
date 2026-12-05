@@ -17,8 +17,9 @@ export interface RunDeps {
   /** The longest a guard stop waits for opencode to answer the interrupt, and then the reply read (default 5000 ms). */
   guardGraceMs?: number;
   /**
-   * Interrupts a guard stop gave up on, by task id. runTask adds one when the server did not answer in time and
-   * removes it once it settles; send_message awaits it (bounded) before sending a new turn to that task.
+   * Interrupts in flight, by task id (guard stops, nudges and caller stops). runTask adds each one when it is sent,
+   * chained after an earlier one still pending, and removes it once it settles; the run that send_message starts
+   * awaits it (bounded) before sending a new turn to that task.
    */
   pendingInterrupts?: Map<string, Promise<void>>;
 }
@@ -123,8 +124,12 @@ export async function runTask(deps: RunDeps, rec: TaskRecord, text: string, sign
   const pending = deps.pendingInterrupts;
   const interrupt = () => {
     const p = backend.interrupt(rec.id).catch(() => {});
-    pending?.set(rec.id, p);
-    void p.then(() => { if (pending?.get(rec.id) === p) pending.delete(rec.id); });
+    if (pending) {
+      const prev = pending.get(rec.id);
+      const all: Promise<void> = prev ? Promise.all([prev, p]).then(() => {}) : p;
+      pending.set(rec.id, all);
+      void all.then(() => { if (pending.get(rec.id) === all) pending.delete(rec.id); });
+    }
     return p;
   };
   let interruptTimedOut = false;
@@ -156,7 +161,6 @@ export async function runTask(deps: RunDeps, rec: TaskRecord, text: string, sign
   const interval = setInterval(() => wake("tick"), tickMs);
   interval.unref();
   try {
-    turnStarted = false;
     await backend.prompt(rec.id, { text, agent: rec.agent, model: rec.model });
     while (!outcome) {
       const r = await Promise.race([next, tick, aborted]);
@@ -176,7 +180,8 @@ export async function runTask(deps: RunDeps, rec: TaskRecord, text: string, sign
           turnStarted = true;
           monitor.observe(ev, now()); // counts as activity for the idle guard
         } else if (!turnStarted) {
-          // a stale event of an earlier turn: ignored
+          // A stale event of an earlier turn: ignored. Deliberately not activity for the idle guard either, so a
+          // session still busy with an old turn can be idle-stopped.
         } else if (ev.type === "error") {
           providerError = ev.message;
         } else if (ev.type === "idle") {

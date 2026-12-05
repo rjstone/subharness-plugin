@@ -173,7 +173,7 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
   const running = new Map<string, Run>();
   // Ids a send_message is preparing (awaiting the backend) before its run is registered in `running`.
   const reserved = new Set<string>();
-  // Interrupts a guard stop abandoned (the server did not answer in time), by task id; see RunDeps.
+  // Interrupts in flight (every one a run sends), by task id; see RunDeps.
   const pendingInterrupts = new Map<string, Promise<void>>();
 
   const startRun = (rec: TaskRecord, prompt: string) => {
@@ -190,8 +190,10 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
         run.release = release;
         return ac.signal.aborted ? Promise.resolve(rec) : runTask({ cfg, backend, registry: writer, guardGraceMs: Math.min(stopGraceMs, 5000), pendingInterrupts }, rec, prompt, ac.signal);
       });
+    let onAbort: (() => void) | undefined;
     const promise = (stale
-      ? Promise.race([bounded(stale, cfg.httpTimeoutMs), new Promise<void>((resolve) => ac.signal.addEventListener("abort", () => resolve(), { once: true }))]).then(go)
+      ? Promise.race([bounded(stale, cfg.httpTimeoutMs), new Promise<void>((resolve) => { onAbort = () => resolve(); ac.signal.addEventListener("abort", onAbort, { once: true }); })])
+        .then(() => { if (onAbort) ac.signal.removeEventListener("abort", onAbort); return ac.signal.aborted ? rec : go(); })
       : go())
       .catch((e) => {
         if (run.detached) return rec;

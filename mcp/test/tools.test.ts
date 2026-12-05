@@ -637,8 +637,36 @@ test("a send_message waiting for an abandoned interrupt can be stopped while que
     const s = await t.call("stop", { task_id: id });
     assert.doesNotMatch(s.text, /not running/);
     assert.equal(t.backend.prompts.length, 1);
+    t.backend.interruptHangs = false;
+    t.backend.releaseInterrupts();
+    await sleep(400);
+    assert.equal(t.backend.prompts.length, 1, "a run stopped while queued sends no prompt");
+    assert.match((await t.call("wait", { task_id: id })).text, /status: stopped/);
   } finally {
     t.backend.releaseInterrupts();
+    await t.close();
+  }
+});
+
+test("a stale idle before a nudge prompt's own turn starts is ignored", async () => {
+  const t = await setup({ SUBHARNESS_STALL_STEPS: "3", SUBHARNESS_IDLE_TIMEOUT: "2" }, undefined, undefined, 300);
+  try {
+    const git = (...a: string[]) => execFileSync("git", ["-C", t.project, ...a], { stdio: "pipe" });
+    git("init", "-q");
+    writeFileSync(join(t.project, "a.txt"), "a\n");
+    git("add", ".");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
+    t.backend.stepEveryMs = 20;
+    t.backend.stepLimit = 3;
+    t.backend.staleIdleOnPrompt = true;
+    t.backend.staleIdleMinPrompt = 2; // only the nudge prompt gets a stale idle
+    const r = await t.call("agent", { prompt: "x", description: "nudge", subagent_type: "subharness-editor", isolation: "worktree", cwd: t.project, run_in_background: true });
+    const id = taskId(r.text)!;
+    let w = await t.call("wait", { task_id: id });
+    for (let i = 0; i < 8 && /status: (running|queued)/.test(w.text); i++) w = await t.call("wait", { task_id: id });
+    assert.ok(t.backend.prompts.length >= 2, "a nudge was sent");
+    assert.doesNotMatch(w.text, /status: completed/, "the stale idle did not end the run");
+  } finally {
     await t.close();
   }
 });
