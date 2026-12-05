@@ -26,6 +26,8 @@ export class FakeBackend implements Backend {
   ];
   /** When true, interrupt hangs until releaseInterrupts() (an opencode that stopped answering). */
   interruptHangs = false;
+  /** When true, lastReply hangs until releaseInterrupts(). */
+  lastReplyHangs = false;
   #hung: (() => void)[] = [];
   stopped = 0;
   #n = 0;
@@ -104,6 +106,7 @@ export class FakeBackend implements Backend {
   }
 
   async lastReply(id: string): Promise<string> {
+    if (this.lastReplyHangs) await new Promise<void>((r) => this.#hung.push(r));
     return this.#replies.get(id) ?? "";
   }
 

@@ -38038,6 +38038,19 @@ function linksLeaving(dir, lsFiles, excludeDotGit) {
 }
 
 // src/runner.ts
+async function bounded(p, ms) {
+  let timer;
+  try {
+    return await Promise.race([
+      p.catch(() => void 0),
+      new Promise((resolve4) => {
+        timer = setTimeout(() => resolve4(void 0), ms);
+      })
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 var SAVE_EVERY_MS = 1e3;
 var DOT_GIT_MODIFIED = "worktree .git was modified by the subagent; restored";
 function checkInterruptedWorktrees(registry2, now = Date.now) {
@@ -38070,6 +38083,7 @@ async function runTask(deps, rec, text3, signal) {
   const { cfg, backend, registry: registry2 } = deps;
   const now = deps.now ?? Date.now;
   const tickMs = deps.tickMs ?? 1e3;
+  const grace = deps.guardGraceMs ?? 5e3;
   const finish = (status, error62) => {
     rec.status = status;
     if (error62 === void 0) delete rec.error;
@@ -38159,8 +38173,8 @@ async function runTask(deps, rec, text3, signal) {
             pendingNudge = v.message;
             await interrupt();
           } else if (v.kind === "stop") {
-            await interrupt();
             outcome = { status: "stopped", error: `stopped by the run guard: ${v.reason}` };
+            await bounded(interrupt(), grace);
           }
           saveSoon();
         }
@@ -38168,8 +38182,8 @@ async function runTask(deps, rec, text3, signal) {
       if (!outcome) {
         const t = monitor.checkTime(now());
         if (t.kind === "stop") {
-          await interrupt();
           outcome = { status: "stopped", error: `stopped by the run guard: ${t.reason}` };
+          await bounded(interrupt(), grace);
         }
       }
     }
@@ -38182,7 +38196,13 @@ async function runTask(deps, rec, text3, signal) {
   sync();
   let report2 = "";
   try {
-    report2 = await backend.lastReply(rec.id);
+    if (outcome.status === "completed") report2 = await backend.lastReply(rec.id);
+    else {
+      const read = backend.lastReply(rec.id);
+      read.catch(() => {
+      });
+      report2 = await bounded(read, grace) ?? "";
+    }
   } catch (e) {
     if (outcome.status === "completed") outcome = { status: "failed", error: `could not read the reply: ${message(e)}` };
   }
@@ -38465,7 +38485,7 @@ function createOps(server2, deps) {
     } };
     const promise2 = limiter.run((release) => {
       run.release = release;
-      return ac.signal.aborted ? Promise.resolve(rec) : runTask({ cfg, backend, registry: writer }, rec, prompt, ac.signal);
+      return ac.signal.aborted ? Promise.resolve(rec) : runTask({ cfg, backend, registry: writer, guardGraceMs: Math.min(stopGraceMs, 5e3) }, rec, prompt, ac.signal);
     }).catch((e) => {
       if (run.detached) return rec;
       rec.status = "failed";

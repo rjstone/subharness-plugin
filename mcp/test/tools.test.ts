@@ -508,6 +508,27 @@ test("stop interrupts a running task and returns the partial text", async () => 
   }
 });
 
+test("an idle-timeout stop does not wait for an opencode that stopped answering", async () => {
+  const t = await setup({ SUBHARNESS_IDLE_TIMEOUT: "1" }, undefined, undefined, 300);
+  try {
+    t.backend.delayMs = 60_000; // the turn never finishes and emits nothing
+    t.backend.interruptHangs = true; // nor does opencode answer the interrupt
+    t.backend.lastReplyHangs = true; // or the reply read
+    const r = await t.call("agent", { prompt: "x", description: "idle", run_in_background: true });
+    const id = taskId(r.text)!;
+    const started = Date.now();
+    let w = await t.call("wait", { task_id: id });
+    for (let i = 0; i < 8 && !/status: stopped/.test(w.text); i++) w = await t.call("wait", { task_id: id });
+    assert.ok(Date.now() - started < 4500, `stopped within the idle limit plus the grace (${Date.now() - started} ms)`);
+    assert.match(w.text, /status: stopped/);
+    assert.match(w.text, /run guard: idle/);
+  } finally {
+    t.backend.releaseInterrupts();
+    t.backend.lastReplyHangs = false;
+    await t.close();
+  }
+});
+
 test("stop gives up waiting for a run that does not settle: the task is stopped and its slot freed exactly once", async () => {
   const t = await setup({ SUBHARNESS_MAX_TASKS: "1" }, undefined, undefined, 300);
   try {

@@ -15,11 +15,17 @@ planned tests passed.
   a `:tag` suffix: with `opencode-go` preferred, `"glm 5.3 flash"` is still ambiguous because
   OpenRouter also lists `glm-5.3-flash:tee`. Fixed (design:
   `docs/superpowers/specs/2026-12-05-model-suffix-tiebreak-design.md`).
-- [ ] Unexplained: in one editor run, a legitimate write (`ok.txt`) was refused right after
-  correctly refused writes (`opencode.json`, `.opencode/`); a fresh run wrote it. Being isolated
-  in the test session (first suspect: a rejected permission rejecting the other pending ones).
-- [ ] Not yet tested: the real 45 s foreground limit, `SUBHARNESS_IDLE_TIMEOUT`, a restart of the
-  real harness, two real Claude Code windows, runtime runs in other harnesses.
+- [x] Idle-stop bug: with `SUBHARNESS_IDLE_TIMEOUT=20` and the opencode server paused
+  (`kill -STOP`), the task stayed `running` until +120-150 s, then `stopped by the run guard:
+  idle`: the guard stop awaited `interrupt()` and the final `lastReply()`, each up to
+  `SUBHARNESS_HTTP_TIMEOUT_MS` (60 s) on a hung server. Fixed: the outcome is set first and both
+  calls wait at most the grace period (`guardGraceMs`, 5 s or `stopGraceMs` if smaller).
+- [x] Closed, not reproduced: in one editor run a legitimate write (`ok.txt`) was refused right
+  after correctly refused writes; not seen again in 8 runs. Likely the model claiming a refusal
+  without trying the write.
+- [x] The real 45 s foreground limit: passed (`SUBHARNESS_IDLE_TIMEOUT` is now tested too).
+- [ ] Not yet tested: a restart of the real harness, two real Claude Code windows, runtime runs
+  in other harnesses.
 
 ## subharness
 
