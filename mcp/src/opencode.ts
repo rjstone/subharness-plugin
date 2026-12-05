@@ -493,6 +493,11 @@ export class OpencodeBackend implements Backend {
 
 function mapEvent(type: string, d: Record<string, any>, tools: Map<string, { name: string; path?: string }>): BackendEvent[] {
   switch (type) {
+    // Observed with opencode 2.4.5 (server paused, interrupt abandoned, then resumed with an immediate new message):
+    // the OLD turn's step/tool/failed events and its session.execution.interrupted arrive first, then the new
+    // message's session.inbox.enqueued, session.execution.started, session.inbox.delivered, and its own events,
+    // ending in session.execution.succeeded. So a run ignores end events until its own execution.started.
+    case "session.execution.started": return [{ type: "turn_started" }];
     case "session.step.started": return [{ type: "step" }];
     case "session.tool.input.started":
       if (typeof d.id === "string") tools.set(d.id, { name: String(d.name ?? "") });

@@ -37,6 +37,7 @@ export async function bounded<T>(p: Promise<T>, ms: number): Promise<T | undefin
 }
 
 const SAVE_EVERY_MS = 1000;
+// Only a turn that ends before its first step (or text) is caught; one that was aborted after some output still completes.
 export const EMPTY_TURN = "the turn ended without an answer; it may have been interrupted";
 export const DOT_GIT_MODIFIED = "worktree .git was modified by the subagent; restored";
 
@@ -118,9 +119,14 @@ export async function runTask(deps: RunDeps, rec: TaskRecord, text: string, sign
     if (signal.aborted) resolve("abort");
     else signal.addEventListener("abort", () => resolve("abort"), { once: true });
   });
-  const interrupt = () => backend.interrupt(rec.id).catch(() => {});
-  // An interrupt the server did not answer within the grace: remembered for send_message (see RunDeps).
+  // Every interrupt this run sends is remembered until it settles, so send_message can wait for one still in flight (see RunDeps).
   const pending = deps.pendingInterrupts;
+  const interrupt = () => {
+    const p = backend.interrupt(rec.id).catch(() => {});
+    pending?.set(rec.id, p);
+    void p.then(() => { if (pending?.get(rec.id) === p) pending.delete(rec.id); });
+    return p;
+  };
   let interruptTimedOut = false;
   let guardDeadline = 0;
   const boundedInterrupt = async () => {
@@ -132,19 +138,16 @@ export async function runTask(deps: RunDeps, rec: TaskRecord, text: string, sign
       new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), grace); }),
     ]);
     clearTimeout(timer);
-    if (!answered) {
-      interruptTimedOut = true;
-      if (pending) {
-        pending.set(rec.id, p);
-        void p.then(() => { if (pending.get(rec.id) === p) pending.delete(rec.id); });
-      }
-    }
+    interruptTimedOut = !answered; // per call: a later answered interrupt must not inherit an earlier timeout
   };
   let guardStopped = false;
   let output = false; // any text, step, edit or compaction event in this run
   let outcome: { status: TaskRecord["status"]; error?: string } | undefined;
   let providerError: string | undefined;
   let pendingNudge: string | undefined;
+  // True once the turn this run prompted has started (execution.started after the prompt). Events before that
+  // belong to an earlier turn, e.g. a late interrupt landing on a session we just prompted, and are dropped.
+  let turnStarted = false;
 
   // One timer for the whole run wakes the loop when no event comes; the time guards are checked on every
   // pass, so a stream of events that never pauses cannot starve them.
@@ -153,6 +156,7 @@ export async function runTask(deps: RunDeps, rec: TaskRecord, text: string, sign
   const interval = setInterval(() => wake("tick"), tickMs);
   interval.unref();
   try {
+    turnStarted = false;
     await backend.prompt(rec.id, { text, agent: rec.agent, model: rec.model });
     while (!outcome) {
       const r = await Promise.race([next, tick, aborted]);
@@ -168,13 +172,19 @@ export async function runTask(deps: RunDeps, rec: TaskRecord, text: string, sign
       } else {
         next = pull();
         const ev = r.value;
-        if (ev.type === "error") {
+        if (ev.type === "turn_started") {
+          turnStarted = true;
+          monitor.observe(ev, now()); // counts as activity for the idle guard
+        } else if (!turnStarted) {
+          // a stale event of an earlier turn: ignored
+        } else if (ev.type === "error") {
           providerError = ev.message;
         } else if (ev.type === "idle") {
           if (pendingNudge !== undefined) {
             const nudge = pendingNudge;
             pendingNudge = undefined;
             providerError = undefined;
+            turnStarted = false;
             await backend.prompt(rec.id, { text: nudge, agent: rec.agent, model: rec.model });
             monitor.nudged();
             sync();

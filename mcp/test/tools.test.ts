@@ -585,13 +585,101 @@ test("send_message stops waiting for an abandoned interrupt after the HTTP timeo
     let w = await t.call("wait", { task_id: id });
     for (let i = 0; i < 8 && !/status: stopped/.test(w.text); i++) w = await t.call("wait", { task_id: id });
     t.backend.delayMs = 0;
-    const sent = t.call("send_message", { task_id: id, message: "again", run_in_background: true });
+    const sent = await t.call("send_message", { task_id: id, message: "again", run_in_background: true });
+    assert.match(sent.text, /status: (queued|running)/, "a background send_message returns at once");
     await sleep(100);
     assert.equal(t.backend.prompts.length, 1);
-    await sent;
+    await t.call("wait", { task_id: id });
     assert.equal(t.backend.prompts.length, 2, "sent after the bound although the interrupt never settled");
   } finally {
     t.backend.releaseInterrupts();
+    await t.close();
+  }
+});
+
+test("send_message waits for the interrupt of a caller stop that was given up on", async () => {
+  const t = await setup({ SUBHARNESS_HTTP_TIMEOUT_MS: "1500" }, undefined, undefined, 300);
+  try {
+    t.backend.delayMs = 60_000;
+    t.backend.interruptHangs = true;
+    const r = await t.call("agent", { prompt: "x", description: "hung", run_in_background: true });
+    const id = taskId(r.text)!;
+    await sleep(50);
+    const s = await t.call("stop", { task_id: id });
+    assert.match(s.text, /did not settle/);
+    t.backend.delayMs = 0;
+    const sent = await t.call("send_message", { task_id: id, message: "again", run_in_background: true });
+    assert.match(sent.text, /status: (queued|running)/);
+    await sleep(300);
+    assert.equal(t.backend.prompts.length, 1, "the new prompt waits for the stop's interrupt");
+    t.backend.interruptHangs = false;
+    t.backend.releaseInterrupts();
+    const w = await t.call("wait", { task_id: id });
+    assert.equal(t.backend.prompts.length, 2);
+    assert.match(w.text, /status: completed/);
+  } finally {
+    t.backend.releaseInterrupts();
+    await t.close();
+  }
+});
+
+test("a send_message waiting for an abandoned interrupt can be stopped while queued", async () => {
+  const t = await setup({ SUBHARNESS_IDLE_TIMEOUT: "1" }, undefined, undefined, 300);
+  try {
+    t.backend.delayMs = 60_000;
+    t.backend.interruptHangs = true;
+    const r = await t.call("agent", { prompt: "x", description: "idle", run_in_background: true });
+    const id = taskId(r.text)!;
+    let w = await t.call("wait", { task_id: id });
+    for (let i = 0; i < 8 && !/status: stopped/.test(w.text); i++) w = await t.call("wait", { task_id: id });
+    const sent = await t.call("send_message", { task_id: id, message: "again", run_in_background: true });
+    assert.match(sent.text, /status: queued/);
+    const s = await t.call("stop", { task_id: id });
+    assert.doesNotMatch(s.text, /not running/);
+    assert.equal(t.backend.prompts.length, 1);
+  } finally {
+    t.backend.releaseInterrupts();
+    await t.close();
+  }
+});
+
+test("a timed-out nudge interrupt does not empty the report of a later guard stop", async () => {
+  const t = await setup({ SUBHARNESS_IDLE_TIMEOUT: "1", SUBHARNESS_STALL_STEPS: "3" }, undefined, undefined, 300);
+  try {
+    const git = (...a: string[]) => execFileSync("git", ["-C", t.project, ...a], { stdio: "pipe" });
+    git("init", "-q");
+    writeFileSync(join(t.project, "a.txt"), "a\n");
+    git("add", ".");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
+    t.backend.stepEveryMs = 20;
+    t.backend.stepLimit = 3;
+    t.backend.interruptHangs = true; // the nudge interrupt times out
+    t.backend.reply = "the report";
+    const r = await t.call("agent", { prompt: "x", description: "nudge", subagent_type: "subharness-editor", isolation: "worktree", cwd: t.project, run_in_background: true });
+    const id = taskId(r.text)!;
+    await sleep(500);
+    t.backend.interruptHangs = false; // the later guard stop's interrupt answers
+    t.backend.releaseInterrupts();
+    let w = await t.call("wait", { task_id: id });
+    for (let i = 0; i < 8 && !/status: stopped/.test(w.text); i++) w = await t.call("wait", { task_id: id });
+    assert.match(w.text, /run guard/);
+    assert.match(w.text, /partial answer/);
+  } finally {
+    t.backend.releaseInterrupts();
+    await t.close();
+  }
+});
+
+test("a stale idle before the run's own turn starts is ignored", async () => {
+  const t = await setup();
+  try {
+    t.backend.staleIdleOnPrompt = true;
+    t.backend.delayMs = 100;
+    const r = await t.call("agent", { prompt: "x", description: "stale" });
+    assert.match(r.text, /status: completed/);
+    assert.match(r.text, /the report/);
+    assert.match(r.text, /steps 2/);
+  } finally {
     await t.close();
   }
 });

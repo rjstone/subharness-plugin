@@ -26,6 +26,8 @@ export class FakeBackend implements Backend {
     { id: "anthropic/claude-opus-5-5", provider: "anthropic", name: "Claude Opus 5.5", free: false, variants: ["high"] },
     { id: "opencode/kimi-k3-free", provider: "opencode", name: "Kimi K3", free: true, variants: [] },
   ];
+  /** When true, a prompt first gets a stale `idle` (an earlier turn's late interrupt) before its turn starts. */
+  staleIdleOnPrompt = false;
   /** When true, interrupt hangs until releaseInterrupts() (an opencode that stopped answering). */
   interruptHangs = false;
   /** When true, lastReply hangs until releaseInterrupts(). */
@@ -57,8 +59,10 @@ export class FakeBackend implements Backend {
   async prompt(id: string, o: { text: string; agent: string; model?: string }): Promise<void> {
     await this.start();
     this.prompts.push({ id, ...o });
+    if (this.staleIdleOnPrompt) setTimeout(() => this.#emit(id, { type: "idle" }), 5);
     if (this.stepEveryMs !== undefined) {
       let n = 0;
+      this.#emit(id, { type: "turn_started" });
       const iv = setInterval(() => {
         if (this.stepLimit !== undefined && n >= this.stepLimit) return;
         n++;
@@ -69,6 +73,7 @@ export class FakeBackend implements Backend {
     }
     const t = setTimeout(() => {
       this.#timers.delete(id);
+      this.#emit(id, { type: "turn_started" });
       for (let i = 0; i < this.steps; i++) this.#emit(id, { type: "step" });
       if (this.failWith) this.#emit(id, { type: "error", message: this.failWith });
       this.#replies.set(id, this.reply);

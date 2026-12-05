@@ -182,12 +182,17 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
     registry.upsert(rec);
     const run: Run = { promise: undefined as unknown as Promise<TaskRecord>, ac, detached: false };
     const writer = { upsert: (r: TaskRecord) => { if (!run.detached) registry.upsert(r); } };
-    const promise = limiter
+    // An interrupt a guard stop or stop abandoned may still land: wait for it (bounded) while the record shows queued, holding no slot.
+    const stale = pendingInterrupts.get(rec.id);
+    const go = () => limiter
       // A run stopped while queued leaves the record alone: a later send_message may own it by then.
       .run((release) => {
         run.release = release;
         return ac.signal.aborted ? Promise.resolve(rec) : runTask({ cfg, backend, registry: writer, guardGraceMs: Math.min(stopGraceMs, 5000), pendingInterrupts }, rec, prompt, ac.signal);
-      })
+      });
+    const promise = (stale
+      ? Promise.race([bounded(stale, cfg.httpTimeoutMs), new Promise<void>((resolve) => ac.signal.addEventListener("abort", () => resolve(), { once: true }))]).then(go)
+      : go())
       .catch((e) => {
         if (run.detached) return rec;
         rec.status = "failed";
@@ -437,9 +442,6 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
           rec.editorShell = cfg.editorShell;
         }
         delete rec.result;
-        // A stale interrupt reaching the new turn would end it empty: let an abandoned one settle first (bounded).
-        const stale = pendingInterrupts.get(id);
-        if (stale) await bounded(stale, cfg.httpTimeoutMs);
         warning = rec.worktree ? undefined : await symlinkWarning(rec.cwd);
         promise = startRun(rec, args.message);
       } finally {

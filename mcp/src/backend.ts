@@ -1,6 +1,7 @@
 // The interface the MCP tools use to run subagents, independent of the engine behind it.
 
 export type BackendEvent =
+  | { type: "turn_started" }
   | { type: "step" }
   | { type: "edit"; path: string }
   | { type: "compaction" }

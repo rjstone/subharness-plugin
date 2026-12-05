@@ -37599,6 +37599,12 @@ var OpencodeBackend = class {
 };
 function mapEvent(type, d, tools) {
   switch (type) {
+    // Observed with opencode 2.4.5 (server paused, interrupt abandoned, then resumed with an immediate new message):
+    // the OLD turn's step/tool/failed events and its session.execution.interrupted arrive first, then the new
+    // message's session.inbox.enqueued, session.execution.started, session.inbox.delivered, and its own events,
+    // ending in session.execution.succeeded. So a run ignores end events until its own execution.started.
+    case "session.execution.started":
+      return [{ type: "turn_started" }];
     case "session.step.started":
       return [{ type: "step" }];
     case "session.tool.input.started":
@@ -38124,9 +38130,16 @@ async function runTask(deps, rec, text3, signal) {
     if (signal.aborted) resolve4("abort");
     else signal.addEventListener("abort", () => resolve4("abort"), { once: true });
   });
-  const interrupt = () => backend.interrupt(rec.id).catch(() => {
-  });
   const pending = deps.pendingInterrupts;
+  const interrupt = () => {
+    const p = backend.interrupt(rec.id).catch(() => {
+    });
+    pending?.set(rec.id, p);
+    void p.then(() => {
+      if (pending?.get(rec.id) === p) pending.delete(rec.id);
+    });
+    return p;
+  };
   let interruptTimedOut = false;
   let guardDeadline = 0;
   const boundedInterrupt = async () => {
@@ -38140,21 +38153,14 @@ async function runTask(deps, rec, text3, signal) {
       })
     ]);
     clearTimeout(timer);
-    if (!answered) {
-      interruptTimedOut = true;
-      if (pending) {
-        pending.set(rec.id, p);
-        void p.then(() => {
-          if (pending.get(rec.id) === p) pending.delete(rec.id);
-        });
-      }
-    }
+    interruptTimedOut = !answered;
   };
   let guardStopped = false;
   let output2 = false;
   let outcome;
   let providerError;
   let pendingNudge;
+  let turnStarted = false;
   let wake;
   let tick = new Promise((resolve4) => {
     wake = resolve4;
@@ -38162,6 +38168,7 @@ async function runTask(deps, rec, text3, signal) {
   const interval = setInterval(() => wake("tick"), tickMs);
   interval.unref();
   try {
+    turnStarted = false;
     await backend.prompt(rec.id, { text: text3, agent: rec.agent, model: rec.model });
     while (!outcome) {
       const r = await Promise.race([next, tick, aborted2]);
@@ -38179,13 +38186,18 @@ async function runTask(deps, rec, text3, signal) {
       } else {
         next = pull();
         const ev = r.value;
-        if (ev.type === "error") {
+        if (ev.type === "turn_started") {
+          turnStarted = true;
+          monitor.observe(ev, now());
+        } else if (!turnStarted) {
+        } else if (ev.type === "error") {
           providerError = ev.message;
         } else if (ev.type === "idle") {
           if (pendingNudge !== void 0) {
             const nudge = pendingNudge;
             pendingNudge = void 0;
             providerError = void 0;
+            turnStarted = false;
             await backend.prompt(rec.id, { text: nudge, agent: rec.agent, model: rec.model });
             monitor.nudged();
             sync();
@@ -38525,10 +38537,12 @@ function createOps(server2, deps) {
     const writer = { upsert: (r) => {
       if (!run.detached) registry2.upsert(r);
     } };
-    const promise2 = limiter.run((release) => {
+    const stale = pendingInterrupts.get(rec.id);
+    const go = () => limiter.run((release) => {
       run.release = release;
       return ac.signal.aborted ? Promise.resolve(rec) : runTask({ cfg, backend, registry: writer, guardGraceMs: Math.min(stopGraceMs, 5e3), pendingInterrupts }, rec, prompt, ac.signal);
-    }).catch((e) => {
+    });
+    const promise2 = (stale ? Promise.race([bounded(stale, cfg.httpTimeoutMs), new Promise((resolve4) => ac.signal.addEventListener("abort", () => resolve4(), { once: true }))]).then(go) : go()).catch((e) => {
       if (run.detached) return rec;
       rec.status = "failed";
       rec.error = e instanceof Error ? e.message : String(e);
@@ -38773,8 +38787,6 @@ ${statusLine(rec)}`, [rec], true));
           rec.editorShell = cfg.editorShell;
         }
         delete rec.result;
-        const stale = pendingInterrupts.get(id);
-        if (stale) await bounded(stale, cfg.httpTimeoutMs);
         warning = rec.worktree ? void 0 : await symlinkWarning(rec.cwd);
         promise2 = startRun(rec, args.message);
       } finally {
