@@ -14,6 +14,21 @@ export interface RunDeps {
   now?: () => number;
   /** How often the time guards are checked (default 1000 ms). */
   tickMs?: number;
+  /** The longest a guard stop waits for opencode to answer the interrupt, and then the reply read (default 5000 ms). */
+  guardGraceMs?: number;
+}
+
+/** Resolves with `p`'s value, or undefined once `ms` pass or `p` fails; the timer is always cleared. */
+async function bounded<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      p.catch(() => undefined),
+      new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), ms); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 const SAVE_EVERY_MS = 1000;
@@ -63,6 +78,7 @@ export async function runTask(deps: RunDeps, rec: TaskRecord, text: string, sign
   const { cfg, backend, registry } = deps;
   const now = deps.now ?? Date.now;
   const tickMs = deps.tickMs ?? 1000;
+  const grace = deps.guardGraceMs ?? 5000;
   const finish = (status: TaskRecord["status"], error?: string) => {
     rec.status = status;
     if (error === undefined) delete rec.error; else rec.error = error;
@@ -142,10 +158,12 @@ export async function runTask(deps: RunDeps, rec: TaskRecord, text: string, sign
           sync();
           if (v.kind === "nudge" && pendingNudge === undefined) {
             pendingNudge = v.message;
-            await interrupt();
+            // Bounded: a hung opencode must not block the loop (the idle and hard guards run in it); the nudge goes out on the next idle event.
+            await bounded(interrupt(), grace);
           } else if (v.kind === "stop") {
-            await interrupt();
             outcome = { status: "stopped", error: `stopped by the run guard: ${v.reason}` };
+            // An interrupt abandoned after the grace may still reach opencode later (a paused server resuming); a send_message that resumed the same session by then could have its new turn aborted (TODO.md).
+            await bounded(interrupt(), grace);
           }
           saveSoon();
         }
@@ -153,8 +171,9 @@ export async function runTask(deps: RunDeps, rec: TaskRecord, text: string, sign
       if (!outcome) {
         const t = monitor.checkTime(now());
         if (t.kind === "stop") {
-          await interrupt();
           outcome = { status: "stopped", error: `stopped by the run guard: ${t.reason}` };
+          // Late-interrupt caveat as above.
+          await bounded(interrupt(), grace);
         }
       }
     }
@@ -168,7 +187,13 @@ export async function runTask(deps: RunDeps, rec: TaskRecord, text: string, sign
   sync();
   let report = "";
   try {
-    report = await backend.lastReply(rec.id);
+    if (outcome.status === "completed") report = await backend.lastReply(rec.id);
+    else {
+      // A stopped or failed run may sit on an opencode that no longer answers: do not wait for its reply.
+      // On purpose, a slow reply read after a caller stop (capped at guardGraceMs) may give an empty partial report.
+      const read = backend.lastReply(rec.id);
+      report = (await bounded(read, grace)) ?? "";
+    }
   } catch (e) {
     if (outcome.status === "completed") outcome = { status: "failed", error: `could not read the reply: ${message(e)}` };
   }

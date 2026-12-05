@@ -144,6 +144,17 @@ test("reader: well-known secret locations are denied to the read tool, and glob 
   }
 });
 
+test("reader: .git/config and .git/config.worktree are denied (a remote URL can hold a token); the rest of .git stays readable", () => {
+  const rules = effective(reader.permissions);
+  for (const p of ["/w/.git/config", ".git/config", "/w/.GIT/CONFIG", "/w/.Git/Config", "/w/sub/.git/config", "/w/.git/config.worktree"]) {
+    assert.equal(evaluate(rules, "read", p), "deny", `read ${p}`);
+  }
+  for (const pattern of [".git/config", "**/.git/config"]) assert.equal(evaluate(rules, "glob", pattern), "deny", `glob ${pattern}`);
+  for (const p of ["/w/.git/HEAD", "/w/.git/refs/heads/main", "/w/.gitignore", "/w/src/config.ts", "/w/config/app.json", "/w/.gitconfig.md"]) {
+    assert.equal(evaluate(rules, "read", p), "allow", `read ${p}`);
+  }
+});
+
 test("the injected agent config stays well below the 128 KiB limit of one environment variable", () => {
   assert.ok(JSON.stringify(pluginAgents({ editorShell: true })).length < 100_000);
 });

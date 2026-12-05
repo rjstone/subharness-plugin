@@ -184,7 +184,7 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
       // A run stopped while queued leaves the record alone: a later send_message may own it by then.
       .run((release) => {
         run.release = release;
-        return ac.signal.aborted ? Promise.resolve(rec) : runTask({ cfg, backend, registry: writer }, rec, prompt, ac.signal);
+        return ac.signal.aborted ? Promise.resolve(rec) : runTask({ cfg, backend, registry: writer, guardGraceMs: Math.min(stopGraceMs, 5000) }, rec, prompt, ac.signal);
       })
       .catch((e) => {
         if (run.detached) return rec;

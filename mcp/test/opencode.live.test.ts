@@ -15,7 +15,7 @@ import { OpencodeBackend } from "../src/opencode.ts";
 const LIVE = process.env.SUBHARNESS_LIVE === "1";
 const skip = LIVE ? false : "set SUBHARNESS_LIVE=1 to run against a real opencode";
 const tmp = () => realpathSync(mkdtempSync(join(tmpdir(), "sh-live-")));
-const MOCK = fileURLToPath(new URL("../../docs/research/spikes/mock-llm.mjs", import.meta.url));
+const MOCK = fileURLToPath(new URL("./mock-llm.mjs", import.meta.url));
 
 /** Collects a session's events until idle (or the timeout), in the background. */
 function collect(b: OpencodeBackend, id: string, ms: number) {

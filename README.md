@@ -143,7 +143,8 @@ days; worktrees are never deleted automatically.
   out (when the project is a git repository, `agent` warns about tracked links that leave it;
   untracked links are not checked). `.env` files (any case, any folder; `.env.example` excepted)
   are refused to the read tool, and well-known key folders and files (`.ssh`, `.aws`,
-  `.gnupg`, `.netrc`, `.config/gh`, `.claude/.credentials*`, `.docker/config.json`, `.kube`) and
+  `.gnupg`, `.netrc`, `.config/gh`, `.claude/.credentials*`, `.docker/config.json`, `.kube`, and a
+  repo's `.git/config` and `.git/config.worktree`, where a remote URL can hold a token) and
   `/proc/*/environ` and `cmdline` to the read tool (and to glob patterns that name them). The shell runs
   only `ls`, `cat`, `head`, `wc`, `pwd`, `git status`, `git log`, `git diff` and `git show`, with
   plain arguments: quotes, `\`, `$`, `=`, `~`, braces, brackets, redirects, pipes and command
@@ -243,9 +244,9 @@ Set these in the MCP server's environment (for Claude Code, the shell you start 
 | `SUBHARNESS_OPENCODE_BIN` | `opencode` | the opencode binary |
 | `SUBHARNESS_MODEL` | none | default model for every agent (else opencode's default) |
 | `SUBHARNESS_READ_MODEL` | none | default model for read-only runs when no `model` is given |
-| `SUBHARNESS_PREFERRED_PROVIDERS` | none | comma-separated providers preferred when a loose model name matches several |
+| `SUBHARNESS_PREFERRED_PROVIDERS` | none | comma-separated providers preferred when a loose model name matches several; variants of one model differing only by a non-numeric `:tag` (`:free`, `:tee`) or by case count as one model and the plain id wins (`:8b`, `:70b` are different models) |
 | `SUBHARNESS_FOREGROUND_SECONDS` | `45` | foreground calls move to the background after this; also `wait`'s limit |
-| `SUBHARNESS_IDLE_TIMEOUT` | `900` | stop a run with no events for this many seconds (0 = off) |
+| `SUBHARNESS_IDLE_TIMEOUT` | `900` | stop a run with no events for this many seconds (0 = off); a guard stop, like `stop`, may leave the turn running inside opencode for a while |
 | `SUBHARNESS_TIMEOUT` | `0` | hard limit on a run's seconds (0 = off) |
 | `SUBHARNESS_LOOP_COMPACTIONS` | `2` | editing: context compactions without an edit before a nudge |
 | `SUBHARNESS_STALL_STEPS` | `40` | editing: steps without an edit before a nudge |

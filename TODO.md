@@ -4,6 +4,18 @@ Open work for subharness and the harness plugin template it is built from. The l
 [`AGENTS.md`](AGENTS.md). Done items are removed (the history is in
 git).
 
+## Runtime test findings (v0.2.2, 2026-12-05)
+
+From a separate test session (Claude Code, opencode 2.4.5, cheap opencode-go models); the
+findings are fixed except:
+
+- [ ] Low priority: a guard stop abandons its `interrupt` after the grace period, but the call may
+  still reach a paused opencode that resumes within the HTTP timeout; if `send_message` resumed
+  the same session meanwhile, that stale interrupt could abort the new turn.
+- [ ] Not yet tested: a restart of the real harness, two real Claude Code windows, runtime runs
+  in other harnesses, whether the reader's grep tool can see `.git/config` (ripgrep skips hidden
+  folders by default; check live).
+
 ## subharness
 
 - [ ] **Publish to npm** (`subharness-mcp`, or a scoped name if taken) with trusted publishing
@@ -14,7 +26,7 @@ git).
 - [ ] **Confirm `clientInfo` for Cursor, Antigravity, Kiro, Devin and Amp (Grok Build is done: `grok-shell-` prefix, verified live) with a
   logged-in probe**, and add exact names to the detection list (`mcp/src/client.ts`). Native
   shapes and install outputs are done for Gemini CLI, Antigravity, Cursor, Codex, Copilot CLI,
-  VS Code and Kiro (the maintainer, 2026-12-04; `docs/superpowers/specs/2026-12-04-native-tool-shapes-design.md`).
+  VS Code and Kiro (the maintainer, 2026-12-04; `docs/superpowers/specs/2026-12-04-native-tool-shapes-design.md` on `maintenance`).
   Until then Cursor and Devin (which read the shared `.mcp.json`) get the `generic` shape unless
   the user sets `SUBHARNESS_CLIENT_TYPE`. `hermes-mcp-client` maps to augment; Nous Hermes Agent
   may send the same name. Check when Hermes is enabled.
@@ -67,7 +79,7 @@ git).
 
 ## Deferred minors from the v0.1 reviews (for v0.1.x)
 
-Details and reasons are in `docs/superpowers/plans/2026-12-03-subharness-v0.1-ledger.md`.
+Details and reasons are in `docs/superpowers/plans/2026-12-03-subharness-v0.1-ledger.md` on the `maintenance` branch.
 
 - [ ] After a reboot, a reused process id can make a dead window's task look owned and running.
 - [ ] Stale-lock removal is check-then-delete: two servers can race on a stale registry lock.

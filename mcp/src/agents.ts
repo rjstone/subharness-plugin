@@ -1,7 +1,7 @@
 // The plugin's two opencode agents, in the opencode 2.4.4 config shape (`agents` in OPENCODE_CONFIG_CONTENT):
 // rules are {action, resource, effect}, action = tool name, resource = a glob over the tool's target (for
 // `shell`, the literal command text), and the last matching rule wins. Read-only is enforced by these rules,
-// not by the prompt. Evidence: docs/research/2026-12-03-opencode-spikes.md, Q3 and Q6.
+// not by the prompt. Evidence: docs/research/2026-12-03-opencode-spikes.md (maintenance branch), Q3 and Q6.
 
 interface Rule { action: string; resource: string; effect: "allow" | "deny" }
 
@@ -70,6 +70,8 @@ const ENV_FILES: Rule[] = [
  */
 const SECRET_LOCATIONS: readonly string[] = [
   ".ssh", ".aws", ".gnupg", ".netrc", ".config/gh", ".claude/.credentials*", ".docker/config.json", ".kube",
+  // a repo's own config: a remote URL or credential helper setting can hold a token (the rest of .git stays readable)
+  ".git/config", ".git/config.worktree",
 ];
 
 /**

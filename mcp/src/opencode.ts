@@ -1,5 +1,5 @@
 // Backend on opencode v2 (2.4.4) over its HTTP API, plain fetch. Routes, fields and events are the
-// ones recorded in docs/research/2026-12-03-opencode-spikes.md.
+// ones recorded in docs/research/2026-12-03-opencode-spikes.md (maintenance branch).
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";

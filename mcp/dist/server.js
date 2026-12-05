@@ -2252,17 +2252,17 @@ var require_resolve = __commonJS({
       return id ? id.replace(TRAILING_SLASH_HASH, "") : "";
     }
     exports.normalizeId = normalizeId;
-    function resolveUrl(resolver, baseId, id) {
+    function resolveUrl(resolver, baseId2, id) {
       id = normalizeId(id);
-      return resolver.resolve(baseId, id);
+      return resolver.resolve(baseId2, id);
     }
     exports.resolveUrl = resolveUrl;
     var ANCHOR = /^[a-z_][-a-z0-9._]*$/i;
-    function getSchemaRefs(schema, baseId) {
+    function getSchemaRefs(schema, baseId2) {
       if (typeof schema == "boolean")
         return {};
       const { schemaId, uriResolver } = this.opts;
-      const schId = normalizeId(schema[schemaId] || baseId);
+      const schId = normalizeId(schema[schemaId] || baseId2);
       const baseIds = { "": schId };
       const pathPrefix = getFullPath(uriResolver, schId, false);
       const localRefs = {};
@@ -2850,9 +2850,9 @@ var require_ref_error = __commonJS({
     Object.defineProperty(exports, "__esModule", { value: true });
     var resolve_1 = require_resolve();
     var MissingRefError = class extends Error {
-      constructor(resolver, baseId, ref, msg) {
-        super(msg || `can't resolve reference ${ref} from id ${baseId}`);
-        this.missingRef = (0, resolve_1.resolveUrl)(resolver, baseId, ref);
+      constructor(resolver, baseId2, ref, msg) {
+        super(msg || `can't resolve reference ${ref} from id ${baseId2}`);
+        this.missingRef = (0, resolve_1.resolveUrl)(resolver, baseId2, ref);
         this.missingSchema = (0, resolve_1.normalizeId)((0, resolve_1.getFullPath)(resolver, this.missingRef));
       }
     };
@@ -2978,9 +2978,9 @@ var require_compile = __commonJS({
       }
     }
     exports.compileSchema = compileSchema;
-    function resolveRef2(root, baseId, ref) {
+    function resolveRef2(root, baseId2, ref) {
       var _a3;
-      ref = (0, resolve_1.resolveUrl)(this.opts.uriResolver, baseId, ref);
+      ref = (0, resolve_1.resolveUrl)(this.opts.uriResolver, baseId2, ref);
       const schOrFunc = root.refs[ref];
       if (schOrFunc)
         return schOrFunc;
@@ -2989,7 +2989,7 @@ var require_compile = __commonJS({
         const schema = (_a3 = root.localRefs) === null || _a3 === void 0 ? void 0 : _a3[ref];
         const { schemaId } = this.opts;
         if (schema)
-          _sch = new SchemaEnv({ schema, schemaId, root, baseId });
+          _sch = new SchemaEnv({ schema, schemaId, root, baseId: baseId2 });
       }
       if (_sch === void 0)
         return;
@@ -3020,8 +3020,8 @@ var require_compile = __commonJS({
     function resolveSchema(root, ref) {
       const p = this.opts.uriResolver.parse(ref);
       const refPath = (0, resolve_1._getFullPath)(this.opts.uriResolver, p);
-      let baseId = (0, resolve_1.getFullPath)(this.opts.uriResolver, root.baseId, void 0);
-      if (Object.keys(root.schema).length > 0 && refPath === baseId) {
+      let baseId2 = (0, resolve_1.getFullPath)(this.opts.uriResolver, root.baseId, void 0);
+      if (Object.keys(root.schema).length > 0 && refPath === baseId2) {
         return getJsonPointer.call(this, p, root);
       }
       const id = (0, resolve_1.normalizeId)(refPath);
@@ -3041,8 +3041,8 @@ var require_compile = __commonJS({
         const { schemaId } = this.opts;
         const schId = schema[schemaId];
         if (schId)
-          baseId = (0, resolve_1.resolveUrl)(this.opts.uriResolver, baseId, schId);
-        return new SchemaEnv({ schema, schemaId, root, baseId });
+          baseId2 = (0, resolve_1.resolveUrl)(this.opts.uriResolver, baseId2, schId);
+        return new SchemaEnv({ schema, schemaId, root, baseId: baseId2 });
       }
       return getJsonPointer.call(this, p, schOrRef);
     }
@@ -3054,7 +3054,7 @@ var require_compile = __commonJS({
       "dependencies",
       "definitions"
     ]);
-    function getJsonPointer(parsedRef, { baseId, schema, root }) {
+    function getJsonPointer(parsedRef, { baseId: baseId2, schema, root }) {
       var _a3;
       if (((_a3 = parsedRef.fragment) === null || _a3 === void 0 ? void 0 : _a3[0]) !== "/")
         return;
@@ -3067,16 +3067,16 @@ var require_compile = __commonJS({
         schema = partSchema;
         const schId = typeof schema === "object" && schema[this.opts.schemaId];
         if (!PREVENT_SCOPE_CHANGE.has(part) && schId) {
-          baseId = (0, resolve_1.resolveUrl)(this.opts.uriResolver, baseId, schId);
+          baseId2 = (0, resolve_1.resolveUrl)(this.opts.uriResolver, baseId2, schId);
         }
       }
       let env;
       if (typeof schema != "boolean" && schema.$ref && !(0, util_1.schemaHasRulesButRef)(schema, this.RULES)) {
-        const $ref = (0, resolve_1.resolveUrl)(this.opts.uriResolver, baseId, schema.$ref);
+        const $ref = (0, resolve_1.resolveUrl)(this.opts.uriResolver, baseId2, schema.$ref);
         env = resolveSchema.call(this, root, $ref);
       }
       const { schemaId } = this.opts;
-      env = env || new SchemaEnv({ schema, schemaId, root, baseId });
+      env = env || new SchemaEnv({ schema, schemaId, root, baseId: baseId2 });
       if (env.schema !== env.root.schema)
         return env;
       return void 0;
@@ -4716,7 +4716,7 @@ var require_core = __commonJS({
           }
         }
       }
-      _addSchema(schema, meta3, baseId, validateSchema = this.opts.validateSchema, addSchema = this.opts.addUsedSchema) {
+      _addSchema(schema, meta3, baseId2, validateSchema = this.opts.validateSchema, addSchema = this.opts.addUsedSchema) {
         let id;
         const { schemaId } = this.opts;
         if (typeof schema == "object") {
@@ -4730,14 +4730,14 @@ var require_core = __commonJS({
         let sch = this._cache.get(schema);
         if (sch !== void 0)
           return sch;
-        baseId = (0, resolve_1.normalizeId)(id || baseId);
-        const localRefs = resolve_1.getSchemaRefs.call(this, schema, baseId);
-        sch = new compile_1.SchemaEnv({ schema, schemaId, meta: meta3, baseId, localRefs });
+        baseId2 = (0, resolve_1.normalizeId)(id || baseId2);
+        const localRefs = resolve_1.getSchemaRefs.call(this, schema, baseId2);
+        sch = new compile_1.SchemaEnv({ schema, schemaId, meta: meta3, baseId: baseId2, localRefs });
         this._cache.set(sch.schema, sch);
-        if (addSchema && !baseId.startsWith("#")) {
-          if (baseId)
-            this._checkUnique(baseId);
-          this.refs[baseId] = sch;
+        if (addSchema && !baseId2.startsWith("#")) {
+          if (baseId2)
+            this._checkUnique(baseId2);
+          this.refs[baseId2] = sch;
         }
         if (validateSchema)
           this.validateSchema(schema, true);
@@ -4932,13 +4932,13 @@ var require_ref = __commonJS({
       schemaType: "string",
       code(cxt) {
         const { gen, schema: $ref, it } = cxt;
-        const { baseId, schemaEnv: env, validateName, opts, self } = it;
+        const { baseId: baseId2, schemaEnv: env, validateName, opts, self } = it;
         const { root } = env;
-        if (($ref === "#" || $ref === "#/") && baseId === root.baseId)
+        if (($ref === "#" || $ref === "#/") && baseId2 === root.baseId)
           return callRootRef();
-        const schOrEnv = compile_1.resolveRef.call(self, root, baseId, $ref);
+        const schOrEnv = compile_1.resolveRef.call(self, root, baseId2, $ref);
         if (schOrEnv === void 0)
-          throw new ref_error_1.default(it.opts.uriResolver, baseId, $ref);
+          throw new ref_error_1.default(it.opts.uriResolver, baseId2, $ref);
         if (schOrEnv instanceof compile_1.SchemaEnv)
           return callValidate(schOrEnv);
         return inlineRefSchema(schOrEnv);
@@ -36707,7 +36707,10 @@ var SECRET_LOCATIONS = [
   ".config/gh",
   ".claude/.credentials*",
   ".docker/config.json",
-  ".kube"
+  ".kube",
+  // a repo's own config: a remote URL or credential helper setting can hold a token (the rest of .git stays readable)
+  ".git/config",
+  ".git/config.worktree"
 ];
 function secretSpellings(loc) {
   let seen = 0;
@@ -38035,6 +38038,19 @@ function linksLeaving(dir, lsFiles, excludeDotGit) {
 }
 
 // src/runner.ts
+async function bounded(p, ms) {
+  let timer;
+  try {
+    return await Promise.race([
+      p.catch(() => void 0),
+      new Promise((resolve4) => {
+        timer = setTimeout(() => resolve4(void 0), ms);
+      })
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 var SAVE_EVERY_MS = 1e3;
 var DOT_GIT_MODIFIED = "worktree .git was modified by the subagent; restored";
 function checkInterruptedWorktrees(registry2, now = Date.now) {
@@ -38067,6 +38083,7 @@ async function runTask(deps, rec, text3, signal) {
   const { cfg, backend, registry: registry2 } = deps;
   const now = deps.now ?? Date.now;
   const tickMs = deps.tickMs ?? 1e3;
+  const grace = deps.guardGraceMs ?? 5e3;
   const finish = (status, error62) => {
     rec.status = status;
     if (error62 === void 0) delete rec.error;
@@ -38154,10 +38171,10 @@ async function runTask(deps, rec, text3, signal) {
           sync();
           if (v.kind === "nudge" && pendingNudge === void 0) {
             pendingNudge = v.message;
-            await interrupt();
+            await bounded(interrupt(), grace);
           } else if (v.kind === "stop") {
-            await interrupt();
             outcome = { status: "stopped", error: `stopped by the run guard: ${v.reason}` };
+            await bounded(interrupt(), grace);
           }
           saveSoon();
         }
@@ -38165,8 +38182,8 @@ async function runTask(deps, rec, text3, signal) {
       if (!outcome) {
         const t = monitor.checkTime(now());
         if (t.kind === "stop") {
-          await interrupt();
           outcome = { status: "stopped", error: `stopped by the run guard: ${t.reason}` };
+          await bounded(interrupt(), grace);
         }
       }
     }
@@ -38179,7 +38196,11 @@ async function runTask(deps, rec, text3, signal) {
   sync();
   let report2 = "";
   try {
-    report2 = await backend.lastReply(rec.id);
+    if (outcome.status === "completed") report2 = await backend.lastReply(rec.id);
+    else {
+      const read = backend.lastReply(rec.id);
+      report2 = await bounded(read, grace) ?? "";
+    }
   } catch (e) {
     if (outcome.status === "completed") outcome = { status: "failed", error: `could not read the reply: ${message(e)}` };
   }
@@ -38294,6 +38315,16 @@ function modelTokens(s) {
 }
 var modelPart = (m) => m.id.slice(m.id.indexOf("/") + 1);
 var modelKey = (m) => modelPart(m).split("/").pop().toLowerCase();
+var TAG_RE = /:[^0-9:/][^:/]*$/;
+var hasTag = (m) => TAG_RE.test(modelKey(m));
+var sameModelKey = (m) => modelTokens(modelKey(m).replace(TAG_RE, "")).join(" ");
+var baseId = (m) => m.id.toLowerCase().replace(TAG_RE, "");
+function pickWithin(ms) {
+  if (new Set(ms.map(baseId)).size !== 1) return void 0;
+  const plain = ms.find((m) => !hasTag(m));
+  if (plain) return plain;
+  return new Set(ms.map((m) => m.id)).size === 1 ? ms[0] : void 0;
+}
 function resolveModel(query, models, preferred) {
   const hash2 = query.indexOf("#");
   const base = (hash2 >= 0 ? query.slice(0, hash2) : query).trim();
@@ -38309,14 +38340,18 @@ function resolveModel(query, models, preferred) {
   if (matches.length === 0) return { none: true };
   if (matches.length === 1) return { id: matches[0].id + suffix };
   const candidates = () => ({ candidates: matches.map((m) => m.id + suffix) });
-  if (new Set(matches.map(modelKey)).size > 1) return candidates();
+  if (new Set(matches.map(sameModelKey)).size > 1) return candidates();
   for (const p of preferred) {
-    const hit = matches.find((m) => m.provider === p);
-    if (hit) return { id: hit.id + suffix };
+    const hits = matches.filter((m) => m.provider === p);
+    if (hits.length) {
+      const pick3 = pickWithin(hits);
+      return pick3 ? { id: pick3.id + suffix } : candidates();
+    }
   }
   const owners = new Set(matches.map((m) => modelPart(m)).filter((p) => p.includes("/")).map((p) => p.split("/")[0]));
   const makers = matches.filter((m) => owners.has(m.provider) || modelTokens(modelKey(m)).includes(m.provider.toLowerCase()));
-  if (makers.length === 1) return { id: makers[0].id + suffix };
+  const pick2 = makers.length && new Set(makers.map((m) => m.provider)).size === 1 ? pickWithin(makers) : void 0;
+  if (pick2) return { id: pick2.id + suffix };
   return candidates();
 }
 
@@ -38459,7 +38494,7 @@ function createOps(server2, deps) {
     } };
     const promise2 = limiter.run((release) => {
       run.release = release;
-      return ac.signal.aborted ? Promise.resolve(rec) : runTask({ cfg, backend, registry: writer }, rec, prompt, ac.signal);
+      return ac.signal.aborted ? Promise.resolve(rec) : runTask({ cfg, backend, registry: writer, guardGraceMs: Math.min(stopGraceMs, 5e3) }, rec, prompt, ac.signal);
     }).catch((e) => {
       if (run.detached) return rec;
       rec.status = "failed";

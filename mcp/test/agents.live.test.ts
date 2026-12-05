@@ -1,5 +1,5 @@
 // Live tests of the plugin agents' permissions against a real `opencode serve` (SUBHARNESS_LIVE=1).
-// The mock provider (docs/research/spikes/mock-llm.mjs) emits the shell and write calls, so the check is
+// The mock provider (test/mock-llm.mjs) emits the shell and write calls, so the check is
 // opencode's enforcement, not a model's obedience. A real free model is tried too; a free-limit / 429 is
 // reported as skipped.
 import { test } from "node:test";
@@ -19,7 +19,7 @@ import { isolationRules, pluginAgents } from "../src/agents.ts";
 const LIVE = process.env.SUBHARNESS_LIVE === "1";
 const skip = LIVE ? false : "set SUBHARNESS_LIVE=1 to run against a real opencode";
 const tmp = () => realpathSync(mkdtempSync(join(tmpdir(), "sh-agents-")));
-const MOCK = fileURLToPath(new URL("../../docs/research/spikes/mock-llm.mjs", import.meta.url));
+const MOCK = fileURLToPath(new URL("./mock-llm.mjs", import.meta.url));
 const binEnv = () => (process.env.SUBHARNESS_OPENCODE_BIN ? { SUBHARNESS_OPENCODE_BIN: process.env.SUBHARNESS_OPENCODE_BIN } : {});
 
 async function runTurn(b: OpencodeBackend, id: string, o: { text: string; agent: string; model: string }, ms: number): Promise<BackendEvent[]> {

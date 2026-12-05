@@ -1,5 +1,5 @@
 // HTTP stub of the opencode 2.4.4 server routes subharness uses, with the shapes recorded in
-// docs/research/2026-12-03-opencode-spikes.md. Used in-process (startFake) or as a fake
+// docs/research/2026-12-03-opencode-spikes.md (maintenance branch). Used in-process (startFake) or as a fake
 // `opencode` binary: `node fake-opencode.ts serve --hostname 127.0.0.1 --port <n>`.
 import http from "node:http";
 import { spawn } from "node:child_process";

@@ -16,7 +16,7 @@ import { createServer, defaultBackend } from "../src/server.ts";
 
 const LIVE = process.env.SUBHARNESS_LIVE === "1";
 const skip = LIVE ? false : "set SUBHARNESS_LIVE=1 to run against a real opencode";
-const MOCK = fileURLToPath(new URL("../../docs/research/spikes/mock-llm.mjs", import.meta.url));
+const MOCK = fileURLToPath(new URL("./mock-llm.mjs", import.meta.url));
 
 test("live: agent tool runs the read-only agent on the mock provider", { skip, timeout: 180_000 }, async () => {
   const mod: any = await import(MOCK);
