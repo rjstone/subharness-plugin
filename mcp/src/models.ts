@@ -22,11 +22,21 @@ export function modelTokens(s: string): string[] {
 
 const modelPart = (m: ModelInfo) => m.id.slice(m.id.indexOf("/") + 1);
 const modelKey = (m: ModelInfo) => modelPart(m).split("/").pop()!.toLowerCase();
-const hasTag = (m: ModelInfo) => /:[^:/]*$/.test(modelPart(m));
+const TAG_RE = /:[^:/]*$/;
+const hasTag = (m: ModelInfo) => TAG_RE.test(modelKey(m));
 /** The model's identity for tie-breaking: last id segment, trailing ":tag" dropped, as words. */
-const sameModelKey = (m: ModelInfo) => modelTokens(modelKey(m).replace(/:[^:/]*$/, "")).join(" ");
-/** Among matches of one provider, the plain id (no ":tag") if there is one, else the first. */
-const pickPlain = (ms: ModelInfo[]) => ms.find((m) => !hasTag(m)) ?? ms[0];
+const sameModelKey = (m: ModelInfo) => modelTokens(modelKey(m).replace(TAG_RE, "")).join(" ");
+const baseId = (m: ModelInfo) => m.id.toLowerCase().replace(TAG_RE, "");
+/**
+ * Pick one id among a provider's matches, only when they are ":tag" variants of one id: the plain id, else the
+ * only tagged one. Different ids, or several tags and no plain id (llama3:8b, llama3:70b), are not one choice.
+ */
+function pickWithin(ms: ModelInfo[]): ModelInfo | undefined {
+  if (new Set(ms.map(baseId)).size !== 1) return undefined;
+  const plain = ms.find((m) => !hasTag(m));
+  if (plain) return plain;
+  return new Set(ms.map((m) => m.id)).size === 1 ? ms[0] : undefined;
+}
 
 /**
  * Exact id wins. Otherwise every word of the query must be a word of the model's id or name (versions match
@@ -57,10 +67,14 @@ export function resolveModel(query: string, models: ModelInfo[], preferred: stri
 
   for (const p of preferred) {
     const hits = matches.filter((m) => m.provider === p);
-    if (hits.length) return { id: pickPlain(hits).id + suffix };
+    if (hits.length) {
+      const pick = pickWithin(hits);
+      return pick ? { id: pick.id + suffix } : candidates();
+    }
   }
   const owners = new Set(matches.map((m) => modelPart(m)).filter((p) => p.includes("/")).map((p) => p.split("/")[0]));
   const makers = matches.filter((m) => owners.has(m.provider) || modelTokens(modelKey(m)).includes(m.provider.toLowerCase()));
-  if (makers.length && new Set(makers.map((m) => m.provider)).size === 1) return { id: pickPlain(makers).id + suffix };
+  const pick = makers.length && new Set(makers.map((m) => m.provider)).size === 1 ? pickWithin(makers) : undefined;
+  if (pick) return { id: pick.id + suffix };
   return candidates();
 }

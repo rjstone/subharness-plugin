@@ -89,4 +89,20 @@ test("resolveModel: other id differences stay ambiguous (-it, a google. prefix)"
 test("resolveModel: only a trailing :tag of the last segment is dropped", () => {
   const ms = [m("a/x:y/foo-1", "Foo 1"), m("b/x/foo-1:y", "Foo 1")];
   assert.deepEqual(resolveModel("foo 1", ms, ["b"]), { id: "b/x/foo-1:y" });
+  assert.deepEqual(resolveModel("foo 1", ms, ["a"]), { id: "a/x:y/foo-1" });
+});
+
+test("resolveModel: different models of one provider stay ambiguous, preferred or not", () => {
+  const ms = [m("openrouter/a/foo-1", "Foo 1"), m("openrouter/b/foo-1", "Foo 1"), m("x/openrouter/foo-1", "Foo 1")];
+  assert.ok("candidates" in resolveModel("foo 1", ms, []));
+  assert.ok("candidates" in resolveModel("foo 1", ms, ["openrouter"]));
+});
+
+test("resolveModel: size-like tags are different models; plain beats tagged; a lone tagged one resolves", () => {
+  const sizes = [m("ollama/llama3:8b", "Llama 3"), m("ollama/llama3:70b", "Llama 3"), m("other/llama3", "Llama 3")];
+  assert.ok("candidates" in resolveModel("llama3", sizes, ["ollama"]));
+  const plain = [m("ollama/llama3:8b", "Llama 3"), m("ollama/llama3", "Llama 3"), m("other/llama3", "Llama 3")];
+  assert.deepEqual(resolveModel("llama3", plain, ["ollama"]), { id: "ollama/llama3" });
+  const one = [m("ollama/llama3:8b", "Llama 3"), m("other/llama3", "Llama 3")];
+  assert.deepEqual(resolveModel("llama3", one, ["ollama"]), { id: "ollama/llama3:8b" });
 });

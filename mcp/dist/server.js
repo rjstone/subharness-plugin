@@ -2252,17 +2252,17 @@ var require_resolve = __commonJS({
       return id ? id.replace(TRAILING_SLASH_HASH, "") : "";
     }
     exports.normalizeId = normalizeId;
-    function resolveUrl(resolver, baseId, id) {
+    function resolveUrl(resolver, baseId2, id) {
       id = normalizeId(id);
-      return resolver.resolve(baseId, id);
+      return resolver.resolve(baseId2, id);
     }
     exports.resolveUrl = resolveUrl;
     var ANCHOR = /^[a-z_][-a-z0-9._]*$/i;
-    function getSchemaRefs(schema, baseId) {
+    function getSchemaRefs(schema, baseId2) {
       if (typeof schema == "boolean")
         return {};
       const { schemaId, uriResolver } = this.opts;
-      const schId = normalizeId(schema[schemaId] || baseId);
+      const schId = normalizeId(schema[schemaId] || baseId2);
       const baseIds = { "": schId };
       const pathPrefix = getFullPath(uriResolver, schId, false);
       const localRefs = {};
@@ -2850,9 +2850,9 @@ var require_ref_error = __commonJS({
     Object.defineProperty(exports, "__esModule", { value: true });
     var resolve_1 = require_resolve();
     var MissingRefError = class extends Error {
-      constructor(resolver, baseId, ref, msg) {
-        super(msg || `can't resolve reference ${ref} from id ${baseId}`);
-        this.missingRef = (0, resolve_1.resolveUrl)(resolver, baseId, ref);
+      constructor(resolver, baseId2, ref, msg) {
+        super(msg || `can't resolve reference ${ref} from id ${baseId2}`);
+        this.missingRef = (0, resolve_1.resolveUrl)(resolver, baseId2, ref);
         this.missingSchema = (0, resolve_1.normalizeId)((0, resolve_1.getFullPath)(resolver, this.missingRef));
       }
     };
@@ -2978,9 +2978,9 @@ var require_compile = __commonJS({
       }
     }
     exports.compileSchema = compileSchema;
-    function resolveRef2(root, baseId, ref) {
+    function resolveRef2(root, baseId2, ref) {
       var _a3;
-      ref = (0, resolve_1.resolveUrl)(this.opts.uriResolver, baseId, ref);
+      ref = (0, resolve_1.resolveUrl)(this.opts.uriResolver, baseId2, ref);
       const schOrFunc = root.refs[ref];
       if (schOrFunc)
         return schOrFunc;
@@ -2989,7 +2989,7 @@ var require_compile = __commonJS({
         const schema = (_a3 = root.localRefs) === null || _a3 === void 0 ? void 0 : _a3[ref];
         const { schemaId } = this.opts;
         if (schema)
-          _sch = new SchemaEnv({ schema, schemaId, root, baseId });
+          _sch = new SchemaEnv({ schema, schemaId, root, baseId: baseId2 });
       }
       if (_sch === void 0)
         return;
@@ -3020,8 +3020,8 @@ var require_compile = __commonJS({
     function resolveSchema(root, ref) {
       const p = this.opts.uriResolver.parse(ref);
       const refPath = (0, resolve_1._getFullPath)(this.opts.uriResolver, p);
-      let baseId = (0, resolve_1.getFullPath)(this.opts.uriResolver, root.baseId, void 0);
-      if (Object.keys(root.schema).length > 0 && refPath === baseId) {
+      let baseId2 = (0, resolve_1.getFullPath)(this.opts.uriResolver, root.baseId, void 0);
+      if (Object.keys(root.schema).length > 0 && refPath === baseId2) {
         return getJsonPointer.call(this, p, root);
       }
       const id = (0, resolve_1.normalizeId)(refPath);
@@ -3041,8 +3041,8 @@ var require_compile = __commonJS({
         const { schemaId } = this.opts;
         const schId = schema[schemaId];
         if (schId)
-          baseId = (0, resolve_1.resolveUrl)(this.opts.uriResolver, baseId, schId);
-        return new SchemaEnv({ schema, schemaId, root, baseId });
+          baseId2 = (0, resolve_1.resolveUrl)(this.opts.uriResolver, baseId2, schId);
+        return new SchemaEnv({ schema, schemaId, root, baseId: baseId2 });
       }
       return getJsonPointer.call(this, p, schOrRef);
     }
@@ -3054,7 +3054,7 @@ var require_compile = __commonJS({
       "dependencies",
       "definitions"
     ]);
-    function getJsonPointer(parsedRef, { baseId, schema, root }) {
+    function getJsonPointer(parsedRef, { baseId: baseId2, schema, root }) {
       var _a3;
       if (((_a3 = parsedRef.fragment) === null || _a3 === void 0 ? void 0 : _a3[0]) !== "/")
         return;
@@ -3067,16 +3067,16 @@ var require_compile = __commonJS({
         schema = partSchema;
         const schId = typeof schema === "object" && schema[this.opts.schemaId];
         if (!PREVENT_SCOPE_CHANGE.has(part) && schId) {
-          baseId = (0, resolve_1.resolveUrl)(this.opts.uriResolver, baseId, schId);
+          baseId2 = (0, resolve_1.resolveUrl)(this.opts.uriResolver, baseId2, schId);
         }
       }
       let env;
       if (typeof schema != "boolean" && schema.$ref && !(0, util_1.schemaHasRulesButRef)(schema, this.RULES)) {
-        const $ref = (0, resolve_1.resolveUrl)(this.opts.uriResolver, baseId, schema.$ref);
+        const $ref = (0, resolve_1.resolveUrl)(this.opts.uriResolver, baseId2, schema.$ref);
         env = resolveSchema.call(this, root, $ref);
       }
       const { schemaId } = this.opts;
-      env = env || new SchemaEnv({ schema, schemaId, root, baseId });
+      env = env || new SchemaEnv({ schema, schemaId, root, baseId: baseId2 });
       if (env.schema !== env.root.schema)
         return env;
       return void 0;
@@ -4716,7 +4716,7 @@ var require_core = __commonJS({
           }
         }
       }
-      _addSchema(schema, meta3, baseId, validateSchema = this.opts.validateSchema, addSchema = this.opts.addUsedSchema) {
+      _addSchema(schema, meta3, baseId2, validateSchema = this.opts.validateSchema, addSchema = this.opts.addUsedSchema) {
         let id;
         const { schemaId } = this.opts;
         if (typeof schema == "object") {
@@ -4730,14 +4730,14 @@ var require_core = __commonJS({
         let sch = this._cache.get(schema);
         if (sch !== void 0)
           return sch;
-        baseId = (0, resolve_1.normalizeId)(id || baseId);
-        const localRefs = resolve_1.getSchemaRefs.call(this, schema, baseId);
-        sch = new compile_1.SchemaEnv({ schema, schemaId, meta: meta3, baseId, localRefs });
+        baseId2 = (0, resolve_1.normalizeId)(id || baseId2);
+        const localRefs = resolve_1.getSchemaRefs.call(this, schema, baseId2);
+        sch = new compile_1.SchemaEnv({ schema, schemaId, meta: meta3, baseId: baseId2, localRefs });
         this._cache.set(sch.schema, sch);
-        if (addSchema && !baseId.startsWith("#")) {
-          if (baseId)
-            this._checkUnique(baseId);
-          this.refs[baseId] = sch;
+        if (addSchema && !baseId2.startsWith("#")) {
+          if (baseId2)
+            this._checkUnique(baseId2);
+          this.refs[baseId2] = sch;
         }
         if (validateSchema)
           this.validateSchema(schema, true);
@@ -4932,13 +4932,13 @@ var require_ref = __commonJS({
       schemaType: "string",
       code(cxt) {
         const { gen, schema: $ref, it } = cxt;
-        const { baseId, schemaEnv: env, validateName, opts, self } = it;
+        const { baseId: baseId2, schemaEnv: env, validateName, opts, self } = it;
         const { root } = env;
-        if (($ref === "#" || $ref === "#/") && baseId === root.baseId)
+        if (($ref === "#" || $ref === "#/") && baseId2 === root.baseId)
           return callRootRef();
-        const schOrEnv = compile_1.resolveRef.call(self, root, baseId, $ref);
+        const schOrEnv = compile_1.resolveRef.call(self, root, baseId2, $ref);
         if (schOrEnv === void 0)
-          throw new ref_error_1.default(it.opts.uriResolver, baseId, $ref);
+          throw new ref_error_1.default(it.opts.uriResolver, baseId2, $ref);
         if (schOrEnv instanceof compile_1.SchemaEnv)
           return callValidate(schOrEnv);
         return inlineRefSchema(schOrEnv);
@@ -38317,9 +38317,16 @@ function modelTokens(s) {
 }
 var modelPart = (m) => m.id.slice(m.id.indexOf("/") + 1);
 var modelKey = (m) => modelPart(m).split("/").pop().toLowerCase();
-var hasTag = (m) => /:[^:/]*$/.test(modelPart(m));
-var sameModelKey = (m) => modelTokens(modelKey(m).replace(/:[^:/]*$/, "")).join(" ");
-var pickPlain = (ms) => ms.find((m) => !hasTag(m)) ?? ms[0];
+var TAG_RE = /:[^:/]*$/;
+var hasTag = (m) => TAG_RE.test(modelKey(m));
+var sameModelKey = (m) => modelTokens(modelKey(m).replace(TAG_RE, "")).join(" ");
+var baseId = (m) => m.id.toLowerCase().replace(TAG_RE, "");
+function pickWithin(ms) {
+  if (new Set(ms.map(baseId)).size !== 1) return void 0;
+  const plain = ms.find((m) => !hasTag(m));
+  if (plain) return plain;
+  return new Set(ms.map((m) => m.id)).size === 1 ? ms[0] : void 0;
+}
 function resolveModel(query, models, preferred) {
   const hash2 = query.indexOf("#");
   const base = (hash2 >= 0 ? query.slice(0, hash2) : query).trim();
@@ -38338,11 +38345,15 @@ function resolveModel(query, models, preferred) {
   if (new Set(matches.map(sameModelKey)).size > 1) return candidates();
   for (const p of preferred) {
     const hits = matches.filter((m) => m.provider === p);
-    if (hits.length) return { id: pickPlain(hits).id + suffix };
+    if (hits.length) {
+      const pick3 = pickWithin(hits);
+      return pick3 ? { id: pick3.id + suffix } : candidates();
+    }
   }
   const owners = new Set(matches.map((m) => modelPart(m)).filter((p) => p.includes("/")).map((p) => p.split("/")[0]));
   const makers = matches.filter((m) => owners.has(m.provider) || modelTokens(modelKey(m)).includes(m.provider.toLowerCase()));
-  if (makers.length && new Set(makers.map((m) => m.provider)).size === 1) return { id: pickPlain(makers).id + suffix };
+  const pick2 = makers.length && new Set(makers.map((m) => m.provider)).size === 1 ? pickWithin(makers) : void 0;
+  if (pick2) return { id: pick2.id + suffix };
   return candidates();
 }
 
