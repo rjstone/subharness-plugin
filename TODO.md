@@ -11,9 +11,9 @@ planned tests passed.
 
 - [x] The reader could read `.git/config` (a remote URL can hold a token). Fixed: `.git/config`
   and `.git/config.worktree` are secret locations for the reader's read and glob tools.
-- [ ] `SUBHARNESS_PREFERRED_PROVIDERS` does not settle a loose name whose matches differ only by
+- [x] `SUBHARNESS_PREFERRED_PROVIDERS` does not settle a loose name whose matches differ only by
   a `:tag` suffix: with `opencode-go` preferred, `"glm 5.3 flash"` is still ambiguous because
-  OpenRouter also lists `glm-5.3-flash:tee`. Fix in progress (design:
+  OpenRouter also lists `glm-5.3-flash:tee`. Fixed (design:
   `docs/superpowers/specs/2026-12-05-model-suffix-tiebreak-design.md`).
 - [ ] Unexplained: in one editor run, a legitimate write (`ok.txt`) was refused right after
   correctly refused writes (`opencode.json`, `.opencode/`); a fresh run wrote it. Being isolated

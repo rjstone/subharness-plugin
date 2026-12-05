@@ -56,3 +56,37 @@ test("resolveModel: #variant is preserved", () => {
   assert.deepEqual(resolveModel("opus 5.5#high", MODELS, []), { id: "anthropic/claude-opus-5-5#high" });
   assert.deepEqual(resolveModel("anthropic/claude-opus-5#high", MODELS, []), { id: "anthropic/claude-opus-5#high" });
 });
+
+const GLM: ModelInfo[] = [
+  m("cline-pass/cline-pass/glm-5.3-flash", "GLM 5.3 Flash"), m("console-hugging-face/zai-org/GLM-5.3-Flash", "GLM 5.3 Flash"),
+  m("opencode-go/glm-5.3-flash", "GLM 5.3 Flash"), m("openrouter/z-ai/glm-5.3-flash", "GLM 5.3 Flash"),
+  m("openrouter/z-ai/glm-5.3-flash:tee", "GLM 5.3 Flash (TEE)"), m("openrouter/z-ai/glm-5.3-flashx", "GLM 5.3 FlashX"),
+];
+
+test("resolveModel: a trailing :tag and case do not make a different model; the preferred provider wins", () => {
+  assert.deepEqual(resolveModel("glm 5.3 flash", GLM, ["opencode-go"]), { id: "opencode-go/glm-5.3-flash" });
+});
+
+test("resolveModel: within the chosen provider the plain id beats its :tag variant", () => {
+  assert.deepEqual(resolveModel("glm 5.3 flash", GLM, ["openrouter"]), { id: "openrouter/z-ai/glm-5.3-flash" });
+});
+
+test("resolveModel: a provider with only the :tag variant still wins when preferred", () => {
+  const ms = [m("a/glm-5.3-flash", "GLM 5.3 Flash"), m("b/z/glm-5.3-flash:free", "GLM 5.3 Flash (free)")];
+  assert.deepEqual(resolveModel("glm 5.3 flash", ms, ["b"]), { id: "b/z/glm-5.3-flash:free" });
+});
+
+test("resolveModel: naming the variant word picks the variant", () => {
+  assert.deepEqual(resolveModel("glm 5.3 flash tee", GLM, []), { id: "openrouter/z-ai/glm-5.3-flash:tee" });
+});
+
+test("resolveModel: other id differences stay ambiguous (-it, a google. prefix)", () => {
+  const ms = [m("amazon-bedrock/google.gemma-4-31b", "Gemma 4 31B"), m("openrouter/google/gemma-4-31b-it", "Gemma 4 31B"),
+    m("openrouter/google/gemma-4-31b-it:free", "Gemma 4 31B (free)")];
+  assert.ok("candidates" in resolveModel("gemma 4 31b", ms, ["openrouter"]));
+});
+
+test("resolveModel: only a trailing :tag of the last segment is dropped", () => {
+  const ms = [m("a/x:y/foo-1", "Foo 1"), m("b/x/foo-1:y", "Foo 1")];
+  assert.deepEqual(resolveModel("foo 1", ms, ["b"]), { id: "b/x/foo-1:y" });
+});

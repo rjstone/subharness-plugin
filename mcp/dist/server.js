@@ -38297,6 +38297,9 @@ function modelTokens(s) {
 }
 var modelPart = (m) => m.id.slice(m.id.indexOf("/") + 1);
 var modelKey = (m) => modelPart(m).split("/").pop().toLowerCase();
+var hasTag = (m) => /:[^:/]*$/.test(modelPart(m));
+var sameModelKey = (m) => modelTokens(modelKey(m).replace(/:[^:/]*$/, "")).join(" ");
+var pickPlain = (ms) => ms.find((m) => !hasTag(m)) ?? ms[0];
 function resolveModel(query, models, preferred) {
   const hash2 = query.indexOf("#");
   const base = (hash2 >= 0 ? query.slice(0, hash2) : query).trim();
@@ -38312,14 +38315,14 @@ function resolveModel(query, models, preferred) {
   if (matches.length === 0) return { none: true };
   if (matches.length === 1) return { id: matches[0].id + suffix };
   const candidates = () => ({ candidates: matches.map((m) => m.id + suffix) });
-  if (new Set(matches.map(modelKey)).size > 1) return candidates();
+  if (new Set(matches.map(sameModelKey)).size > 1) return candidates();
   for (const p of preferred) {
-    const hit = matches.find((m) => m.provider === p);
-    if (hit) return { id: hit.id + suffix };
+    const hits = matches.filter((m) => m.provider === p);
+    if (hits.length) return { id: pickPlain(hits).id + suffix };
   }
   const owners = new Set(matches.map((m) => modelPart(m)).filter((p) => p.includes("/")).map((p) => p.split("/")[0]));
   const makers = matches.filter((m) => owners.has(m.provider) || modelTokens(modelKey(m)).includes(m.provider.toLowerCase()));
-  if (makers.length === 1) return { id: makers[0].id + suffix };
+  if (makers.length && new Set(makers.map((m) => m.provider)).size === 1) return { id: pickPlain(makers).id + suffix };
   return candidates();
 }
 
