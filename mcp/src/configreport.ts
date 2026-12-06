@@ -86,7 +86,7 @@ const SNIPPET = `{
   "providers": {
     "myprovider": {
       "name": "My Provider",
-      "package": "@ai-sdk/openai-compatible",
+      "package": "aisdk:@ai-sdk/openai-compatible",
       "env": ["MYPROVIDER_API_KEY"],
       "settings": { "baseURL": "https://api.example.com/v1" },
       "models": { "my-model": { "name": "My Model" } }

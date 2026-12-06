@@ -104,7 +104,8 @@ and so is any unknown parameter: nothing is dropped silently.
 | `wait` | `task_id` (one or a list), `timeout_seconds` | Returns the reports of finished tasks; a task still running shows `running`, so call `wait` again. Also waits for tasks another window runs. |
 | `stop` | `task_id` | Interrupts a task and returns what it produced so far. A run that has not settled after 10 s is marked `stopped` and given up on; it may keep running inside opencode for a while, so with its slot already freed more runs than `SUBHARNESS_MAX_TASKS` can briefly be active, and a `send_message` to it right away may find the session still busy. |
 | `list` | none | Tasks (newest first) with status and worktree path, and the two agent types `agent` accepts. |
-| `models` | `filter` | Models opencode can use, as `provider/model` ids; free ones are marked. |
+| `models` | `filter` | Models opencode can use, as `provider/model` ids; free ones are marked. A provider with no key can still list models, so this cannot say whether one works: use `config`. |
+| `config` | `provider`, `all` | Read-only report of the configuration the server sees (see "The `config` tool" below). |
 
 `model` takes a `provider/model[#variant]` id or loose words (`"kimi k3"`). Tasks are kept for 7
 days; worktrees are never deleted automatically.
@@ -195,10 +196,79 @@ names in your own opencode config; they then run with your definitions and that 
 
 ## Keys and the environment
 
-Keys saved with `opencode auth login` live in opencode's database under its data folder. The
-private server has its own data folder, so it **does not see those keys**. Give providers their
-keys through environment variables (the ones opencode reads, for example `OPENROUTER_API_KEY`) or
-in your opencode config as `"apiKey": "{env:MY_KEY}"`. opencode's own models need no key.
+The private server keeps its own saved keys, in its own data folder, so it **does not see keys
+saved with your own `opencode auth login`**. There are three ways to give a provider a key; a key
+never belongs in the chat, the MCP config or the opencode config file:
+
+1. **An environment variable** the provider reads (for example `OPENROUTER_API_KEY`), set in the
+   environment of the program that runs the MCP server. A custom provider names its variables in
+   `env`. A literal `"apiKey": "{env:MY_KEY}"` in the config works too.
+2. **The `auth` command**, run in a terminal (below): the key goes straight into the private
+   server's store.
+3. **A placeholder `apiKey`** only where a proxy injects the real credential or the provider needs
+   no key (`"settings": { "apiKey": "placeholder" }`).
+
+opencode's own models need no key.
+
+### The `config` tool
+
+`config` is read-only: no argument changes anything, so a harness can approve it once. Arguments
+(both optional): `provider` (words; lists known providers whose id or name contains them, at most
+50 lines) and `all` (the whole catalogue of about 340 providers, roughly 4,000 tokens). The report:
+
+1. **Settings in effect**: the `SUBHARNESS_*` variables that are set (a URL's `user:password@` is
+   removed).
+2. **Where things are**: the opencode binary and version, the file to edit to add or change a
+   provider (from opencode's own report of its config folder; `(a guess)` is printed if opencode
+   could not say), the other config layers, and the private data and state folders.
+3. **Environment, by name only**: variables set here but not passed on, whose exact name some
+   provider expects, with the fix (`SUBHARNESS_PASS_ENV`). Names the filter excludes on purpose
+   (`CLAUDE*`, `CCR_*`, `MCP_*`, `SUBHARNESS_*`) and names no provider reads are never mentioned.
+   Never a value, a length or a prefix.
+4. **Providers in play**, each with its model count and one status: `connected via env NAME`,
+   `connected via saved credential`, `key set in the config file`, `not connected: expects NAME`, or
+   `no key to check (may still work)` (a provider that needs no key, or whose key a proxy adds).
+5. **How to add a provider or a key**: a snippet for a custom provider and the exact terminal
+   command for `auth` (with `SUBHARNESS_STATE_DIR` set when your install keeps its data outside
+   the default folder, as a plugin install does). For `shared` and URL servers it says to use
+   `opencode auth login` against that server instead, since `auth` only reaches the private one.
+
+If opencode cannot be reached, sections 1, 2 and 5 are still returned, with one line saying why.
+The tool never reads opencode's credential endpoint or `auth export`, and never reads the
+`settings` of a provider beyond whether an `apiKey` is set. Statuses are a guide, not a test: for
+example a Bedrock provider can work from AWS credentials although `AWS_BEARER_TOKEN_BEDROCK` is
+missing. Check with a small `agent` run.
+
+### The `auth` command
+
+```sh
+npx -y subharness-mcp auth login [provider]    # opencode asks for the key in the terminal
+npx -y subharness-mcp auth list                # what the private server has saved
+npx -y subharness-mcp auth logout [provider]
+npx -y subharness-mcp auth import <name>...    # copy from your normal opencode store
+npx -y subharness-mcp auth import --all
+```
+
+Each runs opencode's own `auth` command against the private server's folders, so a key is typed to
+(or piped between) opencode processes and never passes through subharness or an agent. A running
+subharness server sees a new key at once; no restart is needed. `import` is a **copy** made
+now (later changes in your own store are not followed), one `auth export | auth import` pipe per
+name, and it fails (nonzero exit) if opencode imports nothing: a key that only comes from an
+environment variable is not a saved credential. `auth export` is not offered because it prints
+secrets. With `SUBHARNESS_SERVER` set to `shared` or a URL, `auth` refuses and points to
+`opencode auth login`. When `SUBHARNESS_STATE_DIR` is not the default (plugin installs set it to
+their data folder), start the command with it, as `config` prints it. `login` was tested with a
+terminal in a Linux sandbox for a key-entry provider; OAuth providers were not tested.
+
+### Where opencode reads configuration
+
+| Layer | Where | Notes |
+|---|---|---|
+| Global config | `$XDG_CONFIG_HOME/opencode/` else `~/.config/opencode/` (`config` prints the real path, which also covers macOS and Windows) | `opencode.json` (or `.jsonc`); changes are picked up by a running server at once |
+| Inline config | built by subharness | its two agents, formatter and LSP off, merged over any `OPENCODE_CONFIG_CONTENT` in the environment |
+| `OPENCODE_CONFIG`, `OPENCODE_CONFIG_DIR` | environment | extra layers, passed through the environment filter by their prefix; not tested |
+| Project config | `.opencode/`, `opencode.json` in a project | ignored in private mode |
+| Saved keys | `<state folder>/opencode/data/` (the plugin data folder) | plaintext rows in opencode's database, mode 0600; `.env` files are not read by opencode |
 
 The private server gets **only part of the MCP server's environment**, because opencode hands
 its environment to the shell tool, where a subagent could read it: the basics (`PATH`, `HOME`,
