@@ -256,3 +256,28 @@ and unchanged; the env near-miss advice limited to names a provider expects, nev
 prefixes; the config path asked from opencode first, computed only as a flagged guess. The reviewer
 also confirmed the code has no read-only tool annotations and that opencode has `--standalone` on
 `auth`.
+
+## As built (differences from the design above, 2026-12-06)
+
+Found while building and in an independent review; all are live-checked against opencode 2.4.5 unless noted.
+
+- `auth export` takes one optional target, so `auth import a b` is one `export | import` pipe per name; the
+  export child gets the caller's environment, the import child the private `XDG_*` folders.
+- opencode prints "Imported N credentials[, skipped M already present]" on **stderr**. `auth import` requires that
+  line: N = 0 (and nothing skipped) or no line at all is a nonzero exit, and only that line of import's output is shown.
+- The hint always sets `SUBHARNESS_STATE_DIR` (and `SUBHARNESS_OPENCODE_BIN` when set), because a terminal's default
+  can differ from the MCP server's; on Windows both a cmd.exe and a PowerShell form are printed.
+- `/api/config` also returns `{type: "document", path, info}` entries, and `info` is the whole parsed config (it can
+  hold a literal key): only each entry's type and path are read. The document paths are the real config files.
+- The provider and integration lists keep filling for seconds after the model list is non-empty (5 of 11 providers,
+  330 of 336 integrations at the first poll): the first `config` call per location waits until the counts are stable.
+- `integrationID` can be JSON `null` for a custom provider: the provider id is used.
+- opencode resolves `{env:NAME}` while loading the config, so the API never shows the reference: the planned
+  "reads env NAME" status is not possible and was left out.
+- `config` lists only the known `SUBHARNESS_*` settings with values; any other `SUBHARNESS_*` variable is named
+  without its value. `OPENCODE_CONFIG` and `OPENCODE_CONFIG_DIR` are named without values, in private mode only.
+- The Environment section (names a provider expects) needs the catalogue, so it is missing when opencode is
+  unreachable: that case returns sections 1, 2 and 5 (the design said 1 to 3).
+- Verified live: `auth login` under a pseudo-terminal (key-entry provider), a real call through a custom provider with
+  a placeholder `apiKey` (`aisdk:@ai-sdk/openai-compatible` and the plain package name both work), live pickup of a
+  config edit. Not verified: OAuth `login`, `opencode.jsonc`, Windows, macOS.
