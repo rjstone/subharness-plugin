@@ -57,3 +57,23 @@ export function opencodeEnv(parent: Record<string, string | undefined>, cfg: { p
   }
   return out;
 }
+
+/**
+ * Names (not values) of variables the filter above drops although some provider expects exactly that name, so
+ * `config` can say "set SUBHARNESS_PASS_ENV to pass X". Names with an excluded prefix are never reported: the
+ * advice must not point at host or subharness variables. Sorted, original spelling.
+ */
+export function filteredKeyNames(
+  parent: Record<string, string | undefined>, cfg: { passEnv: string[] }, expected: Iterable<string>,
+): string[] {
+  const want = new Set<string>();
+  for (const n of expected) want.add(n.toUpperCase());
+  const passed = opencodeEnv(parent, cfg);
+  return Object.entries(parent)
+    .filter(([name, value]) => {
+      const upper = name.toUpperCase();
+      return value !== undefined && !(name in passed) && want.has(upper) && !EXCLUDED.some((p) => upper.startsWith(p));
+    })
+    .map(([name]) => name)
+    .sort();
+}
