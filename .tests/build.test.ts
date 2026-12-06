@@ -1,10 +1,12 @@
 // Generator tests: each builds a throwaway plugin folder in the temp directory (no network).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, symlinkSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { diff, merge, plan, write } from '../scripts/generate.ts';
+import { spawnSync } from 'node:child_process';
+import { npmProblems, syncNpmVersions } from '../scripts/npm.ts';
 import { parseFrontmatter } from '../scripts/frontmatter.ts';
 import { HARNESSES, nameProblem, repoNameOf } from '../scripts/types.ts';
 
@@ -644,4 +646,305 @@ test('targets.cursor extras with {data} or {client} are an error', () => {
   const errors = plan(root).errors.join('\n');
   assert.match(errors, /targets\.cursor.*\{data\}/);
   assert.match(errors, /targets\.cursor.*\{client\}/);
+});
+
+// npm config block: validation (the generated files come in later tasks).
+function npmErrors(npm: unknown): string[] {
+  const root = fixture(config({ npm }));
+  if (Array.isArray(npm)) {
+    for (const e of npm) {
+      if (typeof e?.dir === 'string' && !e.dir.startsWith('/') && !e.dir.includes('..') && e.dir !== '.') {
+        const scripts = typeof e.checkScript === 'string' && e.checkScript !== '' ? { [e.checkScript]: 'true' } : {};
+        put(root, `${e.dir}/package.json`, JSON.stringify({ name: `pkg-${e.dir.replaceAll('/', '-')}`, scripts }));
+      }
+    }
+  }
+  return plan(root).errors
+    .map((e) => e.replace(/^plugin\.config\.json: /, '')).filter((e) => e.startsWith('npm'));
+}
+
+test('npm must be a non-empty array', () => {
+  assert.deepEqual(npmErrors([]), ['npm must be a non-empty array']);
+  assert.deepEqual(npmErrors({ dir: 'mcp' }), ['npm must be a non-empty array']);
+});
+
+test('npm[].dir is required, relative, without ".." and not "."', () => {
+  assert.deepEqual(npmErrors([{}]), ['npm[0].dir must be a relative folder without ".."']);
+  assert.deepEqual(npmErrors([{ dir: '/abs' }]), ['npm[0].dir must be a relative folder without ".."']);
+  assert.deepEqual(npmErrors([{ dir: '../x' }]), ['npm[0].dir must be a relative folder without ".."']);
+  assert.deepEqual(npmErrors([{ dir: '.' }]), ['npm[0].dir "." (the root-package role) is not supported yet']);
+});
+
+test('npm[].registry must look like io.github.<owner>/<name>', () => {
+  assert.deepEqual(npmErrors([{ dir: 'mcp', registry: 'nonsense' }]),
+    ['npm[0].registry must look like io.github.<owner>/<name>']);
+  assert.deepEqual(npmErrors([{ dir: 'mcp', registry: 'io.github.me/demo' }]), []);
+});
+
+test('npm[].checkScript must be a non-empty string', () => {
+  assert.deepEqual(npmErrors([{ dir: 'mcp', checkScript: '' }]), ['npm[0].checkScript must be a non-empty string']);
+  assert.deepEqual(npmErrors([{ dir: 'mcp', checkScript: 'bundle:check' }]), []);
+});
+
+test('npm[].registry must be under io.github.<owner>/', () => {
+  assert.deepEqual(npmErrors([{ dir: 'mcp', registry: 'example.com/demo' }]), ['npm[0].registry must look like io.github.<owner>/<name>']);
+  assert.deepEqual(npmErrors([{ dir: 'mcp', registry: 'o/n' }]), ['npm[0].registry must look like io.github.<owner>/<name>']);
+});
+
+test('npm[].serverJson only with registry, as a relative .json path', () => {
+  assert.deepEqual(npmErrors([{ dir: 'mcp', serverJson: 'a.json' }]), ['npm[0].serverJson needs registry']);
+  assert.deepEqual(npmErrors([{ dir: 'mcp', registry: 'io.github.o/n', serverJson: '/a.json' }]),
+    ['npm[0].serverJson must be a relative .json path without ".."']);
+  assert.deepEqual(npmErrors([{ dir: 'mcp', registry: 'io.github.o/n', serverJson: '../a.json' }]),
+    ['npm[0].serverJson must be a relative .json path without ".."']);
+  assert.deepEqual(npmErrors([{ dir: 'mcp', registry: 'io.github.o/n', serverJson: 'a.txt' }]),
+    ['npm[0].serverJson must be a relative .json path without ".."']);
+});
+
+test('npm repeated dir, registry or server file (after the default) is an error', () => {
+  assert.deepEqual(npmErrors([{ dir: 'mcp' }, { dir: 'mcp' }]), ['npm[1].dir "mcp" repeats npm[0]']);
+  assert.deepEqual(npmErrors([{ dir: 'a', registry: 'io.github.o/n' }, { dir: 'b', registry: 'io.github.o/n', serverJson: 'b.json' }]),
+    ['npm[1].registry "io.github.o/n" repeats npm[0]']);
+  assert.deepEqual(npmErrors([{ dir: 'a', registry: 'io.github.o/a' }, { dir: 'b', registry: 'io.github.o/b' }]),
+    ['npm[1] server file "server.json" repeats npm[0]']);
+});
+
+test('a valid two-entry npm array passes', () => {
+  assert.deepEqual(npmErrors([{ dir: 'mcp', registry: 'io.github.me/demo' },
+    { dir: 'tools/x', registry: 'io.github.me/x', serverJson: 'x.server.json', checkScript: 'verify' }]), []);
+});
+
+// npm callers (npm-publish.yml, mcp-registry.yml) and release.yml's npm-publish input.
+const WF = '.github/workflows';
+function npmFixture(npm: unknown, pkgs: Record<string, unknown> = { mcp: { name: 'demo-mcp' } }) {
+  const root = fixture(config({ npm }));
+  for (const [d, j] of Object.entries(pkgs)) put(root, `${d}/package.json`, JSON.stringify(j));
+  return root;
+}
+
+const NPM_PUBLISH_EXPECTED = `# Publishes this plugin's npm packages, staged for the maintainer's 2FA approval. Started by
+# release.yml on a vX.Y.Z tag, or by hand (Run workflow on the tag).
+# Generated from plugin.config.json by scripts/build.ts; don't edit by hand. The steps live in the
+# CI repo named by \`ci.repo\` (reusable workflow, called at \`ci.ref\`); see AGENTS.md.
+name: npm-publish
+on: workflow_dispatch
+permissions: {}
+jobs:
+  publish:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package-dir: mcp
+            check-script: bundle:check
+    permissions:
+      contents: read
+      id-token: write   # npm trusted publishing (OIDC)
+    uses: rjstone/plugin-marketplace/.github/workflows/plugin-npm-publish.yml@main
+    with:
+      package-dir: \${{ matrix.package-dir }}
+      check-script: \${{ matrix.check-script }}
+      use-token: \${{ vars.USE_TOKEN == '1' }}
+`;
+
+test('no npm block writes no npm callers and release.yml has no npm-publish line', () => {
+  const root = fixture();
+  write(root, plan(root));
+  assert.equal(existsSync(join(root, `${WF}/npm-publish.yml`)), false);
+  assert.equal(existsSync(join(root, `${WF}/mcp-registry.yml`)), false);
+  assert.ok(!readFileSync(join(root, `${WF}/release.yml`), 'utf8').includes('npm-publish'));
+});
+
+test('one entry writes npm-publish.yml as pinned', () => {
+  const root = npmFixture([{ dir: 'mcp', checkScript: 'bundle:check' }], { mcp: { name: 'demo-mcp', scripts: { 'bundle:check': 'x' } } });
+  const p = plan(root);
+  assert.deepEqual(p.errors, []);
+  assert.equal(p.files.get(`${WF}/npm-publish.yml`), NPM_PUBLISH_EXPECTED);
+  assert.equal(p.files.has(`${WF}/mcp-registry.yml`), false);
+});
+
+test('check-script lines appear only for entries that set one', () => {
+  const root = npmFixture([{ dir: 'mcp' }, { dir: 'b', checkScript: 'x' }], { mcp: { name: 'a' }, b: { name: 'b', scripts: { x: 'y' } } });
+  const t = plan(root).files.get(`${WF}/npm-publish.yml`) as string;
+  assert.match(t, /- package-dir: mcp\n          - package-dir: b\n            check-script: x\n/);
+  assert.equal(t.match(/check-script: x/g)?.length, 1);
+});
+
+test('checkScript must name an npm script in the package.json', () => {
+  const root = npmFixture([{ dir: 'mcp', checkScript: 'node x.mjs --check' }], { mcp: { name: 'a', scripts: { build: 'y' } } });
+  assert.deepEqual(plan(root).errors, ['npm[0].checkScript "node x.mjs --check" is not a script in mcp/package.json']);
+  const none = npmFixture([{ dir: 'mcp', checkScript: 'x' }]);
+  assert.deepEqual(plan(none).errors, ['npm[0].checkScript "x" is not a script in mcp/package.json']);
+});
+
+test('YAML-ambiguous scalars are quoted in the callers', () => {
+  const root = npmFixture([{ dir: 'mcp', checkScript: 'true' }, { dir: 'b', checkScript: 'null' }, { dir: 'c', checkScript: '1.10' }],
+    { mcp: { name: 'a', scripts: { true: 'x' } }, b: { name: 'b', scripts: { null: 'x' } }, c: { name: 'c', scripts: { '1.10': 'x' } } });
+  const t = plan(root).files.get(`${WF}/npm-publish.yml`) as string;
+  assert.match(t, /check-script: "true"\n/);
+  assert.match(t, /check-script: "null"\n/);
+  assert.match(t, /check-script: "1\.10"\n/);
+});
+
+test('registry entries write mcp-registry.yml with one item each, others none', () => {
+  const root = npmFixture([
+    { dir: 'mcp', registry: 'io.github.me/demo' },
+    { dir: 'b', registry: 'io.github.me/b', serverJson: 'b.server.json' },
+    { dir: 'c' },
+  ], { mcp: { name: 'demo-mcp' }, b: { name: '@me/b' }, c: { name: 'c' } });
+  const p = plan(root);
+  assert.deepEqual(p.errors, []);
+  const t = p.files.get(`${WF}/mcp-registry.yml`) as string;
+  assert.match(t, /^name: mcp-registry\non:\n  schedule:\n    - cron: "17 \*\/6 \* \* \*"\n  workflow_dispatch:\npermissions: \{\}\n/m);
+  assert.match(t, /^    uses: rjstone\/plugin-marketplace\/\.github\/workflows\/plugin-mcp-registry\.yml@main$/m);
+  assert.match(t, /- mcp-name: io\.github\.me\/demo\n            npm-package: demo-mcp\n            package-dir: mcp\n            server-json: server\.json\n/);
+  assert.match(t, /- mcp-name: io\.github\.me\/b\n            npm-package: "@me\/b"\n            package-dir: b\n            server-json: b\.server\.json\n/);
+  assert.equal(t.match(/mcp-name:/g)?.length, 2 + 1 /* with: line */);
+  assert.ok(!t.includes('package-dir: c'));
+  assert.ok(!t.includes('secrets'));
+  assert.ok((p.files.get(`${WF}/npm-publish.yml`) as string).includes('package-dir: c'));
+});
+
+test('release.yml passes npm-publish: true when npm is set', () => {
+  const root = npmFixture([{ dir: 'mcp' }]);
+  const t = plan(root).files.get(`${WF}/release.yml`) as string;
+  assert.match(t, /^      client-id: .*\n      npm-publish: true\n    secrets:\n/m);
+});
+
+test('missing <dir>/package.json is an error naming it', () => {
+  const root = fixture(config({ npm: [{ dir: 'mcp' }] }));
+  assert.deepEqual(plan(root).errors, ['npm: mcp/package.json is missing or has no name']);
+  put(root, 'mcp/package.json', '{"version":"1"}');
+  assert.deepEqual(plan(root).errors, ['npm: mcp/package.json is missing or has no name']);
+});
+
+test('two dirs with the same package name is an error', () => {
+  const root = npmFixture([{ dir: 'a' }, { dir: 'b' }], { a: { name: 'same' }, b: { name: 'same' } });
+  assert.deepEqual(plan(root).errors, ['npm: package name "same" is used by npm[0] and npm[1]']);
+});
+
+test('removing npm leaves existing callers on disk and --check reports no leftover', () => {
+  const root = npmFixture([{ dir: 'mcp', registry: 'io.github.me/demo' }]);
+  write(root, plan(root));
+  assert.ok(existsSync(join(root, `${WF}/npm-publish.yml`)));
+  put(root, 'plugin.config.json', JSON.stringify(config()));
+  const p = plan(root);
+  assert.deepEqual(diff(root, p).leftover, []);
+  write(root, p);
+  assert.ok(existsSync(join(root, `${WF}/npm-publish.yml`)));
+  assert.ok(existsSync(join(root, `${WF}/mcp-registry.yml`)));
+});
+
+test('no npm-relay.yml is ever written', () => {
+  const root = npmFixture([{ dir: 'mcp', registry: 'io.github.me/demo' }]);
+  write(root, plan(root));
+  assert.equal(existsSync(join(root, `${WF}/npm-relay.yml`)), false);
+});
+
+// npm version checks (--check only) and the release version sync.
+const REG = 'io.github.me/demo';
+const SJ = (over: Record<string, unknown> = {}) => ({
+  name: REG, version: '1.2.3', repository: { url: 'https://github.com/me/demo-plugin', source: 'github', subfolder: 'mcp' },
+  packages: [{ registryType: 'npm', identifier: 'demo-mcp', version: '1.2.3' }], ...over,
+});
+function syncFixture(pkg: Record<string, unknown> = {}, sj: unknown = SJ()): string {
+  const root = npmFixture([{ dir: 'mcp', registry: REG }], { mcp: { name: 'demo-mcp', version: '1.2.3', mcpName: REG, ...pkg } });
+  if (sj !== null) put(root, 'server.json', JSON.stringify(sj));
+  return root;
+}
+const FIX = ': run node scripts/npm.ts sync 1.2.3';
+
+test('npmProblems is empty when everything matches, and without an npm block', () => {
+  assert.deepEqual(npmProblems(syncFixture(), config({ npm: [{ dir: 'mcp', registry: REG }] }) as never), []);
+  assert.deepEqual(npmProblems(fixture(), config() as never), []);
+});
+
+const problems = (root: string) => npmProblems(root, read(root, 'plugin.config.json'));
+
+test('npmProblems: package version differs', () => {
+  assert.deepEqual(problems(syncFixture({ version: '1.0.0' })),
+    [`npm: mcp/package.json version "1.0.0" != config version "1.2.3"${FIX}`]);
+});
+
+test('npmProblems: mcpName differs', () => {
+  assert.deepEqual(problems(syncFixture({ mcpName: 'io.github.me/other' })),
+    [`npm: mcp/package.json mcpName "io.github.me/other" != registry "${REG}"`]);
+});
+
+test('npmProblems: serverJson file is missing', () => {
+  assert.deepEqual(problems(syncFixture({}, null)), ['npm: server.json is missing']);
+});
+
+test('npmProblems: server.json name differs', () => {
+  assert.deepEqual(problems(syncFixture({}, SJ({ name: 'io.github.me/x' }))),
+    [`npm: server.json name "io.github.me/x" != registry "${REG}"`]);
+});
+
+test('npmProblems: any server.json version differs', () => {
+  const sj = SJ({ version: '1.0.0', packages: [{ identifier: 'demo-mcp', version: '1.1.0' }, { identifier: 'z', version: '0.0.1' }] });
+  assert.deepEqual(problems(syncFixture({}, sj)), [
+    `npm: server.json version "1.0.0" != config version "1.2.3"${FIX}`,
+    `npm: server.json packages[0].version "1.1.0" != config version "1.2.3"${FIX}`,
+    `npm: server.json packages[1].version "0.0.1" != config version "1.2.3"${FIX}`,
+  ]);
+});
+
+test('npmProblems: packages[0].identifier differs', () => {
+  assert.deepEqual(problems(syncFixture({}, SJ({ packages: [{ identifier: 'other', version: '1.2.3' }] }))),
+    ['npm: server.json packages[0].identifier "other" != package name "demo-mcp"']);
+});
+
+test('npmProblems: repository.subfolder differs', () => {
+  assert.deepEqual(problems(syncFixture({}, SJ({ repository: { subfolder: 'x' } }))),
+    ['npm: server.json repository.subfolder "x" != "mcp"']);
+});
+
+test('npmProblems: entry without registry only checks the package version', () => {
+  const root = npmFixture([{ dir: 'mcp' }], { mcp: { name: 'demo-mcp', version: '0.0.1' } });
+  assert.deepEqual(problems(root), [`npm: mcp/package.json version "0.0.1" != config version "1.2.3"${FIX}`]);
+});
+
+test('syncNpmVersions sets the package version (and lockfile) and every server.json version', () => {
+  const root = syncFixture({ version: '1.0.0' }, SJ({ version: '1.0.0', packages: [{ identifier: 'demo-mcp', version: '1.0.0' }] }));
+  put(root, 'mcp/package-lock.json', JSON.stringify({ name: 'demo-mcp', version: '1.0.0', lockfileVersion: 3,
+    requires: true, packages: { '': { name: 'demo-mcp', version: '1.0.0' } } }));
+  syncNpmVersions(root, read(root, 'plugin.config.json'), '1.2.3');
+  assert.equal(read(root, 'mcp/package.json').version, '1.2.3');
+  assert.equal(read(root, 'mcp/package-lock.json').version, '1.2.3');
+  assert.equal(read(root, 'mcp/package-lock.json').packages[''].version, '1.2.3');
+  assert.equal(read(root, 'server.json').version, '1.2.3');
+  assert.equal(read(root, 'server.json').packages[0].version, '1.2.3');
+  assert.deepEqual(problems(root), []);
+});
+
+test('write mode does not fail on a version mismatch', () => {
+  const root = syncFixture({ version: '0.0.1' }, SJ({ version: '0.0.1' }));
+  const p = plan(root);
+  assert.deepEqual(p.errors, []);
+  write(root, p);
+  assert.equal(problems(root).length, 2);
+});
+
+test('npm.ts sync: bad version exits 2, no npm block exits 0', () => {
+  const run = (root: string, v: string) => spawnSync(process.execPath, [join(import.meta.dirname, '../scripts/npm.ts'), 'sync', v], { cwd: root, encoding: 'utf8' });
+  assert.equal(run(fixture(), 'nope').status, 2);
+  assert.equal(run(fixture(), '1.2.3').status, 0);
+  const root = syncFixture({ version: '1.0.0' });
+  assert.equal(run(root, '1.2.3').status, 0);
+  assert.equal(read(root, 'mcp/package.json').version, '1.2.3');
+});
+
+test('build.ts --check exits 1 and prints an npmProblems message', () => {
+  const root = syncFixture({}, null);
+  write(root, plan(root));
+  const r = spawnSync(process.execPath, [join(import.meta.dirname, '../scripts/build.ts'), '--check', '--root', root], { encoding: 'utf8' });
+  assert.equal(r.status, 1);
+  assert.match(r.stdout + r.stderr, /npm: server\.json is missing/);
+});
+
+test('npm.ts runs its CLI when started through a symlink', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'npmlink-'));
+  const link = join(dir, 'npm.ts');
+  symlinkSync(join(import.meta.dirname, '../scripts/npm.ts'), link);
+  assert.equal(spawnSync(process.execPath, [link, 'sync', 'nope'], { cwd: dir, encoding: 'utf8' }).status, 2);
 });
