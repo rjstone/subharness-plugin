@@ -57,7 +57,8 @@ test("config private mode: file to edit, private folders and the auth command wi
     assert.match(text, /file to edit to add or change a provider: .*opencode\.json \(does not exist yet; create it\)/);
     assert.ok(text.includes(join(t.stateDir, "opencode", "data")), "private data folder");
     assert.match(text, /server: private/);
-    assert.ok(text.includes(`SUBHARNESS_STATE_DIR='${t.stateDir}' `) && /auth login/.test(text), "auth command with the non-default state folder");
+    assert.ok(text.includes(`SUBHARNESS_STATE_DIR='${t.stateDir}' `) && /auth login/.test(text), "auth command always names the state folder");
+    assert.match(text, /auth import <name>/);
     assert.match(text, /"providers": \{/);
     assert.match(text, /placeholder/);
   } finally { await t.close(); }
@@ -84,7 +85,8 @@ test("config names a filtered variable some provider expects, never its value, a
   try {
     const { text } = await t.call("config", { all: true });
     assert.match(text, /Environment\n- set here but not passed to opencode, although a provider expects it: CORP_KEY\. .*SUBHARNESS_PASS_ENV/);
-    assert.ok(!/SENTINEL-[456]/.test(text), "a value leaked");
+    assert.ok(!/SENTINEL-[4567]/.test(text), "a value leaked");
+    assert.match(text, /- SUBHARNESS_X_API_KEY \(not a subharness setting; value not shown\)/);
     assert.ok(!text.includes("GITHUB_TOKEN"));
     assert.ok(!/passed to opencode[^\n]*CLAUDE_CODE_TOKEN/.test(text));
   } finally { await t.close(); }
@@ -113,5 +115,36 @@ test("config: unknown arguments are an error, and models is unchanged", async ()
     assert.match(bad.text, /reload/);
     const m = await t.call("models");
     assert.equal(m.text, "- anthropic/claude-opus-5-5 (Claude Opus 5.5) variants: high\n- opencode/kimi-k3-free (Kimi K3) free");
+  } finally { await t.close(); }
+});
+
+test("config: a raw @ in the server password is fully redacted; OPENCODE_CONFIG shows no value and only in private mode", async () => {
+  let t = await setup({ SUBHARNESS_SERVER: "http://u:SENTINEL-8@SENTINEL-9@127.0.0.1:1" });
+  try {
+    const { text } = await t.call("config");
+    assert.ok(!/SENTINEL-[89]/.test(text), text);
+    assert.match(text, /SUBHARNESS_SERVER=http:\/\/127\.0\.0\.1:1\n/);
+  } finally { await t.close(); }
+  t = await setup({ OPENCODE_CONFIG: "/home/someone/private/oc.json" });
+  try {
+    const { text } = await t.call("config");
+    assert.match(text, /OPENCODE_CONFIG is set in the environment/);
+    assert.ok(!text.includes("someone"), "a path leaked");
+  } finally { await t.close(); }
+  t = await setup({ OPENCODE_CONFIG: "/home/someone/private/oc.json", SUBHARNESS_SERVER: "shared" });
+  try {
+    assert.ok(!/OPENCODE_CONFIG is set/.test((await t.call("config")).text));
+  } finally { await t.close(); }
+});
+
+test("config: a key written as {env:NAME} in the config is reported by that name", async () => {
+  const backend = new FakeBackend();
+  backend.facts = { ...backend.facts, providers: [{ id: "x", name: "X", integrationId: "x", activation: "enabled", apiKeySet: true, apiKeyEnv: "CORP_REF_KEY" }], integrations: [] };
+  const t = await setup({ CORP_REF_KEY: "SENTINEL-10" }, backend);
+  try {
+    const { text } = await t.call("config");
+    assert.match(text, /- x \(X\): 0 models; not connected: the config file reads env CORP_REF_KEY, which is not set or not passed on/);
+    assert.match(text, /CORP_REF_KEY\. /); // named in the Environment advice (it is filtered and a provider reads it)
+    assert.ok(!text.includes("SENTINEL-10"));
   } finally { await t.close(); }
 });

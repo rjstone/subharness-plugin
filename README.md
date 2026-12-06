@@ -136,9 +136,9 @@ you saved with your own `opencode auth login`**. Never paste a key into the chat
   `SUBHARNESS_PASS_ENV`.
 - **Type a key once** in a terminal: `npx -y subharness-mcp auth login openrouter` (opencode asks for
   the key there; no restart). To copy keys you already saved in opencode:
-  `npx -y subharness-mcp auth import openrouter`, or `auth import --all`. The `config` tool prints the
-  exact command for your install (a plugin install keeps its data in its own folder, and the command
-  then starts with `SUBHARNESS_STATE_DIR=...`).
+  `npx -y subharness-mcp auth import openrouter`, or `auth import --all`. Use the exact command the
+  `config` tool prints: it starts with `SUBHARNESS_STATE_DIR=...` so the key lands in the folder your
+  install really uses (a plugin install keeps its data in its own folder, not the default one).
 - **A custom OpenAI-compatible provider**: add it to your opencode config. Reflection's public
   endpoint as an example (a placeholder `apiKey` is only for a proxy that injects the key or a
   provider that needs none; real keys go in with `auth login` or an environment variable):

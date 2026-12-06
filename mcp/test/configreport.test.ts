@@ -14,6 +14,11 @@ test("providerStatus: the five statuses and their precedence", () => {
   assert.equal(providerStatus(prov(), integ({ envNames: ["MYPROV_API_KEY"] })), "not connected: expects MYPROV_API_KEY");
   assert.equal(providerStatus(prov(), integ()), "no key to check (may still work)");
   assert.equal(providerStatus(prov(), undefined), "no key to check (may still work)");
+  // a key written as {env:NAME} says which variable it reads, and whether that variable reaches opencode when known
+  const ref = prov({ apiKeySet: true, apiKeyEnv: "MY_KEY" });
+  assert.match(providerStatus(ref, integ(), () => true), /^key from env MY_KEY/);
+  assert.match(providerStatus(ref, integ(), () => false), /^not connected: the config file reads env MY_KEY, which is not set or not passed on/);
+  assert.match(providerStatus(ref, integ()), /reads env MY_KEY; not checked/);
   // a connection beats a key in the config
   assert.equal(providerStatus(prov({ apiKeySet: true }), integ({ connections: [{ type: "credential", method: "key" }] })), "connected via saved credential");
 });
@@ -45,6 +50,9 @@ test("redactUrl drops user:password@ and leaves other values alone", () => {
   assert.equal(redactUrl("http://127.0.0.1:4096"), "http://127.0.0.1:4096");
   assert.equal(redactUrl("shared"), "shared");
   assert.equal(redactUrl("a@b.example"), "a@b.example");
+  // a raw "@" inside the password: nothing of it may remain
+  assert.equal(redactUrl("http://u:p@q@127.0.0.1:1"), "http://127.0.0.1:1");
+  assert.equal(redactUrl("http://u:p@h:1/path?x=a@b"), "http://h:1/path?x=a@b");
 });
 
 test("configFilePath: opencode.json, or the .jsonc that exists, with a note", () => {
@@ -68,17 +76,17 @@ test("formatReport: sections, auth command only for a private server, snippet na
   const base = {
     settings: [], binary: "opencode", version: "2.4.5", mode: "private" as const, configDir: "/c", configFile: { path: "/c/opencode.json" },
     layers: [], privateDirs: { data: "/s/data", state: "/s/state" }, filtered: [], providers: [{ id: "openrouter", name: "OpenRouter", models: 3, status: "connected via env OPENROUTER_API_KEY" }],
-    others: 337, authCommand: "npx -y subharness-mcp auth login",
+    others: 337, authLogin: "SUBHARNESS_STATE_DIR='/s' npx -y subharness-mcp auth login", authImport: "SUBHARNESS_STATE_DIR='/s' npx -y subharness-mcp auth import <name>",
   };
   const r = formatReport(base);
   for (const h of ["Settings in effect", "Where things are", "Providers in play", "How to add a provider or a key"]) assert.match(r, new RegExp(h));
   assert.match(r, /file to edit to add or change a provider: \/c\/opencode\.json/);
   assert.match(r, /- openrouter \(OpenRouter\): 3 models; connected via env OPENROUTER_API_KEY/);
   assert.match(r, /337 other known providers/);
-  assert.match(r, /npx -y subharness-mcp auth login/);
-  assert.match(r, /auth import <name>/);
+  assert.match(r, /auth login/);
+  assert.match(r, /instead: SUBHARNESS_STATE_DIR='\/s' npx -y subharness-mcp auth import <name>/);
   assert.ok(!r.includes("Environment\n"));
-  const shared = formatReport({ ...base, mode: "shared", authCommand: undefined, privateDirs: undefined });
+  const shared = formatReport({ ...base, mode: "shared", authLogin: undefined, authImport: undefined, privateDirs: undefined });
   assert.ok(!shared.includes("subharness-mcp auth"));
   assert.match(shared, /opencode auth login/);
   assert.match(formatReport({ ...base, filtered: ["CORP_KEY"] }), /Environment\n- set here but not passed to opencode.*: CORP_KEY\./);

@@ -88,7 +88,6 @@ export function registerCompanions(
   if (want.has("models")) registerModels(server, ops, "the spawn tool", names.models);
 }
 
-/** The models tool; `spawn` names what its ids are for (the model argument of that tool). */
 /** The read-only `config` tool, the same in every shape. */
 export function registerConfig(server: McpServer, ops: Ops): void {
   server.registerTool("config", {
@@ -103,6 +102,7 @@ export function registerConfig(server: McpServer, ops: Ops): void {
   }, tool(async (a: { provider?: string; all?: boolean }) => (await ops.config(a)).text));
 }
 
+/** The models tool; `spawn` names what its ids are for (the model argument of that tool). */
 export function registerModels(server: McpServer, ops: Ops, spawn: string, name = "models"): void {
   server.registerTool(name, {
     description: `List the models opencode can use, as provider/model ids for the model argument of ${spawn}.`,

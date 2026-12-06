@@ -216,24 +216,30 @@ opencode's own models need no key.
 (both optional): `provider` (words; lists known providers whose id or name contains them, at most
 50 lines) and `all` (the whole catalogue of about 340 providers, roughly 4,000 tokens). The report:
 
-1. **Settings in effect**: the `SUBHARNESS_*` variables that are set (a URL's `user:password@` is
-   removed).
+1. **Settings in effect**: the subharness settings that are set (a URL's `user:password@` is
+   removed). Any other variable starting `SUBHARNESS_` is listed by name only, with no value.
 2. **Where things are**: the opencode binary and version, the file to edit to add or change a
    provider (from opencode's own report of its config folder; `(a guess)` is printed if opencode
-   could not say), the other config layers, and the private data and state folders.
+   could not say; opencode is then asked with `opencode debug paths`, which may create empty
+   config and cache folders), the other config layers (`OPENCODE_CONFIG` and `OPENCODE_CONFIG_DIR`
+   by name only), and the private data and state folders.
 3. **Environment, by name only**: variables set here but not passed on, whose exact name some
    provider expects, with the fix (`SUBHARNESS_PASS_ENV`). Names the filter excludes on purpose
    (`CLAUDE*`, `CCR_*`, `MCP_*`, `SUBHARNESS_*`) and names no provider reads are never mentioned.
    Never a value, a length or a prefix.
 4. **Providers in play**, each with its model count and one status: `connected via env NAME`,
    `connected via saved credential`, `key set in the config file`, `not connected: expects NAME`, or
-   `no key to check (may still work)` (a provider that needs no key, or whose key a proxy adds).
+   `no key to check (may still work)` (a provider that needs no key, or whose key a proxy adds). A
+   key written as `"apiKey": "{env:NAME}"` is reported by that variable's name and whether it
+   reaches opencode.
 5. **How to add a provider or a key**: a snippet for a custom provider and the exact terminal
    command for `auth` (with `SUBHARNESS_STATE_DIR` set when your install keeps its data outside
    the default folder, as a plugin install does). For `shared` and URL servers it says to use
    `opencode auth login` against that server instead, since `auth` only reaches the private one.
 
-If opencode cannot be reached, sections 1, 2 and 5 are still returned, with one line saying why.
+If opencode cannot be reached, sections 1, 2 and 5 are still returned, with one line saying why
+(section 3 needs opencode's list of provider variables, so it is missing then). The first call
+after a start waits a few seconds for opencode's provider lists to finish loading.
 The tool never reads opencode's credential endpoint or `auth export`, and never reads the
 `settings` of a provider beyond whether an `apiKey` is set. Statuses are a guide, not a test: for
 example a Bedrock provider can work from AWS credentials although `AWS_BEARER_TOKEN_BEDROCK` is
@@ -253,12 +259,17 @@ Each runs opencode's own `auth` command against the private server's folders, so
 (or piped between) opencode processes and never passes through subharness or an agent. A running
 subharness server sees a new key at once; no restart is needed. `import` is a **copy** made
 now (later changes in your own store are not followed), one `auth export | auth import` pipe per
-name, and it fails (nonzero exit) if opencode imports nothing: a key that only comes from an
-environment variable is not a saved credential. `auth export` is not offered because it prints
+name, and it fails (nonzero exit) if opencode imports nothing or does not say what it imported: a key
+that only comes from an environment variable is not a saved credential. If a list of names fails
+partway, the message names the ones already copied. Only opencode's "Imported N credentials" line
+is shown; the rest of its output is not. `auth export` is not offered because it prints
 secrets. With `SUBHARNESS_SERVER` set to `shared` or a URL, `auth` refuses and points to
-`opencode auth login`. When `SUBHARNESS_STATE_DIR` is not the default (plugin installs set it to
-their data folder), start the command with it, as `config` prints it. `login` was tested with a
-terminal in a Linux sandbox for a key-entry provider; OAuth providers were not tested.
+`opencode auth login`. Start the command with `SUBHARNESS_STATE_DIR=<the MCP server's state folder>`
+(and `SUBHARNESS_OPENCODE_BIN` if you set one), exactly as `config` prints it: a plugin install keeps
+its data in its own folder, and a terminal's default can differ. On Windows `config` prints a
+cmd.exe and a PowerShell form. `login` was run by hand under a
+pseudo-terminal in a Linux sandbox for a key-entry provider (no automated test covers it); OAuth
+providers were not tested.
 
 ### Where opencode reads configuration
 

@@ -15,9 +15,21 @@ import { filteredKeyNames, opencodeEnv } from "./env.ts";
 import { privateServerDirs } from "./opencode.ts";
 import { findExecutable } from "./process.ts";
 
+/** The settings subharness reads (config.ts, client.ts); any other SUBHARNESS_* variable is listed by name only. */
+const KNOWN_SETTINGS = new Set([
+  "SUBHARNESS_ALLOW_BROAD_DIR", "SUBHARNESS_CLIENT_TYPE", "SUBHARNESS_EDITOR_SHELL", "SUBHARNESS_FOREGROUND_SECONDS",
+  "SUBHARNESS_HTTP_TIMEOUT_MS", "SUBHARNESS_IDLE_TIMEOUT", "SUBHARNESS_LOOP_COMPACTIONS", "SUBHARNESS_LOW_PRIORITY",
+  "SUBHARNESS_MAX_NUDGES", "SUBHARNESS_MAX_OUTPUT", "SUBHARNESS_MAX_TASKS", "SUBHARNESS_MODEL", "SUBHARNESS_OPENCODE_BIN",
+  "SUBHARNESS_PASS_ENV", "SUBHARNESS_PREFERRED_PROVIDERS", "SUBHARNESS_READ_MODEL", "SUBHARNESS_READ_STEPS",
+  "SUBHARNESS_SERVER", "SUBHARNESS_STALL_STEPS", "SUBHARNESS_STATE_DIR", "SUBHARNESS_TIMEOUT",
+]);
+
 export interface ConfigArgs { provider?: string; all?: boolean }
 
-/** `opencode debug paths` run as the private server runs: the `config` folder it reports, or undefined. */
+/**
+ * `opencode debug paths` run as the private server runs: the `config` folder it reports, or undefined. Used only when
+ * the server could not say (it may create empty config and cache folders: opencode does that on any start).
+ */
 function debugConfigDir(deps: ToolDeps, env: NodeJS.ProcessEnv): Promise<string | undefined> {
   const { cfg } = deps;
   if (!findExecutable(cfg.opencodeBin, env)) return Promise.resolve(undefined);
@@ -38,7 +50,7 @@ export async function configReport(deps: ToolDeps, a: ConfigArgs): Promise<strin
   const settings = Object.entries(env)
     .filter(([k, v]) => k.startsWith("SUBHARNESS_") && v !== undefined && v.trim() !== "")
     .sort(([x], [y]) => x.localeCompare(y))
-    .map(([k, v]) => `${k}=${redactUrl(String(v).trim())}`);
+    .map(([k, v]) => (KNOWN_SETTINGS.has(k) ? `${k}=${redactUrl(String(v).trim())}` : `${k} (not a subharness setting; value not shown)`));
 
   let facts: ConfigFacts | undefined;
   let models: ModelInfo[] = [];
@@ -68,18 +80,22 @@ export async function configReport(deps: ToolDeps, a: ConfigArgs): Promise<strin
     layers.push("inline config: subharness's two agents (subharness-reader, subharness-editor) plus formatter and LSP off, merged over any OPENCODE_CONFIG_CONTENT in the environment");
     layers.push("project config (opencode.json or .opencode/ in a project folder) is ignored on purpose: a project plugin would run code inside this server");
   }
-  for (const n of ["OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR"]) if (env[n]) layers.push(`${n} is set (${env[n]}); opencode reads it as another layer`);
+  // Names only (their values are paths); and only here, since a remote server never sees this environment.
+  if (priv) for (const n of ["OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR"]) if (env[n]) layers.push(`${n} is set in the environment; opencode reads it as another layer`);
 
+  // Whether a variable reaches the private server (only knowable in private mode).
+  const passed = priv ? opencodeEnv(env, cfg) : undefined;
+  const envPassed = (name: string): boolean | undefined => (passed ? name in passed : undefined);
   const byId = new Map((facts?.integrations ?? []).map((i) => [i.id, i]));
   const perProvider = new Map<string, number>();
   for (const m of models) perProvider.set(m.provider, (perProvider.get(m.provider) ?? 0) + 1);
   const providers: ProviderRow[] = (facts?.providers ?? []).map((p) => ({
-    id: p.id, name: p.name, models: perProvider.get(p.id) ?? 0, status: providerStatus(p, byId.get(p.integrationId)),
+    id: p.id, name: p.name, models: perProvider.get(p.id) ?? 0, status: providerStatus(p, byId.get(p.integrationId), envPassed),
   }));
   const inPlay = new Set((facts?.providers ?? []).map((p) => p.integrationId));
   const others = (facts?.integrations ?? []).filter((i) => !inPlay.has(i.id)).length;
 
-  const filtered = priv && facts ? filteredKeyNames(env, cfg, facts.integrations.flatMap((i) => i.envNames)) : [];
+  const filtered = priv && facts ? filteredKeyNames(env, cfg, [...facts.integrations.flatMap((i) => i.envNames), ...facts.providers.flatMap((p) => (p.apiKeyEnv ? [p.apiKeyEnv] : []))]) : [];
 
   let catalogue: { heading: string; lines: string[] } | undefined;
   if (facts && (a.provider?.trim() || a.all)) {
@@ -107,6 +123,7 @@ export async function configReport(deps: ToolDeps, a: ConfigArgs): Promise<strin
     providers,
     others,
     catalogue,
-    authCommand: priv ? authHint({ cfg, argv1: deps.argv1 ?? process.argv[1] ?? "" }) : undefined,
+    authLogin: priv ? authHint({ cfg, argv1: deps.argv1 ?? process.argv[1] ?? "" }) : undefined,
+    authImport: priv ? authHint({ cfg, argv1: deps.argv1 ?? process.argv[1] ?? "", sub: "import <name>" }) : undefined,
   });
 }

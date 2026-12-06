@@ -27,8 +27,11 @@ export interface ModelInfo {
 /** How a provider is connected, with no secret in it: an environment variable's name, or "a saved credential". */
 export type Connection = { type: "env"; name: string } | { type: "credential"; method: string };
 
-/** A provider that is in play (enabled or automatic) for a location. `apiKeySet` only says a key is written in the config. */
-export interface ProviderInfo { id: string; name: string; integrationId: string; activation: string; apiKeySet: boolean }
+/**
+ * A provider that is in play (enabled or automatic) for a location. `apiKeySet` only says an `apiKey` is written in the
+ * config; `apiKeyEnv` is the variable NAME when that value is exactly `{env:NAME}` (a name, never a value).
+ */
+export interface ProviderInfo { id: string; name: string; integrationId: string; activation: string; apiKeySet: boolean; apiKeyEnv?: string }
 
 /** One entry of opencode's provider catalogue: where it looks for a key and what is connected now. */
 export interface IntegrationInfo { id: string; name: string; envNames: string[]; offersKey: boolean; connections: Connection[] }

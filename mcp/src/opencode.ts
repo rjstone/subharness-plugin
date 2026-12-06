@@ -122,8 +122,17 @@ export function privateServerDirs(root: string): { XDG_DATA_HOME: string; XDG_ST
   return { XDG_DATA_HOME: join(root, "data"), XDG_STATE_HOME: join(root, "state"), XDG_CACHE_HOME: join(root, "cache") };
 }
 
+/** `{env:NAME}` (exactly) gives `{ apiKeyEnv: "NAME" }`: the variable's name, never a value. */
+function envRef(v: unknown): { apiKeyEnv?: string } {
+  const m = typeof v === "string" ? /^\{env:([A-Za-z_][A-Za-z0-9_]*)\}$/.exec(v) : null;
+  return m ? { apiKeyEnv: m[1] } : {};
+}
+
 export class OpencodeBackend implements Backend {
   readonly serverStateDir?: string;
+  /** Locations whose provider lists have settled (see configFacts); `settleMs` is the gap between reads. */
+  private settled = new Set<string>();
+  settleMs = 500;
   private cfg: Config;
   private extraAgents: Record<string, unknown>;
   private spawnImpl?: SpawnFn;
@@ -495,11 +504,38 @@ export class OpencodeBackend implements Backend {
    */
   async configFacts(cwd: string = process.cwd()): Promise<ConfigFacts> {
     await this.ensureLocation(cwd);
-    const [info, config, prov, integ] = await Promise.all([
+    const read = async () => {
+      try {
+        return await Promise.all([
+          this.api<any>("GET", `/api/provider?${this.loc(cwd)}`),
+          this.api<any>("GET", `/api/integration?${this.loc(cwd)}`),
+        ]);
+      } catch (e) {
+        if (e instanceof BackendUnavailable) throw e;
+        // An error body or a broken answer can quote what opencode sent (a provider entry can hold a key): say only that it failed.
+        throw new Error("opencode's provider and catalogue endpoints returned an error or an unreadable answer");
+      }
+    };
+    let [prov, integ] = await read();
+    if (!this.settled.has(cwd)) {
+      // The provider and integration lists keep filling for a few seconds after the model list is non-empty (observed
+      // with 2.4.5: 5 of 11 providers, 330 of 336 integrations at the first poll). Wait, once per location, until both
+      // counts stay the same across three reads.
+      const count = (p: any, i: any) => `${p?.data?.length}/${i?.data?.length}`;
+      const deadline = Date.now() + CATALOG_TIMEOUT_MS;
+      let same = 1;
+      while (same < 3 && Date.now() < deadline) {
+        await sleep(this.settleMs);
+        const [p2, i2] = await read();
+        same = count(p2, i2) === count(prov, integ) ? same + 1 : 1;
+        prov = p2;
+        integ = i2;
+      }
+      this.settled.add(cwd);
+    }
+    const [info, config] = await Promise.all([
       this.api<any>("GET", "/api/info").catch(() => undefined),
       this.api<any>("GET", "/api/config").catch(() => undefined),
-      this.api<any>("GET", `/api/provider?${this.loc(cwd)}`),
-      this.api<any>("GET", `/api/integration?${this.loc(cwd)}`),
     ]);
     const version = info?.data?.version ?? info?.version;
     // `/api/config` is a list of sources: folders, and parsed documents whose `info` is the whole config (it can hold
@@ -511,9 +547,10 @@ export class OpencodeBackend implements Backend {
     const providers: ProviderInfo[] = (Array.isArray(prov?.data) ? prov.data : []).map((p: any) => ({
       id: String(p.id),
       name: String(p.name ?? p.id),
-      integrationId: String(p.integrationID ?? p.id),
+      integrationId: String(p.integrationID || p.id),
       activation: String(p.activation ?? ""),
       apiKeySet: typeof p.settings?.apiKey === "string" && p.settings.apiKey.length > 0,
+      ...envRef(p.settings?.apiKey),
     }));
     const integrations: IntegrationInfo[] = (Array.isArray(integ?.data) ? integ.data : []).map((i: any) => {
       const methods: any[] = Array.isArray(i.methods) ? i.methods : [];

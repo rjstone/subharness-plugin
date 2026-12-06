@@ -68,6 +68,8 @@ if (a.includes("export")) {
 } else if (a.includes("import")) {
   const input = readFileSync(0, "utf8");
   writeFileSync(${JSON.stringify(stdin)}, input);
+  if (!input.trim()) { console.error("Expected a valid JSON string"); process.exit(1); }
+  if (process.env.FAKE_ECHO) console.error("echo: " + input);
   console.error("Imported " + (process.env.FAKE_IMPORT_COUNT ?? "1") + " credentials" + (process.env.FAKE_SKIPPED ? ", skipped " + process.env.FAKE_SKIPPED + " already present" : ""));
   process.exit(Number(process.env.FAKE_IMPORT_EXIT ?? 0));
 } else { console.log("fake ok"); process.exit(Number(process.env.FAKE_RUN_EXIT ?? 0)); }
@@ -120,7 +122,7 @@ test("auth import: a failed export or import is a nonzero exit and no success li
     const r = run(["import", "openrouter"], { SUBHARNESS_OPENCODE_BIN: f.bin, SUBHARNESS_STATE_DIR: tmp(), [k]: code });
     assert.equal(r.status, Number(code), `${k}: ${r.stderr}`);
     assert.ok(!/Copied/.test(r.stderr));
-    assert.match(r.stderr, /nothing was reported as copied/);
+    assert.match(r.stderr, new RegExp(k === "FAKE_EXPORT_EXIT" ? "export failed" : "import failed"));
   }
 });
 
@@ -139,6 +141,32 @@ test("auth import: credentials already present are not an error", () => {
   assert.match(r.stderr, /already present/);
 });
 
+test("auth import: no count line from opencode means it cannot be confirmed (nonzero), not success", () => {
+  const f = fakeOpencode();
+  const r = run(["import", "openrouter"], { SUBHARNESS_OPENCODE_BIN: f.bin, SUBHARNESS_STATE_DIR: tmp(), FAKE_IMPORT_COUNT: "x" });
+  assert.equal(r.status, 1);
+  assert.ok(!/Copied/.test(r.stderr));
+  assert.match(r.stderr, /could not confirm/);
+});
+
+test("auth import: only the count line of import's output is relayed, never an echo of its input", () => {
+  const f = fakeOpencode();
+  const r = run(["import", "openrouter"], { SUBHARNESS_OPENCODE_BIN: f.bin, SUBHARNESS_STATE_DIR: tmp(), FAKE_ECHO: "1" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!(r.stdout + r.stderr).includes("SENTINEL-AUTH"));
+  assert.ok(!r.stderr.includes("echo:"));
+});
+
+test("auth import: a failure partway names what was already copied", () => {
+  const f = fakeOpencode();
+  // the fake's export fails for the second name only
+  writeFileSync(f.bin, readFileSync(f.bin, "utf8").replace('exec "', 'if [ "$4" = "second" ] && [ "$2" = "export" ]; then echo bad >&2; exit 5; fi\nexec "'));
+  const r = run(["import", "first", "second"], { SUBHARNESS_OPENCODE_BIN: f.bin, SUBHARNESS_STATE_DIR: tmp() });
+  assert.equal(r.status, 5, r.stderr);
+  assert.match(r.stderr, /could not copy second: opencode's export failed/);
+  assert.match(r.stderr, /Already copied before this: first\./);
+});
+
 test("auth: export, unknown subcommands and a missing binary exit nonzero", () => {
   const env = { SUBHARNESS_STATE_DIR: tmp() };
   let r = run(["export"], env);
@@ -153,13 +181,26 @@ test("auth: export, unknown subcommands and a missing binary exit nonzero", () =
   assert.equal(r.status, 2);
 });
 
-test("authHint: npx when installed from npm, node <path> otherwise, with the state folder when not the default", () => {
-  const dflt = loadConfig({});
-  assert.equal(authHint({ cfg: dflt, argv1: "/home/u/.npm/_npx/abc/node_modules/subharness-mcp/dist/server.js" }), "npx -y subharness-mcp auth login");
-  assert.equal(authHint({ cfg: dflt, argv1: "/usr/lib/node_modules/subharness-mcp/dist/server.js" }), "npx -y subharness-mcp auth login");
-  assert.equal(authHint({ cfg: dflt, argv1: "/p/mcp/dist/server.js" }), "node /p/mcp/dist/server.js auth login");
-  assert.equal(authHint({ cfg: dflt, argv1: "/my plugin/server.js" }), 'node "/my plugin/server.js" auth login');
-  const custom = loadConfig({ SUBHARNESS_STATE_DIR: "/data/sh" });
-  assert.equal(authHint({ cfg: custom, argv1: "/p/server.js", platform: "linux" }), "SUBHARNESS_STATE_DIR='/data/sh' node /p/server.js auth login");
-  assert.equal(authHint({ cfg: loadConfig({ SUBHARNESS_STATE_DIR: "C:\\d" }, "win32"), argv1: "C:\\p\\server.js", platform: "win32" }), 'set "SUBHARNESS_STATE_DIR=C:\\d" && node C:\\p\\server.js auth login');
+test("authHint: always sets the state folder; npx when installed from npm, node <path> otherwise", () => {
+  const cfg = loadConfig({ SUBHARNESS_STATE_DIR: "/data/sh" });
+  assert.equal(authHint({ cfg, argv1: "/home/u/.npm/_npx/abc/node_modules/subharness-mcp/dist/server.js", platform: "linux" }), "SUBHARNESS_STATE_DIR='/data/sh' npx -y subharness-mcp auth login");
+  assert.equal(authHint({ cfg, argv1: "/usr/lib/node_modules/subharness-mcp/dist/server.js", platform: "linux" }), "SUBHARNESS_STATE_DIR='/data/sh' npx -y subharness-mcp auth login");
+  assert.equal(authHint({ cfg, argv1: "/p/mcp/dist/server.js", platform: "linux" }), "SUBHARNESS_STATE_DIR='/data/sh' node /p/mcp/dist/server.js auth login");
+  assert.equal(authHint({ cfg, argv1: "/my plugin/server.js", platform: "linux" }), "SUBHARNESS_STATE_DIR='/data/sh' node '/my plugin/server.js' auth login");
+  assert.equal(authHint({ cfg, argv1: "/p/server.js", platform: "linux", sub: "import <name>" }), "SUBHARNESS_STATE_DIR='/data/sh' node /p/server.js auth import <name>");
+  // the default state folder is named too: the terminal's own default can differ from the MCP server's
+  assert.match(authHint({ cfg: loadConfig({}), argv1: "/p/server.js", platform: "linux" }), /^SUBHARNESS_STATE_DIR='.+' node/);
+});
+
+test("authHint: a custom opencode binary is carried, quotes in values are escaped", () => {
+  const cfg = loadConfig({ SUBHARNESS_STATE_DIR: "/it's/dir", SUBHARNESS_OPENCODE_BIN: "/opt/oc/bin/opencode" });
+  assert.equal(authHint({ cfg, argv1: "/p/server.js", platform: "linux" }),
+    "SUBHARNESS_STATE_DIR='/it'\\''s/dir' SUBHARNESS_OPENCODE_BIN='/opt/oc/bin/opencode' node /p/server.js auth login");
+});
+
+test("authHint: Windows gets a cmd.exe and a PowerShell form", () => {
+  const cfg = loadConfig({ SUBHARNESS_STATE_DIR: "C:\\d" }, "win32");
+  const h = authHint({ cfg, argv1: "C:\\p q\\server.js", platform: "win32" });
+  assert.ok(h.includes('set "SUBHARNESS_STATE_DIR=C:\\d" && node "C:\\p q\\server.js" auth login   (cmd.exe)'), h);
+  assert.ok(h.includes("$env:SUBHARNESS_STATE_DIR='C:\\d'; node \"C:\\p q\\server.js\" auth login   (PowerShell)"), h);
 });

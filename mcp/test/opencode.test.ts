@@ -25,7 +25,9 @@ function fakeBin(): string {
 
 function urlBackend(fake: Fake, extra: Record<string, unknown> = {}, env: Record<string, string> = {}) {
   const cfg = loadConfig({ SUBHARNESS_SERVER: `http://opencode:pw@127.0.0.1:${fake.port}`, SUBHARNESS_STATE_DIR: tmp(), ...env });
-  return new OpencodeBackend(cfg, extra);
+  const b = new OpencodeBackend(cfg, extra);
+  b.settleMs = 10; // the gap between reads while the provider lists settle (500 ms for real)
+  return b;
 }
 
 /** Running (not exited, and not a zombie waiting for a reaper). */
@@ -447,5 +449,36 @@ test("configFacts never carries a secret and never asks for credentials", async 
     const out = JSON.stringify(await b.configFacts());
     for (const s of ["SENTINEL-1", "SENTINEL-2", "SENTINEL-3", "SENTINEL-5", "SENTINEL-6"]) assert.ok(!out.includes(s), `${s} leaked`);
     assert.ok(!fake.requests.some((r) => r.path.startsWith("/api/credential")));
+  } finally { await b.stop(); await fake.stop(); }
+});
+
+test("configFacts waits for the provider list to finish filling on a cold start, once per location", async () => {
+  const provider = { id: "custom", integrationID: null, name: "Custom", activation: "enabled", settings: {} };
+  const fake = await startFake({ password: "pw", providers: [provider], providerLazyCalls: 2, integrations: [{ id: "custom", name: "Custom", methods: [{ type: "key" }], connections: [] }] });
+  const b = urlBackend(fake);
+  try {
+    const f = await b.configFacts();
+    assert.deepEqual(f.providers.map((p) => p.id), ["custom"]);
+    assert.equal(f.providers[0].integrationId, "custom"); // a null integrationID falls back to the id
+    const reads = () => fake.requests.filter((r) => r.path === "/api/provider").length;
+    const before = reads();
+    await b.configFacts();
+    assert.equal(reads(), before + 1, "a settled location is read once per call");
+  } finally { await b.stop(); await fake.stop(); }
+});
+
+test("configFacts: an error or broken answer from the provider endpoint says nothing of its body", async () => {
+  const fake = await startFake({
+    password: "pw",
+    extraRoutes: () => false,
+  });
+  const b = urlBackend(fake);
+  const real = (b as unknown as { api: (...a: unknown[]) => Promise<unknown> }).api.bind(b);
+  (b as unknown as { api: unknown }).api = async (method: string, path: string, body?: unknown) => {
+    if (path.startsWith("/api/provider")) throw new Error('opencode GET /api/provider -> HTTP 500: {"settings":{"apiKey":"SENTINEL-11"}}');
+    return real(method, path, body);
+  };
+  try {
+    await assert.rejects(b.configFacts(), (e: unknown) => e instanceof Error && !/SENTINEL-11/.test(e.message) && /unreadable answer/.test(e.message));
   } finally { await b.stop(); await fake.stop(); }
 });

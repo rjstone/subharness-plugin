@@ -4,11 +4,17 @@ import { join } from "node:path";
 import type { IntegrationInfo, ProviderInfo } from "./backend.ts";
 
 /** One status per provider; precedence: a connection, then a key in the config, then expected variables, then none. */
-export function providerStatus(p: ProviderInfo, i: IntegrationInfo | undefined): string {
+export function providerStatus(p: ProviderInfo, i: IntegrationInfo | undefined, envPassed?: (name: string) => boolean | undefined): string {
   const conn = i?.connections ?? [];
   const env = conn.find((c) => c.type === "env");
   if (env) return `connected via env ${env.name}`;
   if (conn.some((c) => c.type === "credential")) return "connected via saved credential";
+  if (p.apiKeyEnv) {
+    const passed = envPassed?.(p.apiKeyEnv);
+    if (passed === true) return `key from env ${p.apiKeyEnv} (named in the config file)`;
+    if (passed === false) return `not connected: the config file reads env ${p.apiKeyEnv}, which is not set or not passed on`;
+    return `key set in the config file (reads env ${p.apiKeyEnv}; not checked)`;
+  }
   if (p.apiKeySet) return "key set in the config file";
   const names = i?.envNames ?? [];
   if (names.length) return `not connected: expects ${names.join(" or ")}`;
@@ -32,7 +38,8 @@ export function catalogueLines(integrations: IntegrationInfo[], words: string[],
 
 /** Drops `user:password@` from a URL-looking value (SUBHARNESS_SERVER may carry the server's password). */
 export function redactUrl(raw: string): string {
-  return raw.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@\s]*@/i, "$1");
+  // Greedy up to the LAST "@" of the authority: a raw "@" inside the password must not leave its tail visible.
+  return raw.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#\s]*@/i, "$1");
 }
 
 /**
@@ -77,8 +84,9 @@ export interface ReportInput {
   /** Catalogue entries not in play. */
   others: number;
   catalogue?: { heading: string; lines: string[] };
-  /** The terminal command that adds a key (private mode only). */
-  authCommand?: string;
+  /** The terminal commands that add a key and copy saved keys (private mode only). */
+  authLogin?: string;
+  authImport?: string;
 }
 
 const SNIPPET = `{
@@ -126,8 +134,9 @@ export function formatReport(i: ReportInput): string {
   out.push("- A provider opencode already knows: set its environment variable (the name is in the lines above or in a provider search) in the environment of the program that runs this MCP server, and add the name to SUBHARNESS_PASS_ENV if it is listed as not passed.");
   out.push(`- A custom OpenAI-compatible provider: add this to ${i.configFile?.path ?? "the config file above"} (merge it into an existing file). It is picked up at once; no restart:`);
   out.push(...SNIPPET.split("\n").map((l) => `    ${l}`));
-  if (i.authCommand) {
-    out.push(`- A real key: do not put it in the config file or in chat. Run this in a terminal (opencode asks for the key there): ${i.authCommand}  (give the provider id above, e.g. myprovider, to skip the menu). To copy a key you already saved in opencode: ${i.authCommand.replace(/ auth login$/, " auth import <name>")}.`);
+  if (i.authLogin && i.authImport) {
+    out.push(`- A real key: do not put it in the config file or in chat. Run this in a terminal (opencode asks for the key there; add a provider id such as myprovider after "login" to skip the menu): ${i.authLogin}`);
+    out.push(`- To copy a key you already saved with opencode instead: ${i.authImport}`);
   } else {
     out.push("- A real key: not through this server. Add it to the opencode server you use (opencode auth login, run against that server) or set the provider's environment variable there.");
   }

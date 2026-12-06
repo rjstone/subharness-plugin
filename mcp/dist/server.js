@@ -37193,8 +37193,15 @@ function mergeConfigContent(existing, agents, settings = {}) {
 function privateServerDirs(root) {
   return { XDG_DATA_HOME: join3(root, "data"), XDG_STATE_HOME: join3(root, "state"), XDG_CACHE_HOME: join3(root, "cache") };
 }
+function envRef(v) {
+  const m = typeof v === "string" ? /^\{env:([A-Za-z_][A-Za-z0-9_]*)\}$/.exec(v) : null;
+  return m ? { apiKeyEnv: m[1] } : {};
+}
 var OpencodeBackend = class {
   serverStateDir;
+  /** Locations whose provider lists have settled (see configFacts); `settleMs` is the gap between reads. */
+  settled = /* @__PURE__ */ new Set();
+  settleMs = 500;
   cfg;
   extraAgents;
   spawnImpl;
@@ -37571,11 +37578,34 @@ var OpencodeBackend = class {
    */
   async configFacts(cwd = process.cwd()) {
     await this.ensureLocation(cwd);
-    const [info, config2, prov, integ] = await Promise.all([
+    const read = async () => {
+      try {
+        return await Promise.all([
+          this.api("GET", `/api/provider?${this.loc(cwd)}`),
+          this.api("GET", `/api/integration?${this.loc(cwd)}`)
+        ]);
+      } catch (e) {
+        if (e instanceof BackendUnavailable) throw e;
+        throw new Error("opencode's provider and catalogue endpoints returned an error or an unreadable answer");
+      }
+    };
+    let [prov, integ] = await read();
+    if (!this.settled.has(cwd)) {
+      const count = (p, i) => `${p?.data?.length}/${i?.data?.length}`;
+      const deadline = Date.now() + CATALOG_TIMEOUT_MS;
+      let same = 1;
+      while (same < 3 && Date.now() < deadline) {
+        await sleep(this.settleMs);
+        const [p2, i2] = await read();
+        same = count(p2, i2) === count(prov, integ) ? same + 1 : 1;
+        prov = p2;
+        integ = i2;
+      }
+      this.settled.add(cwd);
+    }
+    const [info, config2] = await Promise.all([
       this.api("GET", "/api/info").catch(() => void 0),
-      this.api("GET", "/api/config").catch(() => void 0),
-      this.api("GET", `/api/provider?${this.loc(cwd)}`),
-      this.api("GET", `/api/integration?${this.loc(cwd)}`)
+      this.api("GET", "/api/config").catch(() => void 0)
     ]);
     const version2 = info?.data?.version ?? info?.version;
     const sources = Array.isArray(config2) ? config2 : [];
@@ -37585,9 +37615,10 @@ var OpencodeBackend = class {
     const providers = (Array.isArray(prov?.data) ? prov.data : []).map((p) => ({
       id: String(p.id),
       name: String(p.name ?? p.id),
-      integrationId: String(p.integrationID ?? p.id),
+      integrationId: String(p.integrationID || p.id),
       activation: String(p.activation ?? ""),
-      apiKeySet: typeof p.settings?.apiKey === "string" && p.settings.apiKey.length > 0
+      apiKeySet: typeof p.settings?.apiKey === "string" && p.settings.apiKey.length > 0,
+      ...envRef(p.settings?.apiKey)
     }));
     const integrations = (Array.isArray(integ?.data) ? integ.data : []).map((i) => {
       const methods = Array.isArray(i.methods) ? i.methods : [];
@@ -37710,7 +37741,10 @@ async function runAuth(argv, env) {
     return code;
   }
   const targets = plan.names === "all" ? [void 0] : plan.names;
+  const copied = [];
+  const copiedNote = () => copied.length ? ` Already copied before this: ${copied.join(", ")}.` : "";
   for (const target of targets) {
+    const label = target ?? "the keys";
     const exp = spawn2(bin, ["auth", "export", "--standalone", ...target ? [target] : []], { stdio: ["ignore", "pipe", "inherit"], env });
     const imp = spawn2(bin, ["auth", "import", "--standalone"], { stdio: [exp.stdout, "pipe", "pipe"], env: { ...env, ...plan.dirs } });
     exp.stdout.destroy();
@@ -37722,28 +37756,44 @@ async function runAuth(argv, env) {
       st.once("close", () => r());
     })));
     const [expCode, impCode] = await Promise.all([done(exp), done(imp), drained]).then(([a, b]) => [a, b]);
-    if (said.trim()) console.error(said.trim());
-    const count = /Imported (\d+) credential/.exec(said);
-    const skipped = /skipped (\d+) already present/.exec(said);
-    if (impCode === 0 && expCode === 0 && count && Number(count[1]) === 0 && !(skipped && Number(skipped[1]) > 0)) {
-      console.error(`nothing was copied for ${target ?? "your store"}: it has no saved credential${target ? ` for "${target}"` : ""} (a key that comes from an environment variable is not a saved credential; use \`auth login\` instead). Check the names with \`opencode auth list\`.`);
+    const line = said.split("\n").map((l) => l.trim()).find((l) => /^Imported \d+ credential/.test(l));
+    if (line) console.error(line);
+    if (expCode !== 0) {
+      console.error(`could not copy ${label}: opencode's export failed (exit ${expCode}); check the name with \`opencode auth list\`.${copiedNote()}`);
+      return expCode;
+    }
+    if (impCode !== 0) {
+      console.error(`could not copy ${label}: opencode's import failed (exit ${impCode}).${copiedNote()}`);
+      return impCode;
+    }
+    const count = line ? /^Imported (\d+) credential/.exec(line) : null;
+    if (!count) {
+      console.error(`could not confirm that ${label} was copied: opencode did not report how many credentials it imported. Check with \`auth list\`.${copiedNote()}`);
       return 1;
     }
-    if (impCode !== 0 || expCode !== 0) {
-      console.error(`could not copy ${target ?? "the keys"}: ${impCode !== 0 ? "opencode's import failed" : "opencode's export failed"} (exit ${impCode !== 0 ? impCode : expCode}); nothing was reported as copied`);
-      return impCode !== 0 ? impCode : expCode;
+    const skipped = /skipped (\d+) already present/.exec(line ?? "");
+    if (Number(count[1]) === 0 && !(skipped && Number(skipped[1]) > 0)) {
+      console.error(`nothing was copied for ${label}: your opencode store has no saved credential${target ? ` for "${target}"` : ""} (a key that comes from an environment variable is not a saved credential; use \`auth login\` instead). Check the names with \`opencode auth list\`.${copiedNote()}`);
+      return 1;
     }
+    copied.push(label);
   }
   console.error(`Copied ${plan.names === "all" ? "every integration" : plan.names.join(", ")} into the private store. The running subharness server sees it at once; no restart is needed.`);
   return 0;
 }
 function authHint(o) {
   const platform = o.platform ?? process.platform;
-  const base = o.argv1.includes("/_npx/") || o.argv1.includes("\\_npx\\") || /node_modules[\\/]subharness-mcp/.test(o.argv1) ? "npx -y subharness-mcp" : `node ${/\s/.test(o.argv1) ? `"${o.argv1}"` : o.argv1}`;
-  const dflt = loadConfig({}, platform).stateDir;
-  const cmd = `${base} auth login`;
-  if (o.cfg.stateDir === dflt) return cmd;
-  return platform === "win32" ? `set "SUBHARNESS_STATE_DIR=${o.cfg.stateDir}" && ${cmd}` : `SUBHARNESS_STATE_DIR='${o.cfg.stateDir}' ${cmd}`;
+  const win = platform === "win32";
+  const posixQuote = (v) => `'${v.replace(/'/g, "'\\''")}'`;
+  const pathArg = /^[\w@%+=:,./\\-]+$/.test(o.argv1) ? o.argv1 : win ? `"${o.argv1}"` : posixQuote(o.argv1);
+  const base = o.argv1.includes("/_npx/") || o.argv1.includes("\\_npx\\") || /node_modules[\\/]subharness-mcp/.test(o.argv1) ? "npx -y subharness-mcp" : `node ${pathArg}`;
+  const cmd = `${base} auth ${o.sub ?? "login"}`;
+  const vars = [["SUBHARNESS_STATE_DIR", o.cfg.stateDir]];
+  if (o.cfg.opencodeBin !== "opencode") vars.push(["SUBHARNESS_OPENCODE_BIN", o.cfg.opencodeBin]);
+  if (!win) return `${vars.map(([k, v]) => `${k}=${posixQuote(v)}`).join(" ")} ${cmd}`;
+  const cmdExe = `${vars.map(([k, v]) => `set "${k}=${v}"`).join(" && ")} && ${cmd}`;
+  const ps = `${vars.map(([k, v]) => `$env:${k}='${v.replace(/'/g, "''")}'`).join("; ")}; ${cmd}`;
+  return `${cmdExe}   (cmd.exe)   or   ${ps}   (PowerShell)`;
 }
 
 // src/limiter.ts
@@ -38512,11 +38562,17 @@ import { join as join7 } from "node:path";
 
 // src/configreport.ts
 import { join as join6 } from "node:path";
-function providerStatus(p, i) {
+function providerStatus(p, i, envPassed) {
   const conn = i?.connections ?? [];
   const env = conn.find((c) => c.type === "env");
   if (env) return `connected via env ${env.name}`;
   if (conn.some((c) => c.type === "credential")) return "connected via saved credential";
+  if (p.apiKeyEnv) {
+    const passed = envPassed?.(p.apiKeyEnv);
+    if (passed === true) return `key from env ${p.apiKeyEnv} (named in the config file)`;
+    if (passed === false) return `not connected: the config file reads env ${p.apiKeyEnv}, which is not set or not passed on`;
+    return `key set in the config file (reads env ${p.apiKeyEnv}; not checked)`;
+  }
   if (p.apiKeySet) return "key set in the config file";
   const names = i?.envNames ?? [];
   if (names.length) return `not connected: expects ${names.join(" or ")}`;
@@ -38534,7 +38590,7 @@ function catalogueLines(integrations, words, cap = CATALOGUE_CAP) {
   return lines;
 }
 function redactUrl(raw) {
-  return raw.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@\s]*@/i, "$1");
+  return raw.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#\s]*@/i, "$1");
 }
 function configFilePath(configDir, existing) {
   const json2 = join6(configDir, "opencode.json");
@@ -38587,8 +38643,9 @@ function formatReport(i) {
   out.push("- A provider opencode already knows: set its environment variable (the name is in the lines above or in a provider search) in the environment of the program that runs this MCP server, and add the name to SUBHARNESS_PASS_ENV if it is listed as not passed.");
   out.push(`- A custom OpenAI-compatible provider: add this to ${i.configFile?.path ?? "the config file above"} (merge it into an existing file). It is picked up at once; no restart:`);
   out.push(...SNIPPET.split("\n").map((l) => `    ${l}`));
-  if (i.authCommand) {
-    out.push(`- A real key: do not put it in the config file or in chat. Run this in a terminal (opencode asks for the key there): ${i.authCommand}  (give the provider id above, e.g. myprovider, to skip the menu). To copy a key you already saved in opencode: ${i.authCommand.replace(/ auth login$/, " auth import <name>")}.`);
+  if (i.authLogin && i.authImport) {
+    out.push(`- A real key: do not put it in the config file or in chat. Run this in a terminal (opencode asks for the key there; add a provider id such as myprovider after "login" to skip the menu): ${i.authLogin}`);
+    out.push(`- To copy a key you already saved with opencode instead: ${i.authImport}`);
   } else {
     out.push("- A real key: not through this server. Add it to the opencode server you use (opencode auth login, run against that server) or set the provider's environment variable there.");
   }
@@ -38597,6 +38654,29 @@ function formatReport(i) {
 }
 
 // src/configop.ts
+var KNOWN_SETTINGS = /* @__PURE__ */ new Set([
+  "SUBHARNESS_ALLOW_BROAD_DIR",
+  "SUBHARNESS_CLIENT_TYPE",
+  "SUBHARNESS_EDITOR_SHELL",
+  "SUBHARNESS_FOREGROUND_SECONDS",
+  "SUBHARNESS_HTTP_TIMEOUT_MS",
+  "SUBHARNESS_IDLE_TIMEOUT",
+  "SUBHARNESS_LOOP_COMPACTIONS",
+  "SUBHARNESS_LOW_PRIORITY",
+  "SUBHARNESS_MAX_NUDGES",
+  "SUBHARNESS_MAX_OUTPUT",
+  "SUBHARNESS_MAX_TASKS",
+  "SUBHARNESS_MODEL",
+  "SUBHARNESS_OPENCODE_BIN",
+  "SUBHARNESS_PASS_ENV",
+  "SUBHARNESS_PREFERRED_PROVIDERS",
+  "SUBHARNESS_READ_MODEL",
+  "SUBHARNESS_READ_STEPS",
+  "SUBHARNESS_SERVER",
+  "SUBHARNESS_STALL_STEPS",
+  "SUBHARNESS_STATE_DIR",
+  "SUBHARNESS_TIMEOUT"
+]);
 function debugConfigDir(deps, env) {
   const { cfg } = deps;
   if (!findExecutable(cfg.opencodeBin, env)) return Promise.resolve(void 0);
@@ -38612,7 +38692,7 @@ async function configReport(deps, a) {
   const env = deps.env ?? process.env;
   const mode = cfg.server.kind;
   const priv = mode === "private";
-  const settings = Object.entries(env).filter(([k, v]) => k.startsWith("SUBHARNESS_") && v !== void 0 && v.trim() !== "").sort(([x], [y]) => x.localeCompare(y)).map(([k, v]) => `${k}=${redactUrl(String(v).trim())}`);
+  const settings = Object.entries(env).filter(([k, v]) => k.startsWith("SUBHARNESS_") && v !== void 0 && v.trim() !== "").sort(([x], [y]) => x.localeCompare(y)).map(([k, v]) => KNOWN_SETTINGS.has(k) ? `${k}=${redactUrl(String(v).trim())}` : `${k} (not a subharness setting; value not shown)`);
   let facts;
   let models = [];
   let unavailable;
@@ -38637,7 +38717,11 @@ async function configReport(deps, a) {
     layers.push("inline config: subharness's two agents (subharness-reader, subharness-editor) plus formatter and LSP off, merged over any OPENCODE_CONFIG_CONTENT in the environment");
     layers.push("project config (opencode.json or .opencode/ in a project folder) is ignored on purpose: a project plugin would run code inside this server");
   }
-  for (const n of ["OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR"]) if (env[n]) layers.push(`${n} is set (${env[n]}); opencode reads it as another layer`);
+  if (priv) {
+    for (const n of ["OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR"]) if (env[n]) layers.push(`${n} is set in the environment; opencode reads it as another layer`);
+  }
+  const passed = priv ? opencodeEnv(env, cfg) : void 0;
+  const envPassed = (name) => passed ? name in passed : void 0;
   const byId = new Map((facts?.integrations ?? []).map((i) => [i.id, i]));
   const perProvider = /* @__PURE__ */ new Map();
   for (const m of models) perProvider.set(m.provider, (perProvider.get(m.provider) ?? 0) + 1);
@@ -38645,11 +38729,11 @@ async function configReport(deps, a) {
     id: p.id,
     name: p.name,
     models: perProvider.get(p.id) ?? 0,
-    status: providerStatus(p, byId.get(p.integrationId))
+    status: providerStatus(p, byId.get(p.integrationId), envPassed)
   }));
   const inPlay = new Set((facts?.providers ?? []).map((p) => p.integrationId));
   const others = (facts?.integrations ?? []).filter((i) => !inPlay.has(i.id)).length;
-  const filtered = priv && facts ? filteredKeyNames(env, cfg, facts.integrations.flatMap((i) => i.envNames)) : [];
+  const filtered = priv && facts ? filteredKeyNames(env, cfg, [...facts.integrations.flatMap((i) => i.envNames), ...facts.providers.flatMap((p) => p.apiKeyEnv ? [p.apiKeyEnv] : [])]) : [];
   let catalogue;
   if (facts && (a.provider?.trim() || a.all)) {
     const words = (a.provider ?? "").toLowerCase().split(/\s+/).filter(Boolean);
@@ -38675,7 +38759,8 @@ async function configReport(deps, a) {
     providers,
     others,
     catalogue,
-    authCommand: priv ? authHint({ cfg, argv1: deps.argv1 ?? process.argv[1] ?? "" }) : void 0
+    authLogin: priv ? authHint({ cfg, argv1: deps.argv1 ?? process.argv[1] ?? "" }) : void 0,
+    authImport: priv ? authHint({ cfg, argv1: deps.argv1 ?? process.argv[1] ?? "", sub: "import <name>" }) : void 0
   });
 }
 
