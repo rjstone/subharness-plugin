@@ -77,8 +77,7 @@ Anti-goals (failure even if it "works")
 Not verified (the builder checks these, and adjusts the docs to what is true): `auth login`
 writing to the private folder (and OAuth providers); the model list after a config edit; a real
 call through a custom provider with a placeholder key; `OPENCODE_CONFIG` and `OPENCODE_CONFIG_DIR`
-(they pass the env filter by their prefix); `opencode.jsonc`; the effect of a reload on running
-sessions (opencode's description says they continue).
+(they pass the env filter by their prefix); `opencode.jsonc`.
 
 ## Approaches considered
 
@@ -101,8 +100,11 @@ sessions (opencode's description says they continue).
 
 Registered in every harness shape through a shared helper, like `registerModels` in
 `shapes/common.ts`, under the name `config` (a shape's naming conventions may rename it, as for
-`models`). Arguments, all optional: `provider` (words, as in `models`' `filter`), `all` (boolean),
-`reload` (boolean, see below). Core logic goes in `ops.ts` beside `models`.
+`models`). Arguments, all optional: `provider` (words, as in `models`' `filter`) and `all`
+(boolean). **Strictly read-only: no argument changes anything** (the user, 2026-12-06), so a harness
+can approve the tool once and never prompt for it. Core logic goes in `ops.ts` beside `models`;
+`models` itself stays as it is (not merged into `config`: it keeps its name, its allowlist entries
+and its place in every shape's documentation).
 
 The report, in this order, one short line per fact:
 
@@ -147,12 +149,11 @@ The report, in this order, one short line per fact:
    In `shared` and URL modes the `auth` command is not printed; the report says to use opencode's own
    `opencode auth login` for that server.
 
-`reload: true` calls `POST /api/location/reload` and says so. Editing the config file is already
-picked up live, so this is a safety net for anything that does not show up, and it spares the user
-from finding and stopping a process. It stays an argument of `config` (decided after review: no
-separate tool; the code has no read-only annotations to respect), and the tool description says it
-is the one part that is not read-only. It is refused in `shared` and URL modes unless the server
-answers it.
+**No `reload` in this change** (the user, 2026-12-06). Editing the global config file is already
+picked up live, so nothing needs a reload or a restart. Permissions are per tool name in most
+harnesses, so a mutating argument would make every plain status check prompt; if a later gap shows
+up (an edit that does not appear), the follow-up is a separate tool with its own name, calling
+`POST /api/location/reload`, never an argument of `config` (a TODO, see below).
 
 Failure to reach the server (not started, opencode missing) still returns sections 1 to 3 and the
 `BackendUnavailable` message, so the report helps with the very problem it hits.
@@ -206,8 +207,8 @@ form).
   snippet); keys are added with the terminal command from `config`; confirm with `models` and one
   small read-only run. Bump the skill's `metadata.version`.
 - **TODO.md:** remove #12 to #14 and the "opt-in way to use keys saved with `opencode auth`" item;
-  add "auto-sync of opencode credentials (approach B)" and "reload on config change if live pickup
-  proves incomplete" only if the builder finds a gap.
+  add "auto-sync of opencode credentials (approach B)", and, only if the builder finds that a config
+  edit does not show up live, "a separate `reload` tool (not an argument of `config`)".
 - **AGENTS.md (plugin part), TODO #14:** one sentence in the npm-package facts: `server.json`'s
   `description` is capped at 100 characters by the MCP Registry schema.
 
@@ -231,7 +232,8 @@ form).
    the agent tries the edit, the user approves; if refused, `config` already told the agent the exact
    path and snippet to hand to the user.
 2. **No way to find or stop the private server:** not needed. Config edits and keys are picked up
-   live; `config` with `reload: true` is the fallback.
+   live (verified for the provider list; the builder checks the model list). If an edit ever does
+   not show, the user restarts the harness session, and the separate-`reload`-tool TODO applies.
 3. **Checking that it worked:** `config` shows the provider as connected; `models` lists its models;
    the skill suggests one small read-only run.
 
@@ -248,7 +250,9 @@ Seven questions came back; all were minor or already answered, and each is now i
 status for providers whose key can't be seen (a fourth status, "no key to check"); `login` as
 provisional with an `import`-only fallback; which key route to print (real key via `auth login` or an
 env variable, placeholder only for proxy or keyless); `auth` and `config` in `shared` and URL modes
-(refuse, and do not print the command); `reload` stays an argument of `config`; the env near-miss
-advice limited to names a provider expects, never for the excluded prefixes; the config path asked
-from opencode first, computed only as a flagged guess. The reviewer also confirmed the code has no
-read-only tool annotations and that opencode has `--standalone` on `auth`.
+(refuse, and do not print the command); `reload` first stayed an argument of `config`, then was
+dropped by the user (2026-12-06) so that `config` is strictly read-only, with `models` left separate
+and unchanged; the env near-miss advice limited to names a provider expects, never for the excluded
+prefixes; the config path asked from opencode first, computed only as a flagged guess. The reviewer
+also confirmed the code has no read-only tool annotations and that opencode has `--standalone` on
+`auth`.
