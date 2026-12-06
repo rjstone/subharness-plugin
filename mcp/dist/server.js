@@ -7257,7 +7257,7 @@ var require_dist = __commonJS({
 
 // src/server.ts
 import { readFileSync as readFileSync4, realpathSync as realpathSync4 } from "node:fs";
-import { join as join6 } from "node:path";
+import { join as join9 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // node_modules/zod/v3/helpers/util.js
@@ -36818,6 +36818,9 @@ function pluginAgents(o = {}) {
   };
 }
 
+// src/authcmd.ts
+import { spawn as spawn2 } from "node:child_process";
+
 // src/config.ts
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -36895,49 +36898,6 @@ function loadConfig(env, platform = process.platform, home = homedir()) {
     clientType: str(env, "SUBHARNESS_CLIENT_TYPE")
   };
 }
-
-// src/limiter.ts
-var Limiter = class {
-  #max;
-  #active = 0;
-  #waiting = [];
-  constructor(max) {
-    this.#max = max;
-  }
-  get active() {
-    return this.#active;
-  }
-  get queued() {
-    return this.#waiting.length;
-  }
-  /**
-   * Runs `fn` once a slot is free. `fn` gets `release`, which frees the slot early (for a run given up on that has
-   * not settled yet); the slot is freed once, by whichever of `release` and the end of `fn` comes first.
-   */
-  async run(fn, onQueued) {
-    if (this.#active >= this.#max) {
-      await new Promise((resolve4) => {
-        this.#waiting.push(resolve4);
-        onQueued?.();
-      });
-    } else {
-      this.#active++;
-    }
-    let released = false;
-    const release = () => {
-      if (released) return;
-      released = true;
-      const next = this.#waiting.shift();
-      if (next) next();
-      else this.#active--;
-    };
-    try {
-      return await fn(release);
-    } finally {
-      release();
-    }
-  }
-};
 
 // src/opencode.ts
 import { randomBytes } from "node:crypto";
@@ -37061,6 +37021,15 @@ function opencodeEnv(parent, cfg) {
     if (exact.has(upper) || !excluded && (allowed(upper) || globs.some((g) => upper.startsWith(g)))) out[name] = value;
   }
   return out;
+}
+function filteredKeyNames(parent, cfg, expected) {
+  const want = /* @__PURE__ */ new Set();
+  for (const n of expected) want.add(n.toUpperCase());
+  const passed = opencodeEnv(parent, cfg);
+  return Object.entries(parent).filter(([name, value]) => {
+    const upper = name.toUpperCase();
+    return value !== void 0 && !(name in passed) && want.has(upper) && !EXCLUDED.some((p) => upper.startsWith(p));
+  }).map(([name]) => name).sort();
 }
 
 // src/process.ts
@@ -37221,6 +37190,9 @@ function mergeConfigContent(existing, agents, settings = {}) {
   const theirs = base.agents && typeof base.agents === "object" ? base.agents : {};
   return JSON.stringify({ ...base, ...settings, agents: { ...theirs, ...agents } });
 }
+function privateServerDirs(root) {
+  return { XDG_DATA_HOME: join3(root, "data"), XDG_STATE_HOME: join3(root, "state"), XDG_CACHE_HOME: join3(root, "cache") };
+}
 var OpencodeBackend = class {
   serverStateDir;
   cfg;
@@ -37318,7 +37290,7 @@ var OpencodeBackend = class {
     const hint = `set SUBHARNESS_OPENCODE_BIN to the path of the opencode binary (now "${bin}")`;
     if (!this.spawnImpl && !findExecutable(bin)) throw new BackendUnavailable(`opencode was not found: ${hint}`);
     const root = this.serverStateDir;
-    const dirs = { XDG_DATA_HOME: join3(root, "data"), XDG_STATE_HOME: join3(root, "state"), XDG_CACHE_HOME: join3(root, "cache") };
+    const dirs = privateServerDirs(root);
     for (const d of Object.values(dirs)) await mkdir(d, { recursive: true });
     const password = randomBytes(24).toString("hex");
     const port = await freePort();
@@ -37502,11 +37474,11 @@ var OpencodeBackend = class {
     let set2 = this.connecting.get(id);
     if (!set2) this.connecting.set(id, set2 = /* @__PURE__ */ new Set());
     set2.add(conn);
-    const done = () => {
+    const done2 = () => {
       set2.delete(conn);
       if (set2.size === 0) this.connecting.delete(id);
     };
-    conn.then(done, done);
+    conn.then(done2, done2);
     const self = this;
     return (async function* () {
       try {
@@ -37592,6 +37564,48 @@ var OpencodeBackend = class {
       variants: (m.variants ?? []).map((v) => v.id)
     }));
   }
+  /**
+   * Providers in play, the catalogue and the config folders, mapped field by field. This is the only place the
+   * provider and integration responses are read: `/api/provider` entries carry `settings`, which can hold a real
+   * `apiKey` (only whether one is set is kept), and `/api/credential` is never requested.
+   */
+  async configFacts(cwd = process.cwd()) {
+    await this.ensureLocation(cwd);
+    const [info, config2, prov, integ] = await Promise.all([
+      this.api("GET", "/api/info").catch(() => void 0),
+      this.api("GET", "/api/config").catch(() => void 0),
+      this.api("GET", `/api/provider?${this.loc(cwd)}`),
+      this.api("GET", `/api/integration?${this.loc(cwd)}`)
+    ]);
+    const version2 = info?.data?.version ?? info?.version;
+    const sources = Array.isArray(config2) ? config2 : [];
+    const pathsOf = (type) => sources.filter((c) => c?.type === type && typeof c.path === "string").map((c) => String(c.path));
+    const configDirs = pathsOf("directory");
+    const configFiles = pathsOf("document");
+    const providers = (Array.isArray(prov?.data) ? prov.data : []).map((p) => ({
+      id: String(p.id),
+      name: String(p.name ?? p.id),
+      integrationId: String(p.integrationID ?? p.id),
+      activation: String(p.activation ?? ""),
+      apiKeySet: typeof p.settings?.apiKey === "string" && p.settings.apiKey.length > 0
+    }));
+    const integrations = (Array.isArray(integ?.data) ? integ.data : []).map((i) => {
+      const methods = Array.isArray(i.methods) ? i.methods : [];
+      const connections = [];
+      for (const c of Array.isArray(i.connections) ? i.connections : []) {
+        if (c?.type === "env" && typeof c.name === "string") connections.push({ type: "env", name: c.name });
+        else if (c?.type === "credential") connections.push({ type: "credential", method: String(c.method ?? "key") });
+      }
+      return {
+        id: String(i.id),
+        name: String(i.name ?? i.id),
+        envNames: methods.filter((m) => m?.type === "env").flatMap((m) => Array.isArray(m.names) ? m.names.map(String) : []),
+        offersKey: methods.some((m) => m?.type === "key"),
+        connections
+      };
+    });
+    return { ...typeof version2 === "string" ? { version: version2 } : {}, providers, integrations, configDirs, configFiles };
+  }
   /** Agent ids usable for a session in `cwd` (hidden internal agents left out). */
   async agents(cwd = process.cwd()) {
     await this.ensureLocation(cwd);
@@ -37642,6 +37656,138 @@ function mapEvent(type, d, tools) {
       return [];
   }
 }
+
+// src/authcmd.ts
+import { join as join4 } from "node:path";
+var USAGE = [
+  "usage: subharness-mcp auth <command>",
+  "  login [provider]        add a key to the private server (opencode asks for it)",
+  "  logout [provider]       remove a saved key from the private server",
+  "  list                    show what the private server has saved",
+  "  import <name>... | --all  copy keys from your normal opencode store"
+].join("\n");
+function planAuth(argv, env) {
+  const cfg = loadConfig(env);
+  if (cfg.server.kind !== "private") {
+    return { kind: "refuse", message: "subharness is not running its own opencode server (SUBHARNESS_SERVER is set), so there is no private store to put keys in. Run `opencode auth login` for the server you use instead." };
+  }
+  const dirs = privateServerDirs(join4(cfg.stateDir, "opencode"));
+  const [sub, ...rest] = argv;
+  if (sub === "login" || sub === "logout" || sub === "list") return { kind: "run", args: ["auth", sub, "--standalone", ...rest], dirs };
+  if (sub === "import") {
+    if (rest.length === 1 && rest[0] === "--all") return { kind: "import", names: "all", dirs };
+    const names = rest.filter((r) => !r.startsWith("-"));
+    if (names.length === 0 || names.length !== rest.length) {
+      return { kind: "refuse", message: `name the integrations to copy (for example \`auth import openrouter\`), or pass --all to copy every one.
+${USAGE}` };
+    }
+    return { kind: "import", names, dirs };
+  }
+  return { kind: "refuse", message: sub === "export" ? `\`auth export\` is not offered: it prints secrets.
+${USAGE}` : USAGE };
+}
+function done(c) {
+  return new Promise((resolve4) => {
+    c.once("error", () => resolve4(1));
+    c.once("exit", (code) => resolve4(code ?? 1));
+  });
+}
+async function runAuth(argv, env) {
+  const plan = planAuth(argv, env);
+  if (plan.kind === "refuse") {
+    console.error(plan.message);
+    return 2;
+  }
+  const cfg = loadConfig(env);
+  const bin = cfg.opencodeBin;
+  if (!findExecutable(bin, env)) {
+    console.error(`opencode was not found: set SUBHARNESS_OPENCODE_BIN to the path of the opencode binary (now "${bin}")`);
+    return 127;
+  }
+  if (plan.kind === "run") {
+    const code = await done(spawn2(bin, plan.args, { stdio: "inherit", env: { ...env, ...plan.dirs } }));
+    if (code === 0 && plan.args[1] === "login") console.error("Saved. The running subharness server sees it at once; no restart is needed.");
+    return code;
+  }
+  const targets = plan.names === "all" ? [void 0] : plan.names;
+  for (const target of targets) {
+    const exp = spawn2(bin, ["auth", "export", "--standalone", ...target ? [target] : []], { stdio: ["ignore", "pipe", "inherit"], env });
+    const imp = spawn2(bin, ["auth", "import", "--standalone"], { stdio: [exp.stdout, "pipe", "pipe"], env: { ...env, ...plan.dirs } });
+    exp.stdout.destroy();
+    let said = "";
+    for (const st of [imp.stdout, imp.stderr]) st.on("data", (d) => {
+      said += d;
+    });
+    const drained = Promise.all([imp.stdout, imp.stderr].map((st) => new Promise((r) => {
+      st.once("close", () => r());
+    })));
+    const [expCode, impCode] = await Promise.all([done(exp), done(imp), drained]).then(([a, b]) => [a, b]);
+    if (said.trim()) console.error(said.trim());
+    const count = /Imported (\d+) credential/.exec(said);
+    const skipped = /skipped (\d+) already present/.exec(said);
+    if (impCode === 0 && expCode === 0 && count && Number(count[1]) === 0 && !(skipped && Number(skipped[1]) > 0)) {
+      console.error(`nothing was copied for ${target ?? "your store"}: it has no saved credential${target ? ` for "${target}"` : ""} (a key that comes from an environment variable is not a saved credential; use \`auth login\` instead). Check the names with \`opencode auth list\`.`);
+      return 1;
+    }
+    if (impCode !== 0 || expCode !== 0) {
+      console.error(`could not copy ${target ?? "the keys"}: ${impCode !== 0 ? "opencode's import failed" : "opencode's export failed"} (exit ${impCode !== 0 ? impCode : expCode}); nothing was reported as copied`);
+      return impCode !== 0 ? impCode : expCode;
+    }
+  }
+  console.error(`Copied ${plan.names === "all" ? "every integration" : plan.names.join(", ")} into the private store. The running subharness server sees it at once; no restart is needed.`);
+  return 0;
+}
+function authHint(o) {
+  const platform = o.platform ?? process.platform;
+  const base = o.argv1.includes("/_npx/") || o.argv1.includes("\\_npx\\") || /node_modules[\\/]subharness-mcp/.test(o.argv1) ? "npx -y subharness-mcp" : `node ${/\s/.test(o.argv1) ? `"${o.argv1}"` : o.argv1}`;
+  const dflt = loadConfig({}, platform).stateDir;
+  const cmd = `${base} auth login`;
+  if (o.cfg.stateDir === dflt) return cmd;
+  return platform === "win32" ? `set "SUBHARNESS_STATE_DIR=${o.cfg.stateDir}" && ${cmd}` : `SUBHARNESS_STATE_DIR='${o.cfg.stateDir}' ${cmd}`;
+}
+
+// src/limiter.ts
+var Limiter = class {
+  #max;
+  #active = 0;
+  #waiting = [];
+  constructor(max) {
+    this.#max = max;
+  }
+  get active() {
+    return this.#active;
+  }
+  get queued() {
+    return this.#waiting.length;
+  }
+  /**
+   * Runs `fn` once a slot is free. `fn` gets `release`, which frees the slot early (for a run given up on that has
+   * not settled yet); the slot is freed once, by whichever of `release` and the end of `fn` comes first.
+   */
+  async run(fn, onQueued) {
+    if (this.#active >= this.#max) {
+      await new Promise((resolve4) => {
+        this.#waiting.push(resolve4);
+        onQueued?.();
+      });
+    } else {
+      this.#active++;
+    }
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      const next = this.#waiting.shift();
+      if (next) next();
+      else this.#active--;
+    };
+    try {
+      return await fn(release);
+    } finally {
+      release();
+    }
+  }
+};
 
 // src/registry.ts
 import { closeSync, mkdirSync, openSync, readFileSync as readFileSync2, renameSync, statSync as statSync2, unlinkSync, writeFileSync } from "node:fs";
@@ -37731,15 +37877,15 @@ var TaskRegistry = class _TaskRegistry {
    * another process owned it and has exited (or no owner was recorded). Returns whether it did.
    */
   markOrphanInterrupted(id) {
-    let done = false;
+    let done2 = false;
     this.#transact(() => {
       const t = this.#tasks.get(id);
       if (!t || t.status !== "running" && t.status !== "queued") return false;
       if (t.owner === this.#pid || t.owner !== void 0 && this.#isAlive(t.owner)) return false;
       this.#interrupt(t, this.#now());
-      done = true;
+      done2 = true;
     });
-    return done;
+    return done2;
   }
   #interrupt(t, now) {
     t.status = "interrupted";
@@ -37919,7 +38065,7 @@ var RunMonitor = class {
 // src/worktree.ts
 import { execFile } from "node:child_process";
 import { lstatSync, mkdirSync as mkdirSync2, readdirSync, readFileSync as readFileSync3, readlinkSync, realpathSync, rmSync, writeFileSync as writeFileSync2 } from "node:fs";
-import { basename, isAbsolute as isAbsolute2, join as join4, relative, resolve, sep } from "node:path";
+import { basename, isAbsolute as isAbsolute2, join as join5, relative, resolve, sep } from "node:path";
 var devNull = process.platform === "win32" ? "NUL" : "/dev/null";
 function git(dir, args, env) {
   return new Promise((resolve4, reject) => {
@@ -37939,7 +38085,7 @@ async function isGitWorkTree(dir) {
 }
 async function createWorktree(repoDir, stateDir2, taskId, o = {}) {
   const branch = `subharness/${taskId.slice(0, 12)}`;
-  const path = join4(stateDir2, "worktrees", taskId);
+  const path = join5(stateDir2, "worktrees", taskId);
   let exists = true;
   try {
     await git(repoDir, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
@@ -37947,12 +38093,12 @@ async function createWorktree(repoDir, stateDir2, taskId, o = {}) {
     exists = false;
   }
   if (exists) throw new Error(`branch ${branch} already exists in ${repoDir}; not overwriting it`);
-  mkdirSync2(join4(stateDir2, "worktrees"), { recursive: true });
+  mkdirSync2(join5(stateDir2, "worktrees"), { recursive: true });
   const common = realpathSync(resolve(repoDir, (await git(repoDir, ["rev-parse", "--git-common-dir"])).trim()));
   await git(repoDir, ["worktree", "add", "-b", branch, path, "HEAD"]);
   try {
     const gitDir = (o.adminDir ?? adminDir)(common, path);
-    const dotGit = readFileSync3(join4(path, ".git")).toString("base64");
+    const dotGit = readFileSync3(join5(path, ".git")).toString("base64");
     return { path, branch, gitDir, dotGit };
   } catch (e) {
     await removeWorktree(repoDir, { path, branch }).catch(() => {
@@ -37961,7 +38107,7 @@ async function createWorktree(repoDir, stateDir2, taskId, o = {}) {
   }
 }
 function restoreDotGit(wt) {
-  const file2 = join4(wt.path, ".git");
+  const file2 = join5(wt.path, ".git");
   const original = Buffer.from(wt.dotGit, "base64");
   try {
     if (lstatSync(file2).isFile() && readFileSync3(file2).equals(original)) return false;
@@ -37972,13 +38118,13 @@ function restoreDotGit(wt) {
   return true;
 }
 function adminDir(common, path) {
-  const want = /* @__PURE__ */ new Set([join4(path, ".git"), join4(realpathSync(path), ".git")]);
-  const base = join4(common, "worktrees");
+  const want = /* @__PURE__ */ new Set([join5(path, ".git"), join5(realpathSync(path), ".git")]);
+  const base = join5(common, "worktrees");
   const names = readdirSync(base);
   const guess = basename(path);
   for (const name of [guess, ...names.filter((n) => n !== guess)]) {
     try {
-      if (want.has(readFileSync3(join4(base, name, "gitdir"), "utf8").trim())) return join4(base, name);
+      if (want.has(readFileSync3(join5(base, name, "gitdir"), "utf8").trim())) return join5(base, name);
     } catch {
     }
   }
@@ -38031,13 +38177,13 @@ async function projectOutwardSymlinks(dir) {
 }
 function linksLeaving(dir, lsFiles, excludeDotGit) {
   const root = realpathSync(dir);
-  const dotGit = join4(root, ".git");
+  const dotGit = join5(root, ".git");
   const bad = [];
   for (const entry of lsFiles.split("\0")) {
     const tab = entry.indexOf("	");
     if (tab < 0 || !entry.startsWith("120000 ")) continue;
     const rel = entry.slice(tab + 1);
-    const link = join4(root, rel);
+    const link = join5(root, rel);
     try {
       const target = readlinkSync(link);
       if (isAbsolute2(target) || target.split(/[\\/]+/).includes("..")) throw new Error("absolute or ..");
@@ -38355,8 +38501,183 @@ function shapeFromClientInfo(name) {
 // src/ops.ts
 import { randomBytes as randomBytes2 } from "node:crypto";
 import { realpathSync as realpathSync3, statSync as statSync4 } from "node:fs";
+import { homedir as homedir4 } from "node:os";
+import { basename as basename2, dirname as dirname2, join as join8, resolve as resolve3, sep as sep3 } from "node:path";
+
+// src/configop.ts
+import { execFile as execFile2 } from "node:child_process";
+import { existsSync as existsSync2 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
-import { basename as basename2, dirname as dirname2, join as join5, resolve as resolve3, sep as sep3 } from "node:path";
+import { join as join7 } from "node:path";
+
+// src/configreport.ts
+import { join as join6 } from "node:path";
+function providerStatus(p, i) {
+  const conn = i?.connections ?? [];
+  const env = conn.find((c) => c.type === "env");
+  if (env) return `connected via env ${env.name}`;
+  if (conn.some((c) => c.type === "credential")) return "connected via saved credential";
+  if (p.apiKeySet) return "key set in the config file";
+  const names = i?.envNames ?? [];
+  if (names.length) return `not connected: expects ${names.join(" or ")}`;
+  return "no key to check (may still work)";
+}
+var CATALOGUE_CAP = 50;
+function catalogueLines(integrations, words, cap = CATALOGUE_CAP) {
+  const w = words.map((x) => x.toLowerCase());
+  const hit = integrations.filter((i) => {
+    const hay = `${i.id} ${i.name}`.toLowerCase();
+    return w.every((x) => hay.includes(x));
+  });
+  const lines = hit.slice(0, cap).map((i) => `- ${i.id} (${i.name}): env ${i.envNames.length ? i.envNames.join(", ") : "none"}${i.offersKey ? "; key login" : ""}`);
+  if (hit.length > cap) lines.push(`... ${hit.length - cap} more; add words to narrow the search`);
+  return lines;
+}
+function redactUrl(raw) {
+  return raw.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@\s]*@/i, "$1");
+}
+function configFilePath(configDir, existing) {
+  const json2 = join6(configDir, "opencode.json");
+  const jsonc = join6(configDir, "opencode.jsonc");
+  if (existing(json2)) return { path: json2 };
+  if (existing(jsonc)) return { path: jsonc, note: "this JSONC file exists; edit it rather than creating opencode.json" };
+  return { path: json2, note: "does not exist yet; create it" };
+}
+function parseDebugPaths(text3) {
+  const m = /^\s*config\s+(\S.*?)\s*$/m.exec(text3);
+  return m ? m[1] : void 0;
+}
+var SNIPPET = `{
+  "$schema": "https://opencode.ai/config.json",
+  "providers": {
+    "myprovider": {
+      "name": "My Provider",
+      "package": "aisdk:@ai-sdk/openai-compatible",
+      "env": ["MYPROVIDER_API_KEY"],
+      "settings": { "baseURL": "https://api.example.com/v1" },
+      "models": { "my-model": { "name": "My Model" } }
+    }
+  }
+}`;
+function formatReport(i) {
+  const out = [];
+  out.push("Settings in effect");
+  out.push(...i.settings.length ? i.settings.map((s) => `- ${s}`) : ["- all defaults (no SUBHARNESS_* variable set)"]);
+  out.push("", "Where things are");
+  out.push(`- opencode: ${i.binary}${i.version ? ` (version ${i.version})` : ""}; server: ${i.mode === "private" ? "private (subharness starts its own)" : i.mode === "shared" ? "the shared background service" : "a URL you set"}`);
+  if (i.configFile) out.push(`- file to edit to add or change a provider: ${i.configFile.path}${i.configFile.note ? ` (${i.configFile.note})` : ""}`);
+  if (i.configDir) out.push(`- global config folder: ${i.configDir}${i.configDirGuess ? " (a guess: opencode did not report it)" : ""}`);
+  else out.push(`- global config folder: unknown${i.mode === "private" ? "" : " (that server's paths are not known from here)"}`);
+  out.push(...i.layers.map((l) => `- ${l}`));
+  if (i.privateDirs) out.push(`- private server data: ${i.privateDirs.data} (keys saved with the auth command live here); state: ${i.privateDirs.state}`);
+  if (i.filtered.length) {
+    out.push("", "Environment");
+    out.push(`- set here but not passed to opencode, although a provider expects it: ${i.filtered.join(", ")}. To pass one on, add its name to SUBHARNESS_PASS_ENV (names only, comma separated).`);
+  }
+  out.push("", "Providers in play");
+  if (i.unavailable) out.push(`- opencode's own view is not available: ${i.unavailable}`);
+  else {
+    out.push(...i.providers.length ? i.providers.map((p) => `- ${p.id}${p.name && p.name !== p.id ? ` (${p.name})` : ""}: ${p.models} model${p.models === 1 ? "" : "s"}; ${p.status}`) : ["- none"]);
+    if (i.others > 0) out.push(`${i.others} other known providers; ask with the provider argument (for example provider: "groq").`);
+  }
+  if (i.catalogue) {
+    out.push("", i.catalogue.heading, ...i.catalogue.lines);
+  }
+  out.push("", "How to add a provider or a key");
+  out.push("- A provider opencode already knows: set its environment variable (the name is in the lines above or in a provider search) in the environment of the program that runs this MCP server, and add the name to SUBHARNESS_PASS_ENV if it is listed as not passed.");
+  out.push(`- A custom OpenAI-compatible provider: add this to ${i.configFile?.path ?? "the config file above"} (merge it into an existing file). It is picked up at once; no restart:`);
+  out.push(...SNIPPET.split("\n").map((l) => `    ${l}`));
+  if (i.authCommand) {
+    out.push(`- A real key: do not put it in the config file or in chat. Run this in a terminal (opencode asks for the key there): ${i.authCommand}  (give the provider id above, e.g. myprovider, to skip the menu). To copy a key you already saved in opencode: ${i.authCommand.replace(/ auth login$/, " auth import <name>")}.`);
+  } else {
+    out.push("- A real key: not through this server. Add it to the opencode server you use (opencode auth login, run against that server) or set the provider's environment variable there.");
+  }
+  out.push('- Only where a proxy injects the credential, or the provider needs no key, a placeholder is enough: "settings": { "baseURL": "...", "apiKey": "placeholder" }.');
+  return out.join("\n");
+}
+
+// src/configop.ts
+function debugConfigDir(deps, env) {
+  const { cfg } = deps;
+  if (!findExecutable(cfg.opencodeBin, env)) return Promise.resolve(void 0);
+  const childEnv = { ...opencodeEnv(env, cfg), ...privateServerDirs(join7(cfg.stateDir, "opencode")) };
+  return new Promise((resolve4) => {
+    execFile2(cfg.opencodeBin, ["debug", "paths"], { env: childEnv, timeout: 1e4, encoding: "utf8" }, (err, stdout) => {
+      resolve4(err ? void 0 : parseDebugPaths(stdout));
+    });
+  });
+}
+async function configReport(deps, a) {
+  const { cfg, backend } = deps;
+  const env = deps.env ?? process.env;
+  const mode = cfg.server.kind;
+  const priv = mode === "private";
+  const settings = Object.entries(env).filter(([k, v]) => k.startsWith("SUBHARNESS_") && v !== void 0 && v.trim() !== "").sort(([x], [y]) => x.localeCompare(y)).map(([k, v]) => `${k}=${redactUrl(String(v).trim())}`);
+  let facts;
+  let models = [];
+  let unavailable;
+  try {
+    facts = await backend.configFacts();
+    models = await backend.models().catch(() => []);
+  } catch (e) {
+    unavailable = errorText2(e);
+  }
+  let configDir = facts?.configDirs[0];
+  let guess = false;
+  if (!configDir && priv) {
+    configDir = await debugConfigDir(deps, env);
+    if (!configDir) {
+      configDir = env.XDG_CONFIG_HOME ? join7(env.XDG_CONFIG_HOME, "opencode") : join7(homedir3(), ".config", "opencode");
+      guess = true;
+    }
+  }
+  const configFile = configDir ? configFilePath(configDir, (p) => (facts?.configFiles.includes(p) ?? false) || priv && existsSync2(p)) : void 0;
+  const layers = [];
+  if (priv) {
+    layers.push("inline config: subharness's two agents (subharness-reader, subharness-editor) plus formatter and LSP off, merged over any OPENCODE_CONFIG_CONTENT in the environment");
+    layers.push("project config (opencode.json or .opencode/ in a project folder) is ignored on purpose: a project plugin would run code inside this server");
+  }
+  for (const n of ["OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR"]) if (env[n]) layers.push(`${n} is set (${env[n]}); opencode reads it as another layer`);
+  const byId = new Map((facts?.integrations ?? []).map((i) => [i.id, i]));
+  const perProvider = /* @__PURE__ */ new Map();
+  for (const m of models) perProvider.set(m.provider, (perProvider.get(m.provider) ?? 0) + 1);
+  const providers = (facts?.providers ?? []).map((p) => ({
+    id: p.id,
+    name: p.name,
+    models: perProvider.get(p.id) ?? 0,
+    status: providerStatus(p, byId.get(p.integrationId))
+  }));
+  const inPlay = new Set((facts?.providers ?? []).map((p) => p.integrationId));
+  const others = (facts?.integrations ?? []).filter((i) => !inPlay.has(i.id)).length;
+  const filtered = priv && facts ? filteredKeyNames(env, cfg, facts.integrations.flatMap((i) => i.envNames)) : [];
+  let catalogue;
+  if (facts && (a.provider?.trim() || a.all)) {
+    const words = (a.provider ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+    if (words.length) {
+      const lines = catalogueLines(facts.integrations, words);
+      catalogue = { heading: `Providers matching "${a.provider.trim()}"`, lines: lines.length ? lines : [`No provider matches "${a.provider.trim()}".`] };
+    } else {
+      catalogue = { heading: `All ${facts.integrations.length} known providers`, lines: catalogueLines(facts.integrations, [], Infinity) };
+    }
+  }
+  return formatReport({
+    settings,
+    binary: cfg.opencodeBin,
+    version: facts?.version,
+    mode,
+    configDir,
+    configDirGuess: guess,
+    configFile,
+    layers,
+    privateDirs: priv ? (({ XDG_DATA_HOME, XDG_STATE_HOME }) => ({ data: XDG_DATA_HOME, state: XDG_STATE_HOME }))(privateServerDirs(join7(cfg.stateDir, "opencode"))) : void 0,
+    filtered,
+    unavailable,
+    providers,
+    others,
+    catalogue,
+    authCommand: priv ? authHint({ cfg, argv1: deps.argv1 ?? process.argv[1] ?? "" }) : void 0
+  });
+}
 
 // src/models.ts
 function modelTokens(s) {
@@ -38521,7 +38842,7 @@ function pathForms(p) {
   const tail = [];
   for (; ; ) {
     try {
-      const real2 = join5(realpathSync3(head), ...tail);
+      const real2 = join8(realpathSync3(head), ...tail);
       return real2 === abs ? [abs] : [abs, real2];
     } catch {
       const up = dirname2(head);
@@ -38589,11 +38910,11 @@ function createOps(server2, deps) {
     }, progressMs);
     let timer;
     try {
-      const done = Promise.all(promises).then(() => true);
+      const done2 = Promise.all(promises).then(() => true);
       const timeout = new Promise((resolve4) => {
         timer = setTimeout(() => resolve4(false), seconds * 1e3);
       });
-      return await Promise.race([done, timeout]);
+      return await Promise.race([done2, timeout]);
     } finally {
       clearTimeout(timer);
       if (progress) clearInterval(progress);
@@ -38646,12 +38967,12 @@ ${statusLine(rec)}`, [rec], true));
   };
   const checkNotBroad = (dir) => {
     if (cfg.allowBroadDir) return;
-    const problem = broadDirProblem(dir, [homedir3(), process.env.HOME]);
+    const problem = broadDirProblem(dir, [homedir4(), process.env.HOME]);
     if (problem) throw new ToolError(problem);
   };
   const adopt = async (id, description) => {
     const dir = await backend.sessionDirectory(id);
-    const worktrees = pathForms(join5(cfg.stateDir, "worktrees"));
+    const worktrees = pathForms(join8(cfg.stateDir, "worktrees"));
     const dirs = pathForms(dir);
     if (dirs.some((d) => worktrees.some((w) => d === w || d.startsWith(w + sep3)))) {
       throw new ToolError(`task ${id}: this was an editing task whose record expired; start a new task (its session worked in ${dir})`);
@@ -38949,6 +39270,9 @@ Agent types: ${READER} (read-only, the default), ${EDITOR} (edits; needs isolati
       });
       if (!models.length) return opResult(words.length ? `No model matches "${args.filter}".` : "opencode lists no models.", []);
       return opResult(models.map((m) => `- ${m.id} (${m.name})${m.free ? " free" : ""}${m.variants.length ? ` variants: ${m.variants.join(", ")}` : ""}`).join("\n"), []);
+    },
+    async config(args) {
+      return opResult(await configReport(deps, args), []);
     }
   };
 }
@@ -39011,9 +39335,18 @@ function registerCompanions(server2, ops, cfg, names = {}, only = ["wait", "stop
   }, tool(async () => (await ops.list()).text));
   if (want.has("models")) registerModels(server2, ops, "the spawn tool", names.models);
 }
-function registerModels(server2, ops, spawn2, name = "models") {
+function registerConfig(server2, ops) {
+  server2.registerTool("config", {
+    description: "Read-only: report the opencode configuration this server sees, so a provider that is missing or not working can be fixed. Shows the settings in effect, the config file to edit and where keys live, which providers are in play and whether each has a key, and how to add a provider or a key (without ever showing a key). `provider` lists known providers matching those words; `all` lists every known provider (about 4,000 tokens).",
+    inputSchema: {
+      provider: external_exports.string().optional().describe("Only known providers whose id or name contains every word of this"),
+      all: external_exports.boolean().optional().describe("List every known provider (large)")
+    }
+  }, tool(async (a) => (await ops.config(a)).text));
+}
+function registerModels(server2, ops, spawn3, name = "models") {
   server2.registerTool(name, {
-    description: `List the models opencode can use, as provider/model ids for the model argument of ${spawn2}.`,
+    description: `List the models opencode can use, as provider/model ids for the model argument of ${spawn3}.`,
     inputSchema: { filter: external_exports.string().optional().describe("Only models whose id or name contains every word of this") }
   }, tool(async (a) => (await ops.models(a)).text));
 }
@@ -39031,16 +39364,16 @@ function worktreeLine(rec) {
   return rec.worktree ? `
 Worktree: ${rec.worktree.path} (${rec.worktree.branch})` : "";
 }
-function registerAgentIdCompanions(server2, ops, spawn2) {
+function registerAgentIdCompanions(server2, ops, spawn3) {
   server2.registerTool("stop", {
     description: "Stop a running or queued opencode subagent. Returns what it had written so far.",
     inputSchema: { agent_id: external_exports.string().describe("The agent_id to stop") }
   }, tool(async (a) => (await ops.stop({ task_id: a.agent_id }, "agent_id")).text));
   server2.registerTool("list", {
-    description: `List opencode subagents (newest first, with status and worktree) and the agent types ${spawn2} can use.`,
+    description: `List opencode subagents (newest first, with status and worktree) and the agent types ${spawn3} can use.`,
     inputSchema: {}
   }, tool(async () => agentList((await ops.list()).records, "No agents.")));
-  registerModels(server2, ops, spawn2);
+  registerModels(server2, ops, spawn3);
 }
 function agentList(records, empty) {
   const lines = records.length ? taskLines(records, "agent_id") : [empty];
@@ -39643,7 +39976,9 @@ function registerTools(server2, deps, shape = "generic") {
   const register11 = server2.registerTool;
   server2.registerTool = ((name, config2, cb) => register11.call(server2, name, { ...config2, inputSchema: external_exports.object(config2.inputSchema ?? {}).strict() }, cb));
   try {
-    s.register(server2, createOps(server2, deps), deps.cfg);
+    const ops = createOps(server2, deps);
+    s.register(server2, ops, deps.cfg);
+    registerConfig(server2, ops);
   } finally {
     server2.registerTool = register11;
   }
@@ -39694,7 +40029,7 @@ function defaultBackend(cfg) {
 }
 function createServer2(deps = {}) {
   const cfg = deps.cfg ?? loadConfig(process.env);
-  const registry2 = deps.registry ?? TaskRegistry.load(join6(cfg.stateDir, "tasks.json"));
+  const registry2 = deps.registry ?? TaskRegistry.load(join9(cfg.stateDir, "tasks.json"));
   registry2.markRunningInterrupted();
   checkInterruptedWorktrees(registry2);
   registry2.prune();
@@ -39706,7 +40041,9 @@ function createServer2(deps = {}) {
     limiter: deps.limiter ?? new Limiter(Math.max(1, cfg.maxTasks)),
     processCwd: deps.processCwd ?? process.cwd(),
     progressMs: deps.progressMs,
-    stopGraceMs: deps.stopGraceMs
+    stopGraceMs: deps.stopGraceMs,
+    env: deps.env,
+    argv1: process.argv[1]
   };
   const log = deps.log ?? ((line) => void process.stderr.write(`${line}
 `));
@@ -39766,7 +40103,7 @@ function isMain() {
   }
 }
 if (isMain()) {
-  main().catch((err) => {
+  (process.argv[2] === "auth" ? runAuth(process.argv.slice(3), process.env).then((code) => process.exit(code)) : main()).catch((err) => {
     console.error(err);
     process.exit(1);
   });
