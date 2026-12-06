@@ -9,7 +9,7 @@ import { join } from "node:path";
 import type { ChildProcess } from "node:child_process";
 import type { Config } from "./config.ts";
 import { opencodeEnv } from "./env.ts";
-import type { Backend, BackendEvent, ModelInfo, PermissionRule } from "./backend.ts";
+import type { Backend, BackendEvent, Connection, ConfigFacts, IntegrationInfo, ModelInfo, PermissionRule, ProviderInfo } from "./backend.ts";
 import { exited, findExecutable, hasExited, killGroup, killGroupNow, spawnGroup } from "./process.ts";
 import type { SpawnFn } from "./process.ts";
 
@@ -117,8 +117,16 @@ export function mergeConfigContent(existing: string | undefined, agents: Record<
   return JSON.stringify({ ...base, ...settings, agents: { ...theirs, ...agents } });
 }
 
+/** The folders the private server keeps its data in (its own credential store among them), under `<stateDir>/opencode`. */
+export function privateServerDirs(root: string): { XDG_DATA_HOME: string; XDG_STATE_HOME: string; XDG_CACHE_HOME: string } {
+  return { XDG_DATA_HOME: join(root, "data"), XDG_STATE_HOME: join(root, "state"), XDG_CACHE_HOME: join(root, "cache") };
+}
+
 export class OpencodeBackend implements Backend {
   readonly serverStateDir?: string;
+  /** Locations whose provider lists have settled (see configFacts); `settleMs` is the gap between reads. */
+  private settled = new Set<string>();
+  settleMs = 500;
   private cfg: Config;
   private extraAgents: Record<string, unknown>;
   private spawnImpl?: SpawnFn;
@@ -215,7 +223,7 @@ export class OpencodeBackend implements Backend {
     const hint = `set SUBHARNESS_OPENCODE_BIN to the path of the opencode binary (now "${bin}")`;
     if (!this.spawnImpl && !findExecutable(bin)) throw new BackendUnavailable(`opencode was not found: ${hint}`);
     const root = this.serverStateDir!;
-    const dirs = { XDG_DATA_HOME: join(root, "data"), XDG_STATE_HOME: join(root, "state"), XDG_CACHE_HOME: join(root, "cache") };
+    const dirs = privateServerDirs(root);
     for (const d of Object.values(dirs)) await mkdir(d, { recursive: true });
     const password = randomBytes(24).toString("hex");
     const port = await freePort();
@@ -481,6 +489,78 @@ export class OpencodeBackend implements Backend {
       free: (m.cost ?? []).length > 0 && (m.cost ?? []).every((c) => c.input === 0 && c.output === 0),
       variants: (m.variants ?? []).map((v) => v.id),
     }));
+  }
+
+  /**
+   * Providers in play, the catalogue and the config folders, mapped field by field. This is the only place the
+   * provider and integration responses are read: `/api/provider` entries carry `settings`, which can hold a real
+   * `apiKey` (only whether one is set is kept), and `/api/credential` is never requested.
+   */
+  async configFacts(cwd: string = process.cwd()): Promise<ConfigFacts> {
+    await this.ensureLocation(cwd);
+    const read = async () => {
+      try {
+        return await Promise.all([
+          this.api<any>("GET", `/api/provider?${this.loc(cwd)}`),
+          this.api<any>("GET", `/api/integration?${this.loc(cwd)}`),
+        ]);
+      } catch (e) {
+        if (e instanceof BackendUnavailable) throw e;
+        // An error body or a broken answer can quote what opencode sent (a provider entry can hold a key): say only that it failed.
+        throw new Error("opencode's provider and catalogue endpoints returned an error or an unreadable answer");
+      }
+    };
+    let [prov, integ] = await read();
+    if (!this.settled.has(cwd)) {
+      // The provider and integration lists keep filling for a few seconds after the model list is non-empty (observed
+      // with 2.4.5: 5 of 11 providers, 330 of 336 integrations at the first poll). Wait, once per location, until both
+      // counts stay the same across three reads.
+      const count = (p: any, i: any) => `${p?.data?.length}/${i?.data?.length}`;
+      const deadline = Date.now() + CATALOG_TIMEOUT_MS;
+      let same = 1;
+      while (same < 3 && Date.now() < deadline) {
+        await sleep(this.settleMs);
+        const [p2, i2] = await read();
+        same = count(p2, i2) === count(prov, integ) ? same + 1 : 1;
+        prov = p2;
+        integ = i2;
+      }
+      this.settled.add(cwd);
+    }
+    const [info, config] = await Promise.all([
+      this.api<any>("GET", "/api/info").catch(() => undefined),
+      this.api<any>("GET", "/api/config").catch(() => undefined),
+    ]);
+    const version = info?.data?.version ?? info?.version;
+    // `/api/config` is a list of sources: folders, and parsed documents whose `info` is the whole config (it can hold
+    // a literal key), so only each entry's type and path are read.
+    const sources: any[] = Array.isArray(config) ? config : [];
+    const pathsOf = (type: string) => sources.filter((c) => c?.type === type && typeof c.path === "string").map((c) => String(c.path));
+    const configDirs = pathsOf("directory");
+    const configFiles = pathsOf("document");
+    const providers: ProviderInfo[] = (Array.isArray(prov?.data) ? prov.data : []).map((p: any) => ({
+      id: String(p.id),
+      name: String(p.name ?? p.id),
+      integrationId: String(p.integrationID || p.id),
+      activation: String(p.activation ?? ""),
+      apiKeySet: typeof p.settings?.apiKey === "string" && p.settings.apiKey.length > 0,
+    }));
+    const integrations: IntegrationInfo[] = (Array.isArray(integ?.data) ? integ.data : []).map((i: any) => {
+      const methods: any[] = Array.isArray(i.methods) ? i.methods : [];
+      const connections: Connection[] = [];
+      for (const c of Array.isArray(i.connections) ? i.connections : []) {
+        if (c?.type === "env" && typeof c.name === "string") connections.push({ type: "env", name: c.name });
+        else if (c?.type === "credential") connections.push({ type: "credential", method: String(c.method ?? "key") });
+      }
+      return {
+        id: String(i.id),
+        name: String(i.name ?? i.id),
+        envNames: methods.filter((m) => m?.type === "env").flatMap((m) => (Array.isArray(m.names) ? m.names.map(String) : [])),
+        offersKey: methods.some((m) => m?.type === "key"),
+        connections,
+      };
+    });
+    return { ...(typeof version === "string" ? { version } : {}), providers, integrations, configDirs, configFiles };
   }
 
   /** Agent ids usable for a session in `cwd` (hidden internal agents left out). */

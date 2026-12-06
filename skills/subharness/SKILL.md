@@ -5,14 +5,14 @@ license: MIT
 metadata:
   author: rjstone
   source: https://github.com/rjstone/subharness-plugin
-  version: "0.2.0"
+  version: "0.3.0"
 ---
 
 # subharness
 
 The subharness tools start subagents on any model opencode can reach. They are named like your
 harness's own subagent tools (for example `agent`, `invoke_agent`, `spawn_agent`, `spawn_subagent` or `task`), with
-companions to continue, wait for, stop and list tasks and to list models; their descriptions say
+companions to continue, wait for, stop and list tasks, to list models and to report the configuration (`config`); their descriptions say
 they run on an opencode model. This skill names them by what they do ("the start tool", "the
 wait tool"); take the exact tool and parameter names from the tool descriptions. The subagent
 runs in opencode, not in your harness: it sees nothing of your conversation, and its report
@@ -114,3 +114,22 @@ and `git branch -D <branch>`. subharness never deletes worktrees itself.
 
 If a report says the worktree `.git` was modified and restored, treat the run's changes as
 untrusted and discard the worktree.
+
+## Helping configure a provider
+
+When a model or provider the user wants is missing, or a task fails with an authentication or
+"model not found" error:
+
+1. Call the config tool (read-only, no arguments needed). It names the file to edit, lists the
+   providers in play with whether each has a key, names a variable that is set but not passed on,
+   and gives a snippet and the exact terminal command for adding a key.
+2. **Never ask for a key in chat, and never put one in a file you write.** Keys go in through the
+   terminal command the report prints (`auth login`, or `auth import` to copy keys the user saved in
+   opencode), or in an environment variable the user sets.
+3. For a custom provider, edit the config file the report names with your own file tools (merge the
+   `providers` entry into an existing file). If your harness refuses the edit, give the user the path
+   and the snippet to paste. A change shows up at once; no restart.
+4. Confirm with the models tool (a provider with no key can still list models, so this only proves
+   the entry loaded) and one small read-only run with that model.
+5. In shared or URL server modes the report does not offer the `auth` command: tell the user to
+   use opencode's own `auth login` for that server.

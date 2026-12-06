@@ -95,16 +95,16 @@ read-only or in a worktree, run in the background, wait, stop, list tasks and li
 
 | Shape | Harnesses | Tools |
 |---|---|---|
-| `generic` | Claude Code, Kiro, Amp, anything else | `agent`, `send_message`, `wait`, `stop`, `list`, `models` |
-| `gemini` | Gemini CLI | `invoke_agent`, `wait`, `stop`, `list`, `models` |
-| `codex` | Codex | `spawn_agent`, `send_input`, `wait_agent`, `close_agent`, `list_agents`, `models` |
-| `copilot` | Copilot CLI, VS Code | `task`, `read_agent`, `write_agent`, `list_agents`, `stop_agent`, `models` |
-| `cursor` | Cursor | `Task`, `wait`, `stop`, `list`, `models` |
-| `augment` | Augment Auggie | `agent`, `get-subagent-result`, `steer-subagent`, `stop`, `list`, `models` |
-| `devin` | Devin | `run_subagent`, `read_subagent`, `stop`, `list`, `models` |
-| `antigravity` | Antigravity | `invoke_subagent`, `send_message`, `manage_subagents`, `wait`, `models` |
-| `cline` | Cline | `spawn_agent`, `wait`, `stop`, `list`, `models` |
-| `grok` | Grok Build | `spawn_subagent`, `get_command_or_subagent_output`, `kill_command_or_subagent`, `models` |
+| `generic` | Claude Code, Kiro, Amp, anything else | `agent`, `send_message`, `wait`, `stop`, `list`, `models`, `config` |
+| `gemini` | Gemini CLI | `invoke_agent`, `wait`, `stop`, `list`, `models`, `config` |
+| `codex` | Codex | `spawn_agent`, `send_input`, `wait_agent`, `close_agent`, `list_agents`, `models`, `config` |
+| `copilot` | Copilot CLI, VS Code | `task`, `read_agent`, `write_agent`, `list_agents`, `stop_agent`, `models`, `config` |
+| `cursor` | Cursor | `Task`, `wait`, `stop`, `list`, `models`, `config` |
+| `augment` | Augment Auggie | `agent`, `get-subagent-result`, `steer-subagent`, `stop`, `list`, `models`, `config` |
+| `devin` | Devin | `run_subagent`, `read_subagent`, `stop`, `list`, `models`, `config` |
+| `antigravity` | Antigravity | `invoke_subagent`, `send_message`, `manage_subagents`, `wait`, `models`, `config` |
+| `cline` | Cline | `spawn_agent`, `wait`, `stop`, `list`, `models`, `config` |
+| `grok` | Grok Build | `spawn_subagent`, `get_command_or_subagent_output`, `kill_command_or_subagent`, `models`, `config` |
 
 The shape is detected automatically. For Devin, set `SUBHARNESS_CLIENT_TYPE=devin`; any harness can
 be overridden the same way. Parameters and detection: [REFERENCE.md](REFERENCE.md#how-the-tool-shape-is-chosen).
@@ -127,12 +127,43 @@ known gaps are in [REFERENCE.md](REFERENCE.md#read-only-and-editing-agents).
 
 ## Keys and providers
 
-subharness runs its own private opencode server, which **does not see keys saved with
-`opencode auth login`**. Give keys as environment variables (`OPENROUTER_API_KEY` and so on) or in
-your opencode config as `"apiKey": "{env:MY_KEY}"`. The private server gets a limited environment:
-basics such as `PATH` and `HOME`, proxy settings, and provider variables (names ending in `_API_KEY`,
-`_API_TOKEN`, `_BASE_URL` and a few more); pass others with `SUBHARNESS_PASS_ENV`. opencode's free models are rate-limited, and subharness doesn't switch models
-for you when one is.
+subharness runs its own private opencode server with its own saved keys, so it **does not see keys
+you saved with your own `opencode auth login`**. Never paste a key into the chat. Pick one way:
+
+- **A provider opencode already knows** (OpenRouter, Anthropic and so on): export its variable, for
+  example `OPENROUTER_API_KEY`, in the environment that starts the harness. The private server gets a
+  limited environment (basics, proxy settings and provider variables); pass others with
+  `SUBHARNESS_PASS_ENV`.
+- **Type a key once** in a terminal: `npx -y subharness-mcp auth login openrouter` (opencode asks for
+  the key there; no restart). To copy keys you already saved in opencode:
+  `npx -y subharness-mcp auth import openrouter`, or `auth import --all`. Use the exact command the
+  `config` tool prints: it starts with `SUBHARNESS_STATE_DIR=...` so the key lands in the folder your
+  install really uses (a plugin install keeps its data in its own folder, not the default one).
+- **A custom OpenAI-compatible provider**: add it to your opencode config. Reflection's public
+  endpoint as an example (a placeholder `apiKey` is only for a proxy that injects the key or a
+  provider that needs none; real keys go in with `auth login` or an environment variable):
+
+  ```json
+  {
+    "$schema": "https://opencode.ai/config.json",
+    "providers": {
+      "reflection": {
+        "name": "Reflection",
+        "package": "aisdk:@ai-sdk/openai-compatible",
+        "env": ["REFLECTION_API_KEY"],
+        "settings": { "baseURL": "https://api.reflection.ai/openai/v1" },
+        "models": { "Beam-1.0-501B-A23B": { "name": "Beam 1.0" } }
+      }
+    }
+  }
+  ```
+
+  A change to this file shows up at once; no restart.
+
+**Not working?** Ask your agent to call the `config` tool: it names the file to edit, shows which
+providers have a key and which variable is missing, and never shows a key. More in
+[REFERENCE.md](REFERENCE.md#keys-and-the-environment). opencode's free models are rate-limited, and
+subharness doesn't switch models for you when one is.
 
 ### Setup script
 

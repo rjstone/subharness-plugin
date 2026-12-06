@@ -6,6 +6,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { pluginAgents } from "./agents.ts";
 import type { Backend } from "./backend.ts";
+import { runAuth } from "./authcmd.ts";
 import { loadConfig } from "./config.ts";
 import type { Config } from "./config.ts";
 import { Limiter } from "./limiter.ts";
@@ -117,6 +118,8 @@ export function createServer(deps: Partial<Deps> = {}): McpServer {
     processCwd: deps.processCwd ?? process.cwd(),
     progressMs: deps.progressMs,
     stopGraceMs: deps.stopGraceMs,
+    env: deps.env,
+    argv1: process.argv[1],
   };
   const log = deps.log ?? ((line: string) => void process.stderr.write(`${line}\n`));
   const decide = (id: ShapeId, source: ShapeSource) => {
@@ -179,7 +182,7 @@ function isMain(): boolean {
 }
 
 if (isMain()) {
-  main().catch((err) => {
+  (process.argv[2] === "auth" ? runAuth(process.argv.slice(3), process.env).then((code) => process.exit(code)) : main()).catch((err) => {
     console.error(err);
     process.exit(1);
   });

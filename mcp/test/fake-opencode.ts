@@ -23,6 +23,15 @@ export interface FakeOptions {
   /** Called after POST /api/session/{id}/prompt has answered. */
   onPrompt?: (fake: Fake, sessionID: string, text: string) => void;
   extraRoutes?: (req: Req, res: http.ServerResponse) => boolean;
+  /** Bodies of the config-related GET routes (shaped as opencode 2.4.5 answers them); each is served as given. */
+  info?: unknown;
+  configDirs?: unknown;
+  providers?: unknown[];
+  /** The first N GETs of /api/provider answer an empty list (the real list keeps filling after the models appear). */
+  providerLazyCalls?: number;
+  integrations?: unknown[];
+  /** Served at /api/credential, which no subharness code may ever request. */
+  credentials?: unknown;
   /** JSON file that keeps sessions and messages across restarts (like opencode.db). */
   persistFile?: string;
 }
@@ -58,6 +67,7 @@ export function startFake(opts: FakeOptions = {}): Promise<Fake> {
   const dirs = new Map<string, string>(); // session id -> location directory
   const clients = new Set<{ res: http.ServerResponse; types: string[] }>();
   let n = Date.now(); // ids stay unique across restarts
+  let providerCalls = 0;
   const auth = opts.password === undefined ? undefined
     : "Basic " + Buffer.from(`opencode:${opts.password}`).toString("base64");
 
@@ -98,7 +108,14 @@ export function startFake(opts: FakeOptions = {}): Promise<Fake> {
       };
       const m = (re: RegExp) => re.exec(u.pathname);
       let g: RegExpExecArray | null;
-      if (req.method === "GET" && u.pathname === "/api/info") return send(res, 200, { data: { version: "2.4.4", pid: process.pid } });
+      if (req.method === "GET" && u.pathname === "/api/info") return send(res, 200, opts.info ?? { data: { version: "2.4.4", pid: process.pid } });
+      if (req.method === "GET" && u.pathname === "/api/config") return send(res, 200, opts.configDirs ?? []);
+      if (req.method === "GET" && u.pathname === "/api/provider") {
+        providerCalls++;
+        return send(res, 200, { location: { directory: loc }, data: providerCalls <= (opts.providerLazyCalls ?? 0) ? [] : opts.providers ?? [] });
+      }
+      if (req.method === "GET" && u.pathname === "/api/integration") return send(res, 200, { location: { directory: loc }, data: opts.integrations ?? [] });
+      if (req.method === "GET" && u.pathname === "/api/credential") return send(res, 200, { data: opts.credentials ?? [] });
       if (req.method === "GET" && u.pathname === "/api/model") {
         return send(res, 200, { location: { directory: loc }, data: lazy("model") ? [] : (opts.models ?? DEFAULT_MODELS) });
       }

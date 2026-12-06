@@ -88,6 +88,20 @@ export function registerCompanions(
   if (want.has("models")) registerModels(server, ops, "the spawn tool", names.models);
 }
 
+/** The read-only `config` tool, the same in every shape. */
+export function registerConfig(server: McpServer, ops: Ops): void {
+  server.registerTool("config", {
+    description: "Read-only: report the opencode configuration this server sees, so a provider that is missing or not working can be fixed. "
+      + "Shows the settings in effect, the config file to edit and where keys live, which providers are in play and whether each has a key, "
+      + "and how to add a provider or a key (without ever showing a key). `provider` lists known providers matching those words; "
+      + "`all` lists every known provider (about 4,000 tokens).",
+    inputSchema: {
+      provider: z.string().optional().describe("Only known providers whose id or name contains every word of this"),
+      all: z.boolean().optional().describe("List every known provider (large)"),
+    },
+  }, tool(async (a: { provider?: string; all?: boolean }) => (await ops.config(a)).text));
+}
+
 /** The models tool; `spawn` names what its ids are for (the model argument of that tool). */
 export function registerModels(server: McpServer, ops: Ops, spawn: string, name = "models"): void {
   server.registerTool(name, {

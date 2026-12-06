@@ -56,6 +56,7 @@ at release, the GitHub environment `npm`, trusted publishing) are in the templat
   the root `README.md` with its relative links pinned to the release tag). Don't commit them.
 - `mcp/package.json` carries the npm metadata (keywords, author, bugs, `publishConfig`, `mcpName`).
   `checkScript` is `bundle:check`: the publish refuses a stale `mcp/dist/server.js`.
+- `server.json`'s `description` is capped at 100 characters by the MCP Registry schema.
 
 ## README and REFERENCE.md (the user, 2026-12-05)
 

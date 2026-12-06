@@ -50,9 +50,9 @@ test("every shape lists short names, opencode in each description and small sche
   }
 });
 
-test("the generic shape lists today's six tools", async () => {
+test("the generic shape lists today's six tools and config", async () => {
   const tools = await listShape("generic");
-  assert.deepEqual(tools.map((t) => t.name), ["agent", "send_message", "wait", "stop", "list", "models"]);
+  assert.deepEqual(tools.map((t) => t.name), ["agent", "send_message", "wait", "stop", "list", "models", "config"]);
 });
 
 async function callShape(shape: ShapeId, name: string, args: Record<string, unknown>, env: Record<string, string> = {}, delayMs = 0, gitProject = false) {
@@ -98,8 +98,8 @@ test("mapAgentType maps reader-like names, the editor and passes unknown names t
 });
 
 test("gemini and cline list their spawn tool and the four companions", async () => {
-  assert.deepEqual((await listShape("gemini")).map((t) => t.name), ["invoke_agent", "wait", "stop", "list", "models"]);
-  assert.deepEqual((await listShape("cline")).map((t) => t.name), ["spawn_agent", "wait", "stop", "list", "models"]);
+  assert.deepEqual((await listShape("gemini")).map((t) => t.name), ["invoke_agent", "wait", "stop", "list", "models", "config"]);
+  assert.deepEqual((await listShape("cline")).map((t) => t.name), ["spawn_agent", "wait", "stop", "list", "models", "config"]);
 });
 
 test("gemini invoke_agent runs the reader and words the result", async () => {
@@ -193,7 +193,7 @@ async function codexSession(env: Record<string, string> = {}, seed?: (stateDir: 
 }
 
 test("codex lists its five tools and models", async () => {
-  assert.deepEqual((await listShape("codex")).map((t) => t.name), ["spawn_agent", "send_input", "wait_agent", "close_agent", "list_agents", "models"]);
+  assert.deepEqual((await listShape("codex")).map((t) => t.name), ["spawn_agent", "send_input", "wait_agent", "close_agent", "list_agents", "models", "config"]);
 });
 
 test("codex spawn_agent returns JSON with the task id and runs in the background", async () => {
@@ -312,7 +312,7 @@ const copilotSession = (env: Record<string, string> = {}, seed?: (stateDir: stri
   codexSession(env, seed, gitProject, "copilot");
 
 test("copilot lists task, read_agent, write_agent, list_agents, stop_agent and models", async () => {
-  assert.deepEqual((await listShape("copilot")).map((t) => t.name), ["task", "read_agent", "write_agent", "list_agents", "stop_agent", "models"]);
+  assert.deepEqual((await listShape("copilot")).map((t) => t.name), ["task", "read_agent", "write_agent", "list_agents", "stop_agent", "models", "config"]);
 });
 
 test("copilot task in the background returns the agent_id at once; read_agent wait false shows running", async () => {
@@ -503,9 +503,9 @@ test("copilot stop_agent labels the real status line, not one quoted in the resu
 const bgId = (text: string, re: RegExp) => re.exec(text)![1];
 
 test("cursor, augment and devin list their tools", async () => {
-  assert.deepEqual((await listShape("cursor")).map((t) => t.name), ["Task", "wait", "stop", "list", "models"]);
-  assert.deepEqual((await listShape("augment")).map((t) => t.name), ["agent", "get-subagent-result", "steer-subagent", "stop", "list", "models"]);
-  assert.deepEqual((await listShape("devin")).map((t) => t.name), ["run_subagent", "read_subagent", "stop", "list", "models"]);
+  assert.deepEqual((await listShape("cursor")).map((t) => t.name), ["Task", "wait", "stop", "list", "models", "config"]);
+  assert.deepEqual((await listShape("augment")).map((t) => t.name), ["agent", "get-subagent-result", "steer-subagent", "stop", "list", "models", "config"]);
+  assert.deepEqual((await listShape("devin")).map((t) => t.name), ["run_subagent", "read_subagent", "stop", "list", "models", "config"]);
 });
 
 test("cursor Task in the background, then wait returns the report; resume continues the same task", async () => {
@@ -698,7 +698,7 @@ test("resume of an unknown id with the editor type is refused", async () => {
 const cid = (text: string, name: string) => new RegExp(`${name}: conversation id ([A-Za-z0-9_-]+)`).exec(text)![1];
 
 test("antigravity lists its five tools", async () => {
-  assert.deepEqual((await listShape("antigravity")).map((t) => t.name), ["invoke_subagent", "send_message", "manage_subagents", "wait", "models"]);
+  assert.deepEqual((await listShape("antigravity")).map((t) => t.name), ["invoke_subagent", "send_message", "manage_subagents", "wait", "models", "config"]);
 });
 
 test("antigravity invoke_subagent starts a reader and an editor in worktree, one line per entry", async () => {
@@ -1099,7 +1099,7 @@ test("resume with isolation is refused", async () => {
 // Grok Build
 test("grok lists its three native tools and models, with the native parameter names", async () => {
   const tools = await listShape("grok");
-  assert.deepEqual(tools.map((t) => t.name), ["spawn_subagent", "get_command_or_subagent_output", "kill_command_or_subagent", "models"]);
+  assert.deepEqual(tools.map((t) => t.name), ["spawn_subagent", "get_command_or_subagent_output", "kill_command_or_subagent", "models", "config"]);
   const props = (n: string) => Object.keys((tools.find((t) => t.name === n)!.inputSchema as { properties: object }).properties);
   assert.deepEqual(props("spawn_subagent"), ["prompt", "description", "background", "isolation", "resume_from", "cwd", "model"]);
   assert.deepEqual(props("get_command_or_subagent_output"), ["task_ids", "timeout_ms"]);

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { opencodeEnv } from "../src/env.ts";
+import { filteredKeyNames, opencodeEnv } from "../src/env.ts";
 
 const none = { passEnv: [] as string[] };
 
@@ -56,4 +56,17 @@ test("opencodeEnv matches Windows names in any case", () => {
   const out = opencodeEnv(parent, none);
   const { OneDrive, SESSIONNAME, ...kept } = parent;
   assert.deepEqual(out, kept);
+});
+
+test("filteredKeyNames reports only unpassed names a provider expects", () => {
+  const parent = {
+    CORP_KEY: "SENTINEL-4", OPENROUTER_API_KEY: "SENTINEL-5", GITHUB_TOKEN: "SENTINEL-6", CLAUDE_CODE_TOKEN: "SENTINEL-7",
+    SUBHARNESS_X_API_KEY: "SENTINEL-8", Corp_Lower_Key: "SENTINEL-9",
+  };
+  const expected = ["CORP_KEY", "OPENROUTER_API_KEY", "CLAUDE_CODE_TOKEN", "SUBHARNESS_X_API_KEY", "CORP_LOWER_KEY"];
+  // OPENROUTER_API_KEY is passed already (suffix rule); CLAUDE* and SUBHARNESS_* are never advised; GITHUB_TOKEN no provider expects
+  const out = filteredKeyNames(parent, none, expected);
+  assert.deepEqual(out, ["CORP_KEY", "Corp_Lower_Key"]);
+  assert.ok(!JSON.stringify(out).includes("SENTINEL"));
+  assert.deepEqual(filteredKeyNames(parent, { passEnv: ["CORP_KEY", "corp_lower_key"] }, expected), []);
 });
