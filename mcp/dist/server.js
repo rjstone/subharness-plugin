@@ -37193,10 +37193,6 @@ function mergeConfigContent(existing, agents, settings = {}) {
 function privateServerDirs(root) {
   return { XDG_DATA_HOME: join3(root, "data"), XDG_STATE_HOME: join3(root, "state"), XDG_CACHE_HOME: join3(root, "cache") };
 }
-function envRef(v) {
-  const m = typeof v === "string" ? /^\{env:([A-Za-z_][A-Za-z0-9_]*)\}$/.exec(v) : null;
-  return m ? { apiKeyEnv: m[1] } : {};
-}
 var OpencodeBackend = class {
   serverStateDir;
   /** Locations whose provider lists have settled (see configFacts); `settleMs` is the gap between reads. */
@@ -37617,8 +37613,7 @@ var OpencodeBackend = class {
       name: String(p.name ?? p.id),
       integrationId: String(p.integrationID || p.id),
       activation: String(p.activation ?? ""),
-      apiKeySet: typeof p.settings?.apiKey === "string" && p.settings.apiKey.length > 0,
-      ...envRef(p.settings?.apiKey)
+      apiKeySet: typeof p.settings?.apiKey === "string" && p.settings.apiKey.length > 0
     }));
     const integrations = (Array.isArray(integ?.data) ? integ.data : []).map((i) => {
       const methods = Array.isArray(i.methods) ? i.methods : [];
@@ -38562,17 +38557,11 @@ import { join as join7 } from "node:path";
 
 // src/configreport.ts
 import { join as join6 } from "node:path";
-function providerStatus(p, i, envPassed) {
+function providerStatus(p, i) {
   const conn = i?.connections ?? [];
   const env = conn.find((c) => c.type === "env");
   if (env) return `connected via env ${env.name}`;
   if (conn.some((c) => c.type === "credential")) return "connected via saved credential";
-  if (p.apiKeyEnv) {
-    const passed = envPassed?.(p.apiKeyEnv);
-    if (passed === true) return `key from env ${p.apiKeyEnv} (named in the config file)`;
-    if (passed === false) return `not connected: the config file reads env ${p.apiKeyEnv}, which is not set or not passed on`;
-    return `key set in the config file (reads env ${p.apiKeyEnv}; not checked)`;
-  }
   if (p.apiKeySet) return "key set in the config file";
   const names = i?.envNames ?? [];
   if (names.length) return `not connected: expects ${names.join(" or ")}`;
@@ -38720,8 +38709,6 @@ async function configReport(deps, a) {
   if (priv) {
     for (const n of ["OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR"]) if (env[n]) layers.push(`${n} is set in the environment; opencode reads it as another layer`);
   }
-  const passed = priv ? opencodeEnv(env, cfg) : void 0;
-  const envPassed = (name) => passed ? name in passed : void 0;
   const byId = new Map((facts?.integrations ?? []).map((i) => [i.id, i]));
   const perProvider = /* @__PURE__ */ new Map();
   for (const m of models) perProvider.set(m.provider, (perProvider.get(m.provider) ?? 0) + 1);
@@ -38729,11 +38716,11 @@ async function configReport(deps, a) {
     id: p.id,
     name: p.name,
     models: perProvider.get(p.id) ?? 0,
-    status: providerStatus(p, byId.get(p.integrationId), envPassed)
+    status: providerStatus(p, byId.get(p.integrationId))
   }));
   const inPlay = new Set((facts?.providers ?? []).map((p) => p.integrationId));
   const others = (facts?.integrations ?? []).filter((i) => !inPlay.has(i.id)).length;
-  const filtered = priv && facts ? filteredKeyNames(env, cfg, [...facts.integrations.flatMap((i) => i.envNames), ...facts.providers.flatMap((p) => p.apiKeyEnv ? [p.apiKeyEnv] : [])]) : [];
+  const filtered = priv && facts ? filteredKeyNames(env, cfg, facts.integrations.flatMap((i) => i.envNames)) : [];
   let catalogue;
   if (facts && (a.provider?.trim() || a.all)) {
     const words = (a.provider ?? "").toLowerCase().split(/\s+/).filter(Boolean);

@@ -230,8 +230,9 @@ opencode's own models need no key.
 4. **Providers in play**, each with its model count and one status: `connected via env NAME`,
    `connected via saved credential`, `key set in the config file`, `not connected: expects NAME`, or
    `no key to check (may still work)` (a provider that needs no key, or whose key a proxy adds). A
-   key written as `"apiKey": "{env:NAME}"` is reported by that variable's name and whether it
-   reaches opencode.
+   `"apiKey": "{env:NAME}"` is resolved by opencode while it loads the config: if `NAME` is not
+   passed to the private server it becomes empty and the provider shows `no key to check`. Prefer
+   `env: ["NAME"]` on a custom provider, which `config` can report.
 5. **How to add a provider or a key**: a snippet for a custom provider and the exact terminal
    command for `auth` (with `SUBHARNESS_STATE_DIR` set when your install keeps its data outside
    the default folder, as a plugin install does). For `shared` and URL servers it says to use

@@ -4,17 +4,11 @@ import { join } from "node:path";
 import type { IntegrationInfo, ProviderInfo } from "./backend.ts";
 
 /** One status per provider; precedence: a connection, then a key in the config, then expected variables, then none. */
-export function providerStatus(p: ProviderInfo, i: IntegrationInfo | undefined, envPassed?: (name: string) => boolean | undefined): string {
+export function providerStatus(p: ProviderInfo, i: IntegrationInfo | undefined): string {
   const conn = i?.connections ?? [];
   const env = conn.find((c) => c.type === "env");
   if (env) return `connected via env ${env.name}`;
   if (conn.some((c) => c.type === "credential")) return "connected via saved credential";
-  if (p.apiKeyEnv) {
-    const passed = envPassed?.(p.apiKeyEnv);
-    if (passed === true) return `key from env ${p.apiKeyEnv} (named in the config file)`;
-    if (passed === false) return `not connected: the config file reads env ${p.apiKeyEnv}, which is not set or not passed on`;
-    return `key set in the config file (reads env ${p.apiKeyEnv}; not checked)`;
-  }
   if (p.apiKeySet) return "key set in the config file";
   const names = i?.envNames ?? [];
   if (names.length) return `not connected: expects ${names.join(" or ")}`;

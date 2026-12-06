@@ -14,11 +14,6 @@ test("providerStatus: the five statuses and their precedence", () => {
   assert.equal(providerStatus(prov(), integ({ envNames: ["MYPROV_API_KEY"] })), "not connected: expects MYPROV_API_KEY");
   assert.equal(providerStatus(prov(), integ()), "no key to check (may still work)");
   assert.equal(providerStatus(prov(), undefined), "no key to check (may still work)");
-  // a key written as {env:NAME} says which variable it reads, and whether that variable reaches opencode when known
-  const ref = prov({ apiKeySet: true, apiKeyEnv: "MY_KEY" });
-  assert.match(providerStatus(ref, integ(), () => true), /^key from env MY_KEY/);
-  assert.match(providerStatus(ref, integ(), () => false), /^not connected: the config file reads env MY_KEY, which is not set or not passed on/);
-  assert.match(providerStatus(ref, integ()), /reads env MY_KEY; not checked/);
   // a connection beats a key in the config
   assert.equal(providerStatus(prov({ apiKeySet: true }), integ({ connections: [{ type: "credential", method: "key" }] })), "connected via saved credential");
 });

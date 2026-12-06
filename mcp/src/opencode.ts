@@ -122,12 +122,6 @@ export function privateServerDirs(root: string): { XDG_DATA_HOME: string; XDG_ST
   return { XDG_DATA_HOME: join(root, "data"), XDG_STATE_HOME: join(root, "state"), XDG_CACHE_HOME: join(root, "cache") };
 }
 
-/** `{env:NAME}` (exactly) gives `{ apiKeyEnv: "NAME" }`: the variable's name, never a value. */
-function envRef(v: unknown): { apiKeyEnv?: string } {
-  const m = typeof v === "string" ? /^\{env:([A-Za-z_][A-Za-z0-9_]*)\}$/.exec(v) : null;
-  return m ? { apiKeyEnv: m[1] } : {};
-}
-
 export class OpencodeBackend implements Backend {
   readonly serverStateDir?: string;
   /** Locations whose provider lists have settled (see configFacts); `settleMs` is the gap between reads. */
@@ -550,7 +544,6 @@ export class OpencodeBackend implements Backend {
       integrationId: String(p.integrationID || p.id),
       activation: String(p.activation ?? ""),
       apiKeySet: typeof p.settings?.apiKey === "string" && p.settings.apiKey.length > 0,
-      ...envRef(p.settings?.apiKey),
     }));
     const integrations: IntegrationInfo[] = (Array.isArray(integ?.data) ? integ.data : []).map((i: any) => {
       const methods: any[] = Array.isArray(i.methods) ? i.methods : [];

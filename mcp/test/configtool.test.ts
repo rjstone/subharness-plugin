@@ -136,15 +136,3 @@ test("config: a raw @ in the server password is fully redacted; OPENCODE_CONFIG 
     assert.ok(!/OPENCODE_CONFIG is set/.test((await t.call("config")).text));
   } finally { await t.close(); }
 });
-
-test("config: a key written as {env:NAME} in the config is reported by that name", async () => {
-  const backend = new FakeBackend();
-  backend.facts = { ...backend.facts, providers: [{ id: "x", name: "X", integrationId: "x", activation: "enabled", apiKeySet: true, apiKeyEnv: "CORP_REF_KEY" }], integrations: [] };
-  const t = await setup({ CORP_REF_KEY: "SENTINEL-10" }, backend);
-  try {
-    const { text } = await t.call("config");
-    assert.match(text, /- x \(X\): 0 models; not connected: the config file reads env CORP_REF_KEY, which is not set or not passed on/);
-    assert.match(text, /CORP_REF_KEY\. /); // named in the Environment advice (it is filtered and a provider reads it)
-    assert.ok(!text.includes("SENTINEL-10"));
-  } finally { await t.close(); }
-});

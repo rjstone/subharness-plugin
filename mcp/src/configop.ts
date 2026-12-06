@@ -83,19 +83,16 @@ export async function configReport(deps: ToolDeps, a: ConfigArgs): Promise<strin
   // Names only (their values are paths); and only here, since a remote server never sees this environment.
   if (priv) for (const n of ["OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR"]) if (env[n]) layers.push(`${n} is set in the environment; opencode reads it as another layer`);
 
-  // Whether a variable reaches the private server (only knowable in private mode).
-  const passed = priv ? opencodeEnv(env, cfg) : undefined;
-  const envPassed = (name: string): boolean | undefined => (passed ? name in passed : undefined);
   const byId = new Map((facts?.integrations ?? []).map((i) => [i.id, i]));
   const perProvider = new Map<string, number>();
   for (const m of models) perProvider.set(m.provider, (perProvider.get(m.provider) ?? 0) + 1);
   const providers: ProviderRow[] = (facts?.providers ?? []).map((p) => ({
-    id: p.id, name: p.name, models: perProvider.get(p.id) ?? 0, status: providerStatus(p, byId.get(p.integrationId), envPassed),
+    id: p.id, name: p.name, models: perProvider.get(p.id) ?? 0, status: providerStatus(p, byId.get(p.integrationId)),
   }));
   const inPlay = new Set((facts?.providers ?? []).map((p) => p.integrationId));
   const others = (facts?.integrations ?? []).filter((i) => !inPlay.has(i.id)).length;
 
-  const filtered = priv && facts ? filteredKeyNames(env, cfg, [...facts.integrations.flatMap((i) => i.envNames), ...facts.providers.flatMap((p) => (p.apiKeyEnv ? [p.apiKeyEnv] : []))]) : [];
+  const filtered = priv && facts ? filteredKeyNames(env, cfg, facts.integrations.flatMap((i) => i.envNames)) : [];
 
   let catalogue: { heading: string; lines: string[] } | undefined;
   if (facts && (a.provider?.trim() || a.all)) {
