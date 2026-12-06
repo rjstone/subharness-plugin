@@ -32,5 +32,6 @@ jobs:
       bump: ${{ inputs.bump }}
       version: ${{ inputs.version }}
       client-id: ${{ vars.MARKETPLACE_APP_CLIENT_ID }}
+      npm-publish: true
     secrets:
       private-key: ${{ secrets.MARKETPLACE_APP_PRIVATE_KEY }}

@@ -33,6 +33,13 @@
     "kimi": false,
     "muse": false
   },
+  "npm": [
+    {
+      "dir": "mcp",
+      "registry": "io.github.rjstone/subharness",
+      "checkScript": "bundle:check"
+    }
+  ],
   "ci": {
     "repo": "rjstone/plugin-marketplace",
     "ref": "main",

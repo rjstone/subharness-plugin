@@ -4,6 +4,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { parseFrontmatter } from './frontmatter.ts';
+import { npmCallers } from './npm.ts';
 import { nameProblem, repoNameOf, validateConfig } from './types.ts';
 import type { CiConfig, Config, Harness, McpServer, McpSource } from './types.ts';
 
@@ -371,7 +372,7 @@ jobs:
       bump: @@EXPR@@{{ inputs.bump }}
       version: @@EXPR@@{{ inputs.version }}
       client-id: @@EXPR@@{{ vars.MARKETPLACE_APP_CLIENT_ID }}
-    secrets:
+@@NPM@@    secrets:
       private-key: @@EXPR@@{{ secrets.MARKETPLACE_APP_PRIVATE_KEY }}
 `;
 
@@ -407,10 +408,11 @@ const CALLER_PATHS = {
   notify: '.github/workflows/notify-marketplace.yml',
 } as const;
 
-function ciCallers(ci: CiConfig): Map<string, string> {
+function ciCallers(ci: CiConfig, npm: boolean): Map<string, string> {
   const uses = (n: string) => `${ci.repo}/.github/workflows/plugin-${n}.yml@${ci.ref}`;
   const fill = (t: string, n: string, template = '') => t.replaceAll('@@TICK@@', '`').replaceAll('@@EXPR@@', '$')
-    .replace('@@USES@@', () => uses(n)).replace('@@TEMPLATE@@', () => template);
+    .replace('@@USES@@', () => uses(n)).replace('@@TEMPLATE@@', () => template)
+    .replace('@@NPM@@', () => (npm ? '      npm-publish: true\n' : ''));
   const out = new Map<string, string>();
   const withLines = [
     ci.fetchDepth !== undefined ? `      fetch-depth: ${ci.fetchDepth}   # history for checks that compare against the base\n` : '',
@@ -579,7 +581,8 @@ export function plan(root: string, configPath = join(root, 'plugin.config.json')
   // cliff.toml: always written; the commit link comes from `repository`.
   files.set('cliff.toml', cliffToml(c.repository, c.changelog?.commitPreprocessors));
 
-  for (const [p, t] of ciCallers(c.ci)) files.set(p, t);
+  for (const [p, t] of ciCallers(c.ci, c.npm !== undefined)) files.set(p, t);
+  for (const [p, t] of npmCallers(root, c, errors)) files.set(p, t);
 
   return { files, errors, warnings };
 }

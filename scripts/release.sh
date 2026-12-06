@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Turns the working tree into release X.Y.Z: sets the version in plugin.config.json, rebuilds the
-# generated files, runs the plugin's own scripts/release-extra.sh X.Y.Z if it has one, and
+# generated files, syncs the npm package versions (if any), runs the plugin's own scripts/release-extra.sh X.Y.Z if it has one, and
 # regenerates CHANGELOG.md. It commits nothing.
 # By hand: run it, commit everything as "chore(release): vX.Y.Z" and push main; the release
 # workflow tags and publishes. A manual run of that workflow runs this script itself.
@@ -24,6 +24,8 @@ node -e '
   fs.writeFileSync(file, text);
 ' plugin.config.json "$version"
 node scripts/build.ts
+# Versions of the npm packages and their MCP Registry files (does nothing without an npm block).
+node scripts/npm.ts sync "$version"
 # Plugin-specific steps (e.g. rebuilding a bundle that embeds the version). Not a template file:
 # each plugin writes its own, or has none.
 if [ -f scripts/release-extra.sh ]; then

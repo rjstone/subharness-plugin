@@ -33,6 +33,19 @@ export interface CiConfig {
   pluginTests?: boolean; // check.yml plugin-tests input (claude plugin test); omitted or false = off
 }
 
+// One npm package of the plugin (an MCP server package in a subfolder; "." is the reserved
+// root-package role and is rejected for now).
+export interface NpmPackage {
+  dir: string; // package folder, relative to the repo root
+  registry?: string; // MCP Registry name, io.github.<owner>/<name>
+  checkScript?: string; // npm script the verify job runs (npm run <name>)
+  serverJson?: string; // MCP Registry server file; default server.json
+}
+
+export function serverJsonOf(p: NpmPackage): string {
+  return p.serverJson ?? 'server.json';
+}
+
 export interface Config {
   name: string;
   displayName: string;
@@ -48,6 +61,7 @@ export interface Config {
   category: string;
   harnesses: Record<Harness, boolean>;
   ci: CiConfig;
+  npm?: NpmPackage[];
   // Per-harness extras, merged (deeply) into that harness's manifest only.
   agentPlugins?: Record<string, unknown>;
   codex?: Record<string, unknown>; // merged into plugin.json extensions["com.openai"]
@@ -192,6 +206,41 @@ export function validateConfig(raw: unknown): string[] {
     }
     if (c.ci.pluginTests !== undefined && typeof c.ci.pluginTests !== 'boolean') {
       errors.push('ci.pluginTests must be true or false');
+    }
+  }
+  if (c.npm !== undefined) {
+    if (!Array.isArray(c.npm) || c.npm.length === 0) errors.push('npm must be a non-empty array');
+    else {
+      const relOk = (v: unknown) => typeof v === 'string' && v !== '' && !v.startsWith('/') && !v.split('/').includes('..');
+      const seen = { dir: new Map<string, number>(), registry: new Map<string, number>(), file: new Map<string, number>() };
+      const repeat = (m: Map<string, number>, k: string, i: number, what: string) => {
+        const first = m.get(k);
+        if (first === undefined) m.set(k, i);
+        else errors.push(`npm[${i}]${what} repeats npm[${first}]`);
+      };
+      c.npm.forEach((e: unknown, i: number) => {
+        if (!isObject(e)) { errors.push(`npm[${i}] must be an object`); return; }
+        if (e.dir === '.') errors.push(`npm[${i}].dir "." (the root-package role) is not supported yet`);
+        else if (!relOk(e.dir)) errors.push(`npm[${i}].dir must be a relative folder without ".."`);
+        else repeat(seen.dir, e.dir as string, i, `.dir "${e.dir}"`);
+        if (e.registry !== undefined) {
+          if (typeof e.registry !== 'string' || !/^io\.github\.[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(e.registry)) {
+            errors.push(`npm[${i}].registry must look like io.github.<owner>/<name>`);
+          } else repeat(seen.registry, e.registry, i, `.registry "${e.registry}"`);
+        }
+        if (e.checkScript !== undefined && (typeof e.checkScript !== 'string' || e.checkScript.trim() === '')) {
+          errors.push(`npm[${i}].checkScript must be a non-empty string`);
+        }
+        if (e.serverJson !== undefined) {
+          if (e.registry === undefined) errors.push(`npm[${i}].serverJson needs registry`);
+          else if (!relOk(e.serverJson) || !(e.serverJson as string).endsWith('.json')) {
+            errors.push(`npm[${i}].serverJson must be a relative .json path without ".."`);
+          }
+        }
+        if (e.registry !== undefined && (e.serverJson === undefined || (relOk(e.serverJson) && (e.serverJson as string).endsWith('.json')))) {
+          repeat(seen.file, serverJsonOf(e as unknown as NpmPackage), i, ` server file "${serverJsonOf(e as unknown as NpmPackage)}"`);
+        }
+      });
     }
   }
   if (!isObject(c.harnesses)) {

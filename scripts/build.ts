@@ -4,6 +4,8 @@
 
 import { resolve } from 'node:path';
 import { diff, plan, write } from './generate.ts';
+import { npmProblems } from './npm.ts';
+import { readFileSync } from 'node:fs';
 
 const args = process.argv.slice(2);
 let check = false;
@@ -25,6 +27,12 @@ if (p.errors.length) {
 }
 
 if (check) {
+  // Version checks run only here: release.sh builds in write mode before it syncs the versions.
+  const problems = npmProblems(root, JSON.parse(readFileSync(resolve(root, 'plugin.config.json'), 'utf8')));
+  if (problems.length) {
+    for (const e of problems) console.error(`error: ${e}`);
+    process.exit(1);
+  }
   const d = diff(root, p);
   const lines = [
     ...d.missing.map((x) => `missing:  ${x}`),
