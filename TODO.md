@@ -72,6 +72,11 @@ F4 (a guard stop took two graces) and F5 (a late interrupt ended a resumed turn 
   `SUBHARNESS_EDITOR_SHELL`, is not confined to the worktree).
 - [ ] Test on macOS and Windows (case-insensitive file systems, process groups, `nice`).
 - [ ] An opt-in way to use keys saved with `opencode auth` in the private server.
+- [ ] **Better configuration help** (the user, 2026-12-06): possibly an MCP tool that reports the
+  config file paths subharness and opencode read (and similar facts), so the agent can help the
+  user configure providers. At least add more "how to add a provider" to the README.
+- [ ] **Easier secret setup** (the user, 2026-12-06): examine whether configuring provider keys
+  can be made easier without weakening security.
 - [ ] **OS-level sandbox for editors** (bubblewrap on Linux) so `SUBHARNESS_EDITOR_SHELL` can be
   confined to the worktree; permission-rule denies alone needed many fix rounds.
 - [ ] Other sub-harnesses behind the `Backend` interface.
