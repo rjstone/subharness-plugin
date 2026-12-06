@@ -9,7 +9,7 @@ import { join } from "node:path";
 import type { ChildProcess } from "node:child_process";
 import type { Config } from "./config.ts";
 import { opencodeEnv } from "./env.ts";
-import type { Backend, BackendEvent, ModelInfo, PermissionRule } from "./backend.ts";
+import type { Backend, BackendEvent, Connection, ConfigFacts, IntegrationInfo, ModelInfo, PermissionRule, ProviderInfo } from "./backend.ts";
 import { exited, findExecutable, hasExited, killGroup, killGroupNow, spawnGroup } from "./process.ts";
 import type { SpawnFn } from "./process.ts";
 
@@ -117,6 +117,11 @@ export function mergeConfigContent(existing: string | undefined, agents: Record<
   return JSON.stringify({ ...base, ...settings, agents: { ...theirs, ...agents } });
 }
 
+/** The folders the private server keeps its data in (its own credential store among them), under `<stateDir>/opencode`. */
+export function privateServerDirs(root: string): { XDG_DATA_HOME: string; XDG_STATE_HOME: string; XDG_CACHE_HOME: string } {
+  return { XDG_DATA_HOME: join(root, "data"), XDG_STATE_HOME: join(root, "state"), XDG_CACHE_HOME: join(root, "cache") };
+}
+
 export class OpencodeBackend implements Backend {
   readonly serverStateDir?: string;
   private cfg: Config;
@@ -215,7 +220,7 @@ export class OpencodeBackend implements Backend {
     const hint = `set SUBHARNESS_OPENCODE_BIN to the path of the opencode binary (now "${bin}")`;
     if (!this.spawnImpl && !findExecutable(bin)) throw new BackendUnavailable(`opencode was not found: ${hint}`);
     const root = this.serverStateDir!;
-    const dirs = { XDG_DATA_HOME: join(root, "data"), XDG_STATE_HOME: join(root, "state"), XDG_CACHE_HOME: join(root, "cache") };
+    const dirs = privateServerDirs(root);
     for (const d of Object.values(dirs)) await mkdir(d, { recursive: true });
     const password = randomBytes(24).toString("hex");
     const port = await freePort();
@@ -481,6 +486,48 @@ export class OpencodeBackend implements Backend {
       free: (m.cost ?? []).length > 0 && (m.cost ?? []).every((c) => c.input === 0 && c.output === 0),
       variants: (m.variants ?? []).map((v) => v.id),
     }));
+  }
+
+  /**
+   * Providers in play, the catalogue and the config folders, mapped field by field. This is the only place the
+   * provider and integration responses are read: `/api/provider` entries carry `settings`, which can hold a real
+   * `apiKey` (only whether one is set is kept), and `/api/credential` is never requested.
+   */
+  async configFacts(cwd: string = process.cwd()): Promise<ConfigFacts> {
+    await this.ensureLocation(cwd);
+    const [info, config, prov, integ] = await Promise.all([
+      this.api<any>("GET", "/api/info").catch(() => undefined),
+      this.api<any>("GET", "/api/config").catch(() => undefined),
+      this.api<any>("GET", `/api/provider?${this.loc(cwd)}`),
+      this.api<any>("GET", `/api/integration?${this.loc(cwd)}`),
+    ]);
+    const version = info?.data?.version ?? info?.version;
+    const configDirs = Array.isArray(config)
+      ? config.filter((c: any) => typeof c?.path === "string").map((c: any) => String(c.path))
+      : [];
+    const providers: ProviderInfo[] = (Array.isArray(prov?.data) ? prov.data : []).map((p: any) => ({
+      id: String(p.id),
+      name: String(p.name ?? p.id),
+      integrationId: String(p.integrationID ?? p.id),
+      activation: String(p.activation ?? ""),
+      apiKeySet: typeof p.settings?.apiKey === "string" && p.settings.apiKey.length > 0,
+    }));
+    const integrations: IntegrationInfo[] = (Array.isArray(integ?.data) ? integ.data : []).map((i: any) => {
+      const methods: any[] = Array.isArray(i.methods) ? i.methods : [];
+      const connections: Connection[] = [];
+      for (const c of Array.isArray(i.connections) ? i.connections : []) {
+        if (c?.type === "env" && typeof c.name === "string") connections.push({ type: "env", name: c.name });
+        else if (c?.type === "credential") connections.push({ type: "credential", method: String(c.method ?? "key") });
+      }
+      return {
+        id: String(i.id),
+        name: String(i.name ?? i.id),
+        envNames: methods.filter((m) => m?.type === "env").flatMap((m) => (Array.isArray(m.names) ? m.names.map(String) : [])),
+        offersKey: methods.some((m) => m?.type === "key"),
+        connections,
+      };
+    });
+    return { ...(typeof version === "string" ? { version } : {}), providers, integrations, configDirs };
   }
 
   /** Agent ids usable for a session in `cwd` (hidden internal agents left out). */

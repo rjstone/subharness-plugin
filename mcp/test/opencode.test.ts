@@ -393,3 +393,53 @@ test("every event type mapEvent handles is in the subscription list (a missing o
   assert.ok(handled.includes("session.execution.started"), "mapEvent handles execution.started");
   for (const t of handled) assert.ok(EVENT_TYPES.includes(t), `${t} is subscribed`);
 });
+
+test("configFacts maps providers, integrations and config dirs", async () => {
+  const fake = await startFake({
+    password: "pw",
+    info: { version: "2.4.5", pid: 7 }, // 2.4.5 answers at the top level (the fake default wraps it in data)
+    configDirs: [{ type: "directory", path: "/home/u/.config/opencode" }, { type: "directory", path: "/w/.opencode" }],
+    providers: [{ id: "reflection", integrationID: "custom", name: "Reflection", activation: "enabled", package: "x", settings: { apiKey: "SENTINEL-1", baseURL: "https://api.example.test/v1" } }],
+    integrations: [{
+      id: "custom", name: "Custom", methods: [{ type: "key", label: "API key" }, { type: "env", names: ["CUSTOM_API_KEY", "CUSTOM_ALT"] }],
+      connections: [{ type: "credential", id: "cred_1", label: "SENTINEL-3", method: "key" }, { type: "env", name: "CUSTOM_API_KEY" }],
+    }],
+  });
+  const b = urlBackend(fake);
+  try {
+    const f = await b.configFacts();
+    assert.equal(f.version, "2.4.5");
+    assert.deepEqual(f.configDirs, ["/home/u/.config/opencode", "/w/.opencode"]);
+    assert.deepEqual(f.providers, [{ id: "reflection", name: "Reflection", integrationId: "custom", activation: "enabled", apiKeySet: true }]);
+    assert.deepEqual(f.integrations, [{
+      id: "custom", name: "Custom", envNames: ["CUSTOM_API_KEY", "CUSTOM_ALT"], offersKey: true,
+      connections: [{ type: "credential", method: "key" }, { type: "env", name: "CUSTOM_API_KEY" }],
+    }]);
+  } finally { await b.stop(); await fake.stop(); }
+});
+
+test("configFacts survives missing /api/info and a non-array /api/config", async () => {
+  const fake = await startFake({ password: "pw", info: { data: { version: "9.9.9" } }, configDirs: { oops: true } });
+  const b = urlBackend(fake);
+  try {
+    const f = await b.configFacts();
+    assert.equal(f.version, "9.9.9");
+    assert.deepEqual(f.configDirs, []);
+    assert.deepEqual(f.providers, []);
+  } finally { await b.stop(); await fake.stop(); }
+});
+
+test("configFacts never carries a secret and never asks for credentials", async () => {
+  const fake = await startFake({
+    password: "pw",
+    providers: [{ id: "p", name: "P", activation: "auto", settings: { apiKey: "SENTINEL-1", headers: { authorization: "SENTINEL-5" } }, headers: { "x-key": "SENTINEL-6" } }],
+    credentials: [{ id: "cred_1", value: { key: "SENTINEL-2" } }],
+    integrations: [{ id: "p", name: "P", methods: [{ type: "key" }], connections: [{ type: "credential", id: "cred_1", label: "SENTINEL-3", method: "key", value: { key: "SENTINEL-2" } }] }],
+  });
+  const b = urlBackend(fake);
+  try {
+    const out = JSON.stringify(await b.configFacts());
+    for (const s of ["SENTINEL-1", "SENTINEL-2", "SENTINEL-3", "SENTINEL-5", "SENTINEL-6"]) assert.ok(!out.includes(s), `${s} leaked`);
+    assert.ok(!fake.requests.some((r) => r.path.startsWith("/api/credential")));
+  } finally { await b.stop(); await fake.stop(); }
+});

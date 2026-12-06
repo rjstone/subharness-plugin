@@ -24,6 +24,18 @@ export interface ModelInfo {
   variants: string[];
 }
 
+/** How a provider is connected, with no secret in it: an environment variable's name, or "a saved credential". */
+export type Connection = { type: "env"; name: string } | { type: "credential"; method: string };
+
+/** A provider that is in play (enabled or automatic) for a location. `apiKeySet` only says a key is written in the config. */
+export interface ProviderInfo { id: string; name: string; integrationId: string; activation: string; apiKeySet: boolean }
+
+/** One entry of opencode's provider catalogue: where it looks for a key and what is connected now. */
+export interface IntegrationInfo { id: string; name: string; envNames: string[]; offersKey: boolean; connections: Connection[] }
+
+/** What opencode reports about configuration, reduced field by field so no secret can travel with it. */
+export interface ConfigFacts { version?: string; providers: ProviderInfo[]; integrations: IntegrationInfo[]; configDirs: string[] }
+
 export interface Backend {
   /** Idempotent. In private mode spawns the server; rejects with BackendUnavailable. */
   start(): Promise<void>;
@@ -43,6 +55,8 @@ export interface Backend {
   interrupt(id: string): Promise<void>;
   /** Models opencode lists for `cwd` (default: the server process's directory). */
   models(cwd?: string): Promise<ModelInfo[]>;
+  /** Providers, the catalogue and the config folders as opencode reports them for `cwd`; never any key or credential. */
+  configFacts(cwd?: string): Promise<ConfigFacts>;
   /** Agent ids usable in `cwd` (default: the server process's directory). */
   agents(cwd?: string): Promise<string[]>;
 }

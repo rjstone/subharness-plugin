@@ -1,5 +1,5 @@
 // A scripted Backend for the tool tests: each prompt finishes after `delayMs` with `steps` step events.
-import type { Backend, BackendEvent, ModelInfo, PermissionRule } from "../src/backend.ts";
+import type { Backend, BackendEvent, ConfigFacts, ModelInfo, PermissionRule } from "../src/backend.ts";
 
 export class FakeBackend implements Backend {
   startError?: Error;
@@ -26,6 +26,15 @@ export class FakeBackend implements Backend {
     { id: "anthropic/claude-opus-5-5", provider: "anthropic", name: "Claude Opus 5.5", free: false, variants: ["high"] },
     { id: "opencode/kimi-k3-free", provider: "opencode", name: "Kimi K3", free: true, variants: [] },
   ];
+  facts: ConfigFacts = {
+    version: "2.4.5",
+    providers: [{ id: "openrouter", name: "OpenRouter", integrationId: "openrouter", activation: "enabled", apiKeySet: false }],
+    integrations: [
+      { id: "openrouter", name: "OpenRouter", envNames: ["OPENROUTER_API_KEY"], offersKey: true, connections: [{ type: "env", name: "OPENROUTER_API_KEY" }] },
+      { id: "groq", name: "Groq", envNames: ["GROQ_API_KEY"], offersKey: true, connections: [] },
+    ],
+    configDirs: ["/home/u/.config/opencode"],
+  };
   /** When true, a prompt first gets a stale `idle` (an earlier turn's late interrupt) before its turn starts. */
   staleIdleOnPrompt = false;
   /** With staleIdleOnPrompt: only for the Nth prompt on (1 = every prompt, 2 = from the first nudge or resume). */
@@ -153,6 +162,11 @@ export class FakeBackend implements Backend {
   async models(): Promise<ModelInfo[]> {
     await this.start();
     return this.modelList;
+  }
+
+  async configFacts(): Promise<ConfigFacts> {
+    await this.start();
+    return this.facts;
   }
 
   async agents(): Promise<string[]> {
