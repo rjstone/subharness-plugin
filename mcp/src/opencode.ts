@@ -502,9 +502,12 @@ export class OpencodeBackend implements Backend {
       this.api<any>("GET", `/api/integration?${this.loc(cwd)}`),
     ]);
     const version = info?.data?.version ?? info?.version;
-    const configDirs = Array.isArray(config)
-      ? config.filter((c: any) => typeof c?.path === "string").map((c: any) => String(c.path))
-      : [];
+    // `/api/config` is a list of sources: folders, and parsed documents whose `info` is the whole config (it can hold
+    // a literal key), so only each entry's type and path are read.
+    const sources: any[] = Array.isArray(config) ? config : [];
+    const pathsOf = (type: string) => sources.filter((c) => c?.type === type && typeof c.path === "string").map((c) => String(c.path));
+    const configDirs = pathsOf("directory");
+    const configFiles = pathsOf("document");
     const providers: ProviderInfo[] = (Array.isArray(prov?.data) ? prov.data : []).map((p: any) => ({
       id: String(p.id),
       name: String(p.name ?? p.id),
@@ -527,7 +530,7 @@ export class OpencodeBackend implements Backend {
         connections,
       };
     });
-    return { ...(typeof version === "string" ? { version } : {}), providers, integrations, configDirs };
+    return { ...(typeof version === "string" ? { version } : {}), providers, integrations, configDirs, configFiles };
   }
 
   /** Agent ids usable for a session in `cwd` (hidden internal agents left out). */

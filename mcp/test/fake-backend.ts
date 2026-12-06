@@ -34,6 +34,7 @@ export class FakeBackend implements Backend {
       { id: "groq", name: "Groq", envNames: ["GROQ_API_KEY"], offersKey: true, connections: [] },
     ],
     configDirs: ["/home/u/.config/opencode"],
+    configFiles: [],
   };
   /** When true, a prompt first gets a stale `idle` (an earlier turn's late interrupt) before its turn starts. */
   staleIdleOnPrompt = false;

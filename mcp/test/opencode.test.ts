@@ -398,7 +398,10 @@ test("configFacts maps providers, integrations and config dirs", async () => {
   const fake = await startFake({
     password: "pw",
     info: { version: "2.4.5", pid: 7 }, // 2.4.5 answers at the top level (the fake default wraps it in data)
-    configDirs: [{ type: "directory", path: "/home/u/.config/opencode" }, { type: "directory", path: "/w/.opencode" }],
+    configDirs: [
+      { type: "document", path: "/home/u/.config/opencode/opencode.json", info: { providers: { x: { settings: { apiKey: "SENTINEL-7" } } } } },
+      { type: "directory", path: "/home/u/.config/opencode" }, { type: "directory", path: "/w/.opencode" },
+    ],
     providers: [{ id: "reflection", integrationID: "custom", name: "Reflection", activation: "enabled", package: "x", settings: { apiKey: "SENTINEL-1", baseURL: "https://api.example.test/v1" } }],
     integrations: [{
       id: "custom", name: "Custom", methods: [{ type: "key", label: "API key" }, { type: "env", names: ["CUSTOM_API_KEY", "CUSTOM_ALT"] }],
@@ -410,6 +413,8 @@ test("configFacts maps providers, integrations and config dirs", async () => {
     const f = await b.configFacts();
     assert.equal(f.version, "2.4.5");
     assert.deepEqual(f.configDirs, ["/home/u/.config/opencode", "/w/.opencode"]);
+    assert.deepEqual(f.configFiles, ["/home/u/.config/opencode/opencode.json"]);
+    assert.ok(!JSON.stringify(f).includes("SENTINEL-7"), "a config document's contents must not be carried");
     assert.deepEqual(f.providers, [{ id: "reflection", name: "Reflection", integrationId: "custom", activation: "enabled", apiKeySet: true }]);
     assert.deepEqual(f.integrations, [{
       id: "custom", name: "Custom", envNames: ["CUSTOM_API_KEY", "CUSTOM_ALT"], offersKey: true,
@@ -425,6 +430,7 @@ test("configFacts survives missing /api/info and a non-array /api/config", async
     const f = await b.configFacts();
     assert.equal(f.version, "9.9.9");
     assert.deepEqual(f.configDirs, []);
+    assert.deepEqual(f.configFiles, []);
     assert.deepEqual(f.providers, []);
   } finally { await b.stop(); await fake.stop(); }
 });

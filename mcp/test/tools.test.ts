@@ -44,7 +44,7 @@ test("tools are listed", async () => {
   const t = await setup();
   try {
     const { tools } = await t.client.listTools();
-    assert.deepEqual(tools.map((x) => x.name).sort(), ["agent", "list", "models", "send_message", "stop", "wait"]);
+    assert.deepEqual(tools.map((x) => x.name).sort(), ["agent", "config", "list", "models", "send_message", "stop", "wait"]);
   } finally {
     await t.close();
   }

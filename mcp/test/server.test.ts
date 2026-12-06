@@ -26,7 +26,7 @@ test("server starts and lists the subagent tools", async () => {
   await Promise.all([server.connect(a), client.connect(b)]);
   try {
     const { tools } = await client.listTools();
-    assert.deepEqual(tools.map((t) => t.name).sort(), ["agent", "list", "models", "send_message", "stop", "wait"]);
+    assert.deepEqual(tools.map((t) => t.name).sort(), ["agent", "config", "list", "models", "send_message", "stop", "wait"]);
     assert.equal(client.getServerVersion()?.name, "subharness");
   } finally {
     await client.close();
@@ -104,7 +104,7 @@ async function connectAs(server: ReturnType<typeof createServer>, name: string) 
   return client;
 }
 
-const GENERIC = ["agent", "list", "models", "send_message", "stop", "wait"];
+const GENERIC = ["agent", "config", "list", "models", "send_message", "stop", "wait"];
 
 test("shape: client named codex-mcp-client with no env or setting -> codex from clientInfo", async () => {
   const { server, lines, cleanup } = shapeServer({});
@@ -247,7 +247,7 @@ test("shape: tools/list before initialized from an unknown client gets the gener
   }
 });
 
-const CODEX = ["close_agent", "list_agents", "models", "send_input", "spawn_agent", "wait_agent"];
+const CODEX = ["close_agent", "config", "list_agents", "models", "send_input", "spawn_agent", "wait_agent"];
 
 test("shape: tools/list before initialized from a known client gets its shape, registered once", async () => {
   const { server, lines, cleanup } = shapeServer({});

@@ -11,6 +11,7 @@ import type { Backend } from "./backend.ts";
 import type { Config } from "./config.ts";
 import type { Limiter } from "./limiter.ts";
 import { isolationRules } from "./agents.ts";
+import { configReport } from "./configop.ts";
 import { resolveModel } from "./models.ts";
 import { BackendUnavailable } from "./opencode.ts";
 import { broadDirProblem, resolveProjectDir } from "./project.ts";
@@ -29,6 +30,10 @@ export interface ToolDeps {
   progressMs?: number;
   /** How long stop waits for a run to settle before giving up on it (default 10 s). */
   stopGraceMs?: number;
+  /** The environment the `config` report reads (default process.env). */
+  env?: NodeJS.ProcessEnv;
+  /** The server script's path, for the `auth` command `config` prints (default process.argv[1]). */
+  argv1?: string;
 }
 
 /** A run in this process. Once `detached` (stop gave up on it), it no longer writes the task's record. */
@@ -75,6 +80,8 @@ export interface Ops {
   /** False when the task is owned by another live window's server (its runs can't be touched from here). */
   ownedHere(rec: TaskRecord): boolean;
   models(a: { filter?: string }): Promise<OpResult>;
+  /** Read-only report of the configuration the server sees; see configop.ts. */
+  config(a: { provider?: string; all?: boolean }): Promise<OpResult>;
 }
 
 /** An error's message, with the opencode install hint when the backend is unavailable. */
@@ -584,6 +591,10 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
       });
       if (!models.length) return opResult(words.length ? `No model matches "${args.filter}".` : "opencode lists no models.", []);
       return opResult(models.map((m) => `- ${m.id} (${m.name})${m.free ? " free" : ""}${m.variants.length ? ` variants: ${m.variants.join(", ")}` : ""}`).join("\n"), []);
+    },
+
+    async config(args: { provider?: string; all?: boolean }): Promise<OpResult> {
+      return opResult(await configReport(deps, args), []);
     },
   };
 }

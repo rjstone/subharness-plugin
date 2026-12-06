@@ -34,7 +34,7 @@ export interface ProviderInfo { id: string; name: string; integrationId: string;
 export interface IntegrationInfo { id: string; name: string; envNames: string[]; offersKey: boolean; connections: Connection[] }
 
 /** What opencode reports about configuration, reduced field by field so no secret can travel with it. */
-export interface ConfigFacts { version?: string; providers: ProviderInfo[]; integrations: IntegrationInfo[]; configDirs: string[] }
+export interface ConfigFacts { version?: string; providers: ProviderInfo[]; integrations: IntegrationInfo[]; configDirs: string[]; configFiles: string[] }
 
 export interface Backend {
   /** Idempotent. In private mode spawns the server; rejects with BackendUnavailable. */

@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { createOps } from "./ops.ts";
 import type { ToolDeps } from "./ops.ts";
+import { registerConfig } from "./shapes/common.ts";
 import { SHAPES } from "./shapes/index.ts";
 import type { ShapeId } from "./shapes/index.ts";
 
@@ -19,7 +20,9 @@ export function registerTools(server: McpServer, deps: ToolDeps, shape: ShapeId 
     (register as (...a: unknown[]) => unknown).call(server, name, { ...config, inputSchema: z.object(config.inputSchema ?? {}).strict() }, cb)
   ) as unknown as typeof register;
   try {
-    s.register(server, createOps(server, deps), deps.cfg);
+    const ops = createOps(server, deps);
+    s.register(server, ops, deps.cfg);
+    registerConfig(server, ops);
   } finally {
     server.registerTool = register;
   }

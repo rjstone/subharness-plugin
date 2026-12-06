@@ -118,6 +118,8 @@ export function createServer(deps: Partial<Deps> = {}): McpServer {
     processCwd: deps.processCwd ?? process.cwd(),
     progressMs: deps.progressMs,
     stopGraceMs: deps.stopGraceMs,
+    env: deps.env,
+    argv1: process.argv[1],
   };
   const log = deps.log ?? ((line: string) => void process.stderr.write(`${line}\n`));
   const decide = (id: ShapeId, source: ShapeSource) => {
