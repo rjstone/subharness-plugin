@@ -77,6 +77,8 @@ F4 (a guard stop took two graces) and F5 (a late interrupt ended a resumed turn 
   user configure providers. At least add more "how to add a provider" to the README.
 - [ ] **Easier secret setup** (the user, 2026-12-06): examine whether configuring provider keys
   can be made easier without weakening security.
+- [ ] AGENTS.md (plugin part): note again that `server.json`'s `description` is capped at 100
+  characters by the MCP Registry schema (lost when the npm section was shortened, 2026-12-06).
 - [ ] **OS-level sandbox for editors** (bubblewrap on Linux) so `SUBHARNESS_EDITOR_SHELL` can be
   confined to the worktree; permission-rule denies alone needed many fix rounds.
 - [ ] Other sub-harnesses behind the `Backend` interface.
