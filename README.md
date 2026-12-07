@@ -7,7 +7,7 @@ as the claude.ai marketplace sync, shallow-clone the whole repo).
 | Path | What it is |
 |---|---|
 | `docs/research/` | harness and opencode research, spikes and their evidence |
-| `docs/acceptance/` | acceptance-test notes |
+| `docs/acceptance/` | acceptance-test notes; open test feedback: `docs/acceptance/TESTING-claude.md` |
 | `docs/superpowers/` | specs and plans written with the superpowers skills (`specs/`, `plans/`) |
 
 Paths are the same as they were on `main`, so links of the form `docs/...` still resolve here.
