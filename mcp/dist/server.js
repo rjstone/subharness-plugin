@@ -39342,6 +39342,20 @@ ${statusLine(rec)}`, [rec], true));
       counters: { steps: 0, edits: 0, compactions: 0, nudges: 0 }
     };
   };
+  const checkInPlaceSymlinks = async (dir) => {
+    if (!await isGitWorkTree(dir)) return;
+    let links;
+    try {
+      links = await projectOutwardSymlinks(dir);
+    } catch (e) {
+      links = [`(could not check: ${e instanceof Error ? e.message : String(e)})`];
+    }
+    if (links.length) {
+      throw new ToolError(
+        `editing refused: the project tracks symlinks that lead outside it, through which an editing agent could change files elsewhere: ${links.join(", ")}. Remove or retarget them, or run read-only.`
+      );
+    }
+  };
   const sandboxLine = (mode) => {
     if (cfg.server.kind !== "private" || mode !== "sandbox" && mode !== "allowlist") return void 0;
     const st = (deps.sandboxStatus ?? (() => hostSandboxStatus(cfg.server.kind)))();
@@ -39376,19 +39390,7 @@ ${statusLine(rec)}`, [rec], true));
       if (useWorktree && !await isGitWorkTree(dir)) {
         throw new ToolError(`worktree: true needs a git work tree, and ${dir} is not inside one; use worktree: false to edit in place, or pick a git repository as cwd`);
       }
-      if (editing && !useWorktree && await isGitWorkTree(dir)) {
-        let links;
-        try {
-          links = await projectOutwardSymlinks(dir);
-        } catch (e) {
-          links = [`(could not check: ${e instanceof Error ? e.message : String(e)})`];
-        }
-        if (links.length) {
-          throw new ToolError(
-            `editing refused: the project tracks symlinks that lead outside it, through which an editing agent could change files elsewhere: ${links.join(", ")}. Remove or retarget them, or run read-only.`
-          );
-        }
-      }
+      if (editing && !useWorktree) await checkInPlaceSymlinks(dir);
       await backend.start();
       await checkAgentAvailable(agent, dir);
       const mode = editing ? "edit" : "read";
@@ -39493,6 +39495,7 @@ ${statusLine(rec)}`, [rec], true));
         if (!rec.worktree) checkNotBroad(rec.cwd);
         const editing = rec.mode === "edit";
         const shell = editing ? resolveShell(rec.shell ?? "none", cfg.server.kind, cfg) : void 0;
+        if (editing && !rec.worktree) await checkInPlaceSymlinks(rec.cwd);
         await backend.start();
         await checkAgentAvailable(rec.agent, rec.cwd);
         if (shell) {

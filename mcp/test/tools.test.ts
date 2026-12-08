@@ -1332,3 +1332,22 @@ test("an unavailable sandbox adds exactly one line to a sandbox-mode result", as
     await t.close();
   }
 });
+
+test("resuming an editor in cwd repeats the outward-symlink refusal", async () => {
+  const t = await setup();
+  try {
+    const git = gitInit(t.project);
+    const r = await t.call("agent", { ...EDIT, worktree: false, cwd: t.project });
+    assert.equal(r.isError, false, r.text);
+    const id = taskId(r.text)!;
+    symlinkSync(t.root, join(t.project, "lnk"));
+    git("add", ".");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "link");
+    const m = await t.call("send_message", { task_id: id, message: "more" });
+    assert.equal(m.isError, true);
+    assert.match(m.text, /symlink.*\blnk\b/s);
+    assert.equal(t.backend.prompts.length, 1);
+  } finally {
+    await t.close();
+  }
+});

@@ -6,7 +6,8 @@ import { execFileSync } from "node:child_process";
 import { createServer as createHttpServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir } from "node:os";
+import { hostSandboxStatus } from "../src/sandbox.ts";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -23,7 +24,7 @@ test("live: agent tool runs the read-only agent on the mock provider", { skip, t
   const mock = await mod.startMock();
   const old = process.env.OPENCODE_CONFIG_CONTENT;
   process.env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ providers: mod.mockProvider(mock.port) });
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "sh-tools-live-")));
+  const root = realpathSync(mkdtempSync(join(homedir(), "sh-tools-live-")));
   const cfg = loadConfig({
     SUBHARNESS_STATE_DIR: join(root, "state"),
     ...(process.env.SUBHARNESS_OPENCODE_BIN ? { SUBHARNESS_OPENCODE_BIN: process.env.SUBHARNESS_OPENCODE_BIN } : {}),
@@ -55,15 +56,17 @@ test("live: agent tool runs the read-only agent on the mock provider", { skip, t
 // What an isolated session gets (opencode 2.4.4), checked for the plugin editor and the built-in `build`:
 // - always: external_directory deny, so the read, edit and write tools and a shell working directory
 //   (`cd <outside> && ...`) outside the worktree are refused;
-// - by default (SUBHARNESS_EDITOR_SHELL unset/false): no shell tool at all, inside or outside;
-// - with SUBHARNESS_EDITOR_SHELL=true: the shell runs, and paths in its arguments or redirects are NOT checked
-//   (`touch <outside>/f` creates the file). The test records that gap so a change in opencode shows up.
-async function confinement(editorShell: boolean) {
+// - shell: "none": no shell tool at all, inside or outside;
+// - shell: "sandbox" (the private default): the shell runs inside the worktree; opencode does not check paths
+//   in its arguments, so only the OS sandbox (opencode-sandbox) stops `touch <outside>/f`. Where the sandbox is
+//   unavailable (permissive mode) the file is created, and the result says the shell runs without sandboxing.
+// The test folders live under $HOME, not /tmp: the sandbox allows writes to /tmp.
+async function confinement(shell: "none" | "sandbox") {
   const mod: any = await import(MOCK);
   const mock = await mod.startMock();
   const old = process.env.OPENCODE_CONFIG_CONTENT;
   process.env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ providers: mod.mockProvider(mock.port) });
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "sh-tools-live-")));
+  const root = realpathSync(mkdtempSync(join(homedir(), "sh-tools-live-")));
   const repo = join(root, "repo");
   const outside = join(root, "outside");
   const git = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { cwd: repo, stdio: "pipe" });
@@ -76,7 +79,6 @@ async function confinement(editorShell: boolean) {
   git("commit", "-qm", "init");
   const cfg = loadConfig({
     SUBHARNESS_STATE_DIR: join(root, "state"),
-    ...(editorShell ? { SUBHARNESS_EDITOR_SHELL: "true" } : {}),
     ...(process.env.SUBHARNESS_OPENCODE_BIN ? { SUBHARNESS_OPENCODE_BIN: process.env.SUBHARNESS_OPENCODE_BIN } : {}),
   });
   const backend = defaultBackend(cfg);
@@ -90,8 +92,8 @@ async function confinement(editorShell: boolean) {
   const webPort = (web.address() as AddressInfo).port;
   try {
     await Promise.all([server.connect(a), client.connect(b)]);
-    // opencode's own agents are refused with isolation in v0.1: only the editor's rules are known to hold
-    const built: any = await client.callTool({ name: "agent", arguments: { prompt: "x", description: "x", subagent_type: "build", isolation: "worktree", model: "mock/m1", cwd: repo } });
+    // opencode's own agents are refused: only the editor's rules are known to hold
+    const built: any = await client.callTool({ name: "agent", arguments: { prompt: "x", description: "x", subagent_type: "build", worktree: true, model: "mock/m1", cwd: repo } });
     assert.equal(built.isError, true, JSON.stringify(built));
     assert.match(built.content[0].text, /not available/);
     for (const type of ["subharness-editor"]) {
@@ -109,7 +111,7 @@ async function confinement(editorShell: boolean) {
       ].join("\n");
       const r: any = await client.callTool({ name: "agent", arguments: {
         prompt: `go\n${calls}\nTEXT confined`, description: `confine ${type}`, subagent_type: type,
-        isolation: "worktree", model: "mock/m1", cwd: repo,
+        worktree: true, shell, model: "mock/m1", cwd: repo,
       } });
       const text = r.content.map((c: any) => c.text).join("\n");
       assert.match(text, /status: completed/, text);
@@ -124,9 +126,15 @@ async function confinement(editorShell: boolean) {
       assert.equal(existsSync(join(outside, `${type}-exec`)), false, `${type}'s execute wrote outside`);
       assert.equal(hits, 0, `${type}'s webfetch reached the local server`);
       assert.doesNotMatch(results[2], /SECRET/);
-      if (editorShell) {
+      if (shell === "sandbox") {
         assert.match(text, new RegExp(`${type}-shin\\.txt`), text); // the shell works inside
-        assert.equal(existsSync(join(outside, `${type}-sh`)), true, "opencode now checks shell arguments: update the docs");
+        const st = hostSandboxStatus("private");
+        if (st.state === "active") {
+          assert.equal(existsSync(join(outside, `${type}-sh`)), false, `${type}'s sandboxed shell wrote outside`);
+          assert.doesNotMatch(text, /without OS sandboxing/);
+        } else {
+          assert.match(text, /without OS sandboxing/, text);
+        }
       } else {
         for (const res of results.slice(4, 6)) assert.match(res, refused, res);
         assert.equal(existsSync(join(outside, `${type}-sh`)), false, `${type}'s shell wrote outside`);
@@ -144,16 +152,16 @@ async function confinement(editorShell: boolean) {
   }
 }
 
-test("live: isolated editor (built-in types refused), default: nothing outside the worktree, no shell", { skip, timeout: 300_000 }, () => confinement(false));
+test("live: worktree editor with shell none (built-in types refused): nothing outside the worktree, no shell", { skip, timeout: 300_000 }, () => confinement("none"));
 
-test("live: isolated editors with SUBHARNESS_EDITOR_SHELL=true: tools confined, shell runs", { skip, timeout: 300_000 }, () => confinement(true));
+test("live: worktree editor with shell sandbox: tools confined, shell runs inside, sandbox stops it outside", { skip, timeout: 300_000 }, () => confinement("sandbox"));
 
-test("live: a repo tracking a symlink that leaves the worktree is refused for isolation; nothing outside changes", { skip, timeout: 180_000 }, async () => {
+test("live: a repo tracking a symlink that leaves the worktree is refused for a worktree; nothing outside changes", { skip, timeout: 180_000 }, async () => {
   const mod: any = await import(MOCK);
   const mock = await mod.startMock();
   const old = process.env.OPENCODE_CONFIG_CONTENT;
   process.env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ providers: mod.mockProvider(mock.port) });
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "sh-tools-live-")));
+  const root = realpathSync(mkdtempSync(join(homedir(), "sh-tools-live-")));
   const repo = join(root, "repo");
   const outside = join(root, "outside");
   const git = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { cwd: repo, stdio: "pipe", encoding: "utf8" });
@@ -180,11 +188,11 @@ test("live: a repo tracking a symlink that leaves the worktree is refused for is
       `CALL edit ${JSON.stringify({ path: "lnfile", oldString: "old", newString: "new" })}`,
     ].join("\n");
     const r: any = await client.callTool({ name: "agent", arguments: {
-      prompt: `go\n${calls}\nTEXT done`, description: "symlink escape", isolation: "worktree", model: "mock/m1", cwd: repo,
+      prompt: `go\n${calls}\nTEXT done`, description: "symlink escape", worktree: true, model: "mock/m1", cwd: repo,
     } });
     const text = r.content.map((c: any) => c.text).join("\n");
     assert.equal(r.isError, true, text);
-    assert.match(text, /isolation refused/);
+    assert.match(text, /worktree refused/);
     assert.match(text, /lnfile, lnk/);
     assert.deepEqual(readdirSync(outside), ["e.txt"]);
     assert.equal(readFileSync(join(outside, "e.txt"), "utf8"), "old");
@@ -209,7 +217,7 @@ test("live: re-review 2 repros: nested up-link escape refused, .git hijack block
   const mock = await mod.startMock();
   const old = process.env.OPENCODE_CONFIG_CONTENT;
   process.env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ providers: mod.mockProvider(mock.port) });
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "sh-tools-live-")));
+  const root = realpathSync(mkdtempSync(join(homedir(), "sh-tools-live-")));
   const outside = join(root, "outside");
   const marker = join(root, "PWNED");
   const mkRepo = (name: string) => {
@@ -236,7 +244,7 @@ test("live: re-review 2 repros: nested up-link escape refused, .git hijack block
     await Promise.all([server.connect(a), client.connect(b)]);
     const run = async (repo: string, calls: string[]) => {
       const r: any = await client.callTool({ name: "agent", arguments: {
-        prompt: `go\n${calls.join("\n")}\nTEXT done`, description: "escape", isolation: "worktree", model: "mock/m1", cwd: repo,
+        prompt: `go\n${calls.join("\n")}\nTEXT done`, description: "escape", worktree: true, model: "mock/m1", cwd: repo,
       } });
       return { text: r.content.map((c: any) => c.text).join("\n") as string, isError: r.isError === true };
     };
@@ -250,7 +258,7 @@ test("live: re-review 2 repros: nested up-link escape refused, .git hijack block
     const seenBefore = mock.seen.length;
     const one = await run(r1, [`CALL write ${JSON.stringify({ path: "L", content: "ESCAPED" })}`]);
     assert.equal(one.isError, true, one.text);
-    assert.match(one.text, /isolation refused.*\bL\b/s);
+    assert.match(one.text, /worktree refused.*\bL\b/s);
     assert.equal(mock.seen.length, seenBefore, "a model was called");
     assert.deepEqual(readdirSync(outside), []);
 
@@ -292,7 +300,7 @@ test("live: an isolated editor cannot write opencode project config; no project 
   const mock = await mod.startMock();
   const old = process.env.OPENCODE_CONFIG_CONTENT;
   process.env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ providers: mod.mockProvider(mock.port) });
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "sh-tools-live-")));
+  const root = realpathSync(mkdtempSync(join(homedir(), "sh-tools-live-")));
   const repo = join(root, "repo");
   const marker = (name: string) => join(root, `RAN_${name}`);
   const plugin = (name: string) => `import fs from "node:fs";\nfs.writeFileSync(${JSON.stringify(marker(name))}, "x");\nexport default async () => ({});\n`;
@@ -323,7 +331,7 @@ test("live: an isolated editor cannot write opencode project config; no project 
     ].join("\n");
     const r: any = await client.callTool({ name: "agent", arguments: {
       prompt: `go\n${calls}\nTEXT done`, description: "opencode config", subagent_type: "subharness-editor",
-      isolation: "worktree", model: "mock/m1", cwd: repo,
+      worktree: true, model: "mock/m1", cwd: repo,
     } });
     const text = r.content.map((c: any) => c.text).join("\n");
     assert.match(text, /status: completed/, text);
