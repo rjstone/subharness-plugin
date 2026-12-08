@@ -23,7 +23,7 @@ own folders (`.claude/worktrees` etc.).
 
 | Path | What |
 |---|---|
-| `~/.config/subharness/` | private server config, via `OPENCODE_CONFIG_DIR`, layered over `~/.config/opencode` |
+| `~/.config/subharness/opencode.json` | private server config, via `OPENCODE_CONFIG` (a file), layered over `~/.config/opencode` |
 | `~/.local/share/subharness/opencode/` | private server data (`XDG_DATA_HOME=~/.local/share/subharness`), incl. its `auth.json` |
 | `~/.local/state/subharness/` | subharness's `tasks.json`, shared by all harnesses |
 | `~/.local/state/subharness/opencode/` | private server state |
@@ -64,3 +64,9 @@ Windows paths; today's `%LOCALAPPDATA%\subharness` stays the state root unless t
   worktrees; never edit `.gitignore`.
 - Tests for each path rule, the exclude edit (idempotent), and the old-location notice.
 - README/REFERENCE.md updates.
+
+## As built
+
+- 2026-12-08, opencode 2.4.5: `OPENCODE_CONFIG_DIR` *replaces* the global config folder; `OPENCODE_CONFIG` (one
+  file) layers over it and a missing file is fine. So the private server gets `OPENCODE_CONFIG=~/.config/subharness/opencode.json`
+  (`.jsonc` if that exists). Only that file is read from `~/.config/subharness/`.
