@@ -399,9 +399,9 @@ test("private config lists plugin: opencode-sandbox is added once and a user's o
 
 test("private env sets sandbox path: OPENCODE_SANDBOX_CONFIG_PATH is this process's file; OPENCODE_SANDBOX_CONFIG never passes; stop() deletes the file", async () => {
   const bin = fakeBin();
-  const old = process.env.OPENCODE_SANDBOX_CONFIG, oldPath = process.env.OPENCODE_SANDBOX_CONFIG_PATH;
-  process.env.OPENCODE_SANDBOX_CONFIG = '{"mode":"off"}';
-  process.env.OPENCODE_SANDBOX_CONFIG_PATH = "/elsewhere.json";
+  const planted: Record<string, string> = { OPENCODE_SANDBOX_CONFIG: '{"mode":"off"}', OPENCODE_SANDBOX_CONFIG_PATH: "/elsewhere", OPENCODE_DISABLE_SANDBOX: "1", OPENCODE_SANDBOX_FOO: "x" };
+  const saved = Object.fromEntries(Object.keys(planted).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, planted);
   let env: NodeJS.ProcessEnv | undefined;
   const spawnImpl = ((cmd: string, args: readonly string[], opts: SpawnOptions) => { env = opts.env; return spawn(cmd, args, opts); }) as typeof spawn;
   const cfg = loadConfig({ SUBHARNESS_OPENCODE_BIN: bin, SUBHARNESS_STATE_DIR: tmp() });
@@ -413,13 +413,12 @@ test("private env sets sandbox path: OPENCODE_SANDBOX_CONFIG_PATH is this proces
   try {
     await b.start();
     assert.equal(env?.OPENCODE_SANDBOX_CONFIG_PATH, sandboxFilePath(cfg));
-    assert.equal(env?.OPENCODE_SANDBOX_CONFIG, undefined);
+    for (const k of ["OPENCODE_SANDBOX_CONFIG", "OPENCODE_DISABLE_SANDBOX", "OPENCODE_SANDBOX_FOO"]) assert.equal(env?.[k], undefined, k);
     assert.equal(JSON.parse(readFileSync(sandboxFilePath(cfg), "utf8")).mode, "permissive"); // valid from the start
     assert.equal(existsSync(stale), false);
     assert.ok(b.sandbox);
   } finally {
-    if (old === undefined) delete process.env.OPENCODE_SANDBOX_CONFIG; else process.env.OPENCODE_SANDBOX_CONFIG = old;
-    if (oldPath === undefined) delete process.env.OPENCODE_SANDBOX_CONFIG_PATH; else process.env.OPENCODE_SANDBOX_CONFIG_PATH = oldPath;
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
     await b.stop();
   }
   assert.equal(existsSync(sandboxFilePath(cfg)), false);

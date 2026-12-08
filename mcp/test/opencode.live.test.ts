@@ -160,6 +160,9 @@ test("live: the private server's shell is sandboxed: an editor in a worktree com
     assert.equal(git(wt.path, "log", "-1", "--format=%s").trim(), "sandboxed", "the commit inside the sandbox failed");
     await run(`go\nCALL shell ${JSON.stringify({ command: `touch ${join(outside, "x")}` })}\nTEXT tried`);
     assert.equal(existsSync(join(outside, "x")), false, "the sandboxed shell wrote outside the worktree");
+    // the editor's permissions allow this shell command; only the sandbox stops the write (proves it ran)
+    await run(`go\nCALL shell ${JSON.stringify({ command: `touch ${join(wt.commonDir, "hooks", "sbx-probe")}` })}\nTEXT tried`);
+    assert.equal(existsSync(join(wt.commonDir, "hooks", "sbx-probe")), false, "the shell wrote into .git/hooks: no sandbox");
   } finally {
     await b.stop();
     if (old === undefined) delete process.env.OPENCODE_CONFIG_CONTENT; else process.env.OPENCODE_CONFIG_CONTENT = old;

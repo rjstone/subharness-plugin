@@ -37743,8 +37743,8 @@ function freePort() {
 function sharedServiceFile(env = process.env) {
   return join5(env.XDG_STATE_HOME || join5(homedir2(), ".local", "state"), "opencode", "service.json");
 }
-var PRIVATE_PLUGINS = Object.freeze(["opencode-sandbox"]);
 var PRIVATE_SETTINGS = Object.freeze({ formatter: false, lsp: false });
+var PRIVATE_PLUGINS = Object.freeze(["opencode-sandbox"]);
 function mergeConfigContent(existing, agents, settings = {}, plugins = []) {
   if (Object.keys(agents).length === 0 && Object.keys(settings).length === 0 && plugins.length === 0) return existing;
   let base = {};
@@ -37878,15 +37878,19 @@ var OpencodeBackend = class {
     } catch (e) {
       throw new BackendUnavailable(`the sandbox config could not be written: ${e.message}`);
     }
+    const inherited = opencodeEnv(process.env, this.cfg);
+    for (const k of Object.keys(inherited)) {
+      const u = k.toUpperCase();
+      if (u === "OPENCODE_DISABLE_SANDBOX" || u.startsWith("OPENCODE_SANDBOX")) delete inherited[k];
+    }
     const env = {
-      ...opencodeEnv(process.env, this.cfg),
+      ...inherited,
       ...privateServerEnv(this.cfg),
       OPENCODE_PASSWORD: password,
       OPENCODE_DISABLE_PROJECT_CONFIG: "1",
       OPENCODE_CONFIG_PROJECT_DISABLE: "1",
       OPENCODE_SANDBOX_CONFIG_PATH: sandboxFilePath(this.cfg)
     };
-    delete env.OPENCODE_SANDBOX_CONFIG;
     const content = mergeConfigContent(process.env.OPENCODE_CONFIG_CONTENT, this.extraAgents, PRIVATE_SETTINGS, [...PRIVATE_PLUGINS]);
     if (content !== void 0) env.OPENCODE_CONFIG_CONTENT = content;
     let child;

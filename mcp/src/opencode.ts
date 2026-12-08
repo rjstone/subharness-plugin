@@ -101,10 +101,10 @@ export function sharedServiceFile(env: NodeJS.ProcessEnv = process.env): string 
  * Top-level settings for the private server: no formatters (prettier and others run project config code after
  * each edit) and no LSP servers (they run project tooling). opencode 2.4.4 accepts `false` for both keys.
  */
+export const PRIVATE_SETTINGS: Readonly<Record<string, unknown>> = Object.freeze({ formatter: false, lsp: false });
+
 /** Plugins the private server always loads: opencode-sandbox wraps the shell tool in an OS sandbox. */
 export const PRIVATE_PLUGINS: readonly string[] = Object.freeze(["opencode-sandbox"]);
-
-export const PRIVATE_SETTINGS: Readonly<Record<string, unknown>> = Object.freeze({ formatter: false, lsp: false });
 
 /**
  * Any OPENCODE_CONFIG_CONTENT already set, with `settings` laid over its top-level keys and our agents merged
@@ -249,8 +249,9 @@ export class OpencodeBackend implements Backend {
     // with 2.4.4: plugins present at load and plugins added mid-run both stop loading; our agents still load).
     // opencode reads OPENCODE_CONFIG_PROJECT_DISABLE first, so a user's value of it must not override ours.
     // Only an allowlist of our own environment is passed (env.ts): opencode hands it to the shell tool.
-    // The sandbox plugin reads its config only from our per-process file; an inline OPENCODE_SANDBOX_CONFIG
-    // (passed by the OPENCODE_ allowlist prefix) would take precedence, so it is removed.
+    // The sandbox plugin reads its config only from our per-process file. The OPENCODE_ allowlist prefix would
+    // pass a parent's OPENCODE_DISABLE_SANDBOX (skips sandboxing) and OPENCODE_SANDBOX_* (inline config wins
+    // over the path), so those are removed below.
     sweepSandboxFiles(this.cfg, processAlive);
     this.sandbox ??= new SandboxFile(this.cfg);
     try {
@@ -258,11 +259,15 @@ export class OpencodeBackend implements Backend {
     } catch (e) {
       throw new BackendUnavailable(`the sandbox config could not be written: ${(e as Error).message}`);
     }
+    const inherited = opencodeEnv(process.env, this.cfg);
+    for (const k of Object.keys(inherited)) {
+      const u = k.toUpperCase();
+      if (u === "OPENCODE_DISABLE_SANDBOX" || u.startsWith("OPENCODE_SANDBOX")) delete inherited[k];
+    }
     const env: NodeJS.ProcessEnv = {
-      ...opencodeEnv(process.env, this.cfg), ...privateServerEnv(this.cfg), OPENCODE_PASSWORD: password, OPENCODE_DISABLE_PROJECT_CONFIG: "1", OPENCODE_CONFIG_PROJECT_DISABLE: "1",
+      ...inherited, ...privateServerEnv(this.cfg), OPENCODE_PASSWORD: password, OPENCODE_DISABLE_PROJECT_CONFIG: "1", OPENCODE_CONFIG_PROJECT_DISABLE: "1",
       OPENCODE_SANDBOX_CONFIG_PATH: sandboxFilePath(this.cfg),
     };
-    delete env.OPENCODE_SANDBOX_CONFIG;
     const content = mergeConfigContent(process.env.OPENCODE_CONFIG_CONTENT, this.extraAgents, PRIVATE_SETTINGS, [...PRIVATE_PLUGINS]);
     if (content !== undefined) env.OPENCODE_CONFIG_CONTENT = content;
 
