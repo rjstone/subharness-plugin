@@ -410,11 +410,11 @@ var require_codegen = __commonJS({
         const rhs = this.rhs === void 0 ? "" : ` = ${this.rhs}`;
         return `${varKind} ${this.name}${rhs};` + _n;
       }
-      optimizeNames(names, constants2) {
+      optimizeNames(names, constants3) {
         if (!names[this.name.str])
           return;
         if (this.rhs)
-          this.rhs = optimizeExpr(this.rhs, names, constants2);
+          this.rhs = optimizeExpr(this.rhs, names, constants3);
         return this;
       }
       get names() {
@@ -431,10 +431,10 @@ var require_codegen = __commonJS({
       render({ _n }) {
         return `${this.lhs} = ${this.rhs};` + _n;
       }
-      optimizeNames(names, constants2) {
+      optimizeNames(names, constants3) {
         if (this.lhs instanceof code_1.Name && !names[this.lhs.str] && !this.sideEffects)
           return;
-        this.rhs = optimizeExpr(this.rhs, names, constants2);
+        this.rhs = optimizeExpr(this.rhs, names, constants3);
         return this;
       }
       get names() {
@@ -495,8 +495,8 @@ var require_codegen = __commonJS({
       optimizeNodes() {
         return `${this.code}` ? this : void 0;
       }
-      optimizeNames(names, constants2) {
-        this.code = optimizeExpr(this.code, names, constants2);
+      optimizeNames(names, constants3) {
+        this.code = optimizeExpr(this.code, names, constants3);
         return this;
       }
       get names() {
@@ -525,12 +525,12 @@ var require_codegen = __commonJS({
         }
         return nodes.length > 0 ? this : void 0;
       }
-      optimizeNames(names, constants2) {
+      optimizeNames(names, constants3) {
         const { nodes } = this;
         let i = nodes.length;
         while (i--) {
           const n = nodes[i];
-          if (n.optimizeNames(names, constants2))
+          if (n.optimizeNames(names, constants3))
             continue;
           subtractNames(names, n.names);
           nodes.splice(i, 1);
@@ -583,12 +583,12 @@ var require_codegen = __commonJS({
           return void 0;
         return this;
       }
-      optimizeNames(names, constants2) {
+      optimizeNames(names, constants3) {
         var _a3;
-        this.else = (_a3 = this.else) === null || _a3 === void 0 ? void 0 : _a3.optimizeNames(names, constants2);
-        if (!(super.optimizeNames(names, constants2) || this.else))
+        this.else = (_a3 = this.else) === null || _a3 === void 0 ? void 0 : _a3.optimizeNames(names, constants3);
+        if (!(super.optimizeNames(names, constants3) || this.else))
           return;
-        this.condition = optimizeExpr(this.condition, names, constants2);
+        this.condition = optimizeExpr(this.condition, names, constants3);
         return this;
       }
       get names() {
@@ -611,10 +611,10 @@ var require_codegen = __commonJS({
       render(opts) {
         return `for(${this.iteration})` + super.render(opts);
       }
-      optimizeNames(names, constants2) {
-        if (!super.optimizeNames(names, constants2))
+      optimizeNames(names, constants3) {
+        if (!super.optimizeNames(names, constants3))
           return;
-        this.iteration = optimizeExpr(this.iteration, names, constants2);
+        this.iteration = optimizeExpr(this.iteration, names, constants3);
         return this;
       }
       get names() {
@@ -650,10 +650,10 @@ var require_codegen = __commonJS({
       render(opts) {
         return `for(${this.varKind} ${this.name} ${this.loop} ${this.iterable})` + super.render(opts);
       }
-      optimizeNames(names, constants2) {
-        if (!super.optimizeNames(names, constants2))
+      optimizeNames(names, constants3) {
+        if (!super.optimizeNames(names, constants3))
           return;
-        this.iterable = optimizeExpr(this.iterable, names, constants2);
+        this.iterable = optimizeExpr(this.iterable, names, constants3);
         return this;
       }
       get names() {
@@ -695,11 +695,11 @@ var require_codegen = __commonJS({
         (_b = this.finally) === null || _b === void 0 ? void 0 : _b.optimizeNodes();
         return this;
       }
-      optimizeNames(names, constants2) {
+      optimizeNames(names, constants3) {
         var _a3, _b;
-        super.optimizeNames(names, constants2);
-        (_a3 = this.catch) === null || _a3 === void 0 ? void 0 : _a3.optimizeNames(names, constants2);
-        (_b = this.finally) === null || _b === void 0 ? void 0 : _b.optimizeNames(names, constants2);
+        super.optimizeNames(names, constants3);
+        (_a3 = this.catch) === null || _a3 === void 0 ? void 0 : _a3.optimizeNames(names, constants3);
+        (_b = this.finally) === null || _b === void 0 ? void 0 : _b.optimizeNames(names, constants3);
         return this;
       }
       get names() {
@@ -1000,7 +1000,7 @@ var require_codegen = __commonJS({
     function addExprNames(names, from) {
       return from instanceof code_1._CodeOrName ? addNames(names, from.names) : names;
     }
-    function optimizeExpr(expr, names, constants2) {
+    function optimizeExpr(expr, names, constants3) {
       if (expr instanceof code_1.Name)
         return replaceName(expr);
       if (!canOptimize(expr))
@@ -1015,14 +1015,14 @@ var require_codegen = __commonJS({
         return items;
       }, []));
       function replaceName(n) {
-        const c = constants2[n.str];
+        const c = constants3[n.str];
         if (c === void 0 || names[n.str] !== 1)
           return n;
         delete names[n.str];
         return c;
       }
       function canOptimize(e) {
-        return e instanceof code_1._Code && e._items.some((c) => c instanceof code_1.Name && names[c.str] === 1 && constants2[c.str] !== void 0);
+        return e instanceof code_1._Code && e._items.some((c) => c instanceof code_1.Name && names[c.str] === 1 && constants3[c.str] !== void 0);
       }
     }
     function subtractNames(names, from) {
@@ -7256,8 +7256,8 @@ var require_dist = __commonJS({
 });
 
 // src/server.ts
-import { readFileSync as readFileSync4, realpathSync as realpathSync4 } from "node:fs";
-import { join as join8 } from "node:path";
+import { readFileSync as readFileSync5, realpathSync as realpathSync4 } from "node:fs";
+import { join as join9 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // node_modules/zod/v3/helpers/util.js
@@ -12902,8 +12902,8 @@ function emoji() {
 }
 var ipv4 = /^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])$/;
 var ipv6 = /^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))$/;
-var mac = (delimiter2) => {
-  const escapedDelim = escapeRegex(delimiter2 ?? ":");
+var mac = (delimiter3) => {
+  const escapedDelim = escapeRegex(delimiter3 ?? ":");
   return new RegExp(`^(?:[0-9A-F]{2}${escapedDelim}){5}[0-9A-F]{2}$|^(?:[0-9a-f]{2}${escapedDelim}){5}[0-9a-f]{2}$`);
 };
 var cidrv4 = /^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\/([0-9]|[1-2][0-9]|3[0-2])$/;
@@ -36688,10 +36688,10 @@ var DENIED_CHARACTERS = [
   "{",
   "}",
   "[",
-  "~",
   "="
-  // quoting, expansion, substitution, brace/tilde expansion, option values
+  // quoting, expansion, substitution, brace expansion, option values
 ];
+var TILDE_WORD = ["~*", "* ~*"];
 var GIT_OPTION_PREFIXES = ["--o", "--e", "--no-i", "--n/", "--no/", "--no-/", "--t", "--p", "--sh", "-c", "-C", "-O", "/-", "-/", "--/"];
 var deny = (action, resource = "*") => ({ action, resource, effect: "deny" });
 var allow = (action, resource = "*") => ({ action, resource, effect: "allow" });
@@ -36708,9 +36708,10 @@ var SECRET_LOCATIONS = [
   ".claude/.credentials*",
   ".docker/config.json",
   ".kube",
-  // a repo's own config: a remote URL or credential helper setting can hold a token (the rest of .git stays readable)
-  ".git/config",
-  ".git/config.worktree"
+  // a repo's own git folder (its config can hold a token in a remote URL or credential helper) and opencode's
+  // project config; other dot folders (.github, .superpowers) stay readable
+  ".git",
+  ".opencode"
 ];
 function secretSpellings(loc) {
   let seen = 0;
@@ -36730,6 +36731,7 @@ var SHELL_PATH_DENY = ["* /*", "* .*", "*/.*", "*:.*"];
 var argument = (cmd, prefix) => [`${cmd} ${prefix}*`, `${cmd} * ${prefix}*`];
 var READER_SHELL_DENY = [
   ...DENIED_CHARACTERS.map((c) => `*${c}*`),
+  ...TILDE_WORD,
   ...SHELL_PATH_DENY,
   ...GIT_OPTION_PREFIXES.flatMap((p) => argument("git", p))
 ];
@@ -36752,13 +36754,20 @@ function caseVariants(s) {
 function gitNames() {
   return caseVariants("git").flatMap((g) => [`.${g}`, `${g}~1`, `.${g}.`]);
 }
-function editorRules(editorShell) {
+var EDITOR_GIT_DENY = ["push", "rebase", "reset", "checkout", "switch", "branch", "worktree", "tag", "update-ref"].flatMap((c) => [`git ${c} *`, `git * ${c} *`]);
+function shellAllows(o) {
+  if (o.shell === "none") return [];
+  if (o.shell === "allowlist") return o.allow.map((g) => allow("shell", g));
+  return [allow("shell")];
+}
+function editorRules(o) {
   return [
     deny("*"),
     ...READ_TOOLS.map((t) => allow(t)),
     allow("edit"),
     allow("write"),
-    ...editorShell ? [allow("shell")] : [],
+    ...shellAllows(o),
+    ...EDITOR_GIT_DENY.map((c) => deny("shell", c)),
     ...ENV_FILES,
     ...CONFINE_TO_DIRECTORY,
     ...EDITOR_DENIED_TOOLS,
@@ -36766,8 +36775,8 @@ function editorRules(editorShell) {
     ...PROTECT_OPENCODE
   ];
 }
-function isolationRules(editorShell) {
-  return editorRules(editorShell);
+function sessionRules(o) {
+  return editorRules(o);
 }
 var READER_SYSTEM = [
   "You are a read-only research subagent. You cannot change anything: editing and writing files are",
@@ -36775,23 +36784,24 @@ var READER_SYSTEM = [
   "Use plain words as arguments: quotes, backslashes, `$`, `=`, `~`, braces, brackets, redirects and",
   "command chaining are refused, and so are git options that write files or run programs.",
   "You can read only inside the project directory: shell arguments that are absolute paths or start with a dot",
-  "(`..`, `./x`, `.github`) are refused, and `.env` files are never readable; give paths relative to the project.",
+  "(`..`, `./x`, `.github`) are refused, and `.env` files and the `.git` folder are never readable; give paths relative",
+  "to the project. Commit ranges such as `git diff HEAD~1..HEAD` or `git log --stat main...HEAD` work.",
   "Use the read, glob and grep tools to find and read files. Read each relevant whole file once instead of in small pieces,",
   "and do not read the same file again. Answer as soon as you can answer the brief, concisely, citing",
   "file paths and line numbers."
 ].join("\n");
-function editorSystem(shell) {
-  return [
-    "You are an editing subagent. You work in an isolated worktree that is your working directory.",
-    "Change only what the brief asks: no unrelated refactors, renames or formatting changes.",
-    "Never commit, push, create branches or otherwise change git history; leave your changes uncommitted.",
-    "Never create, change or delete files outside your working directory.",
-    ...shell ? [] : ["You have no shell: use the read, glob, grep, edit and write tools. You cannot run builds or tests; say so in your summary if the brief asked for them."],
-    "When done, reply with a short summary of what you changed and anything you could not do."
-  ].join("\n");
-}
-function pluginAgents(o = {}) {
-  const shell = o.editorShell === true;
+var EDITOR_SYSTEM = [
+  "You are an editing subagent. Your working directory is either a separate git worktree on its own branch (the usual case)",
+  "or, when the caller asked for it, the project directory itself; either way, work only inside it.",
+  "Change only what the brief asks: no unrelated refactors, renames or formatting changes.",
+  "If you have a shell, you may commit your work with `git add` and `git commit`; if the brief says not to commit, don't.",
+  "Never push, rebase, reset, create or change branches.",
+  "Never create, change or delete files outside your working directory.",
+  "If you have no shell tool, you cannot run commands or commit: use the read, glob, grep, edit and write tools, and say in",
+  "your summary if the brief asked for builds or tests.",
+  "When done, reply with a short summary of what you changed and anything you could not do."
+].join("\n");
+function pluginAgents() {
   return {
     "subharness-reader": {
       description: "Read-only subagent: researches and answers questions, cannot change files",
@@ -36810,10 +36820,10 @@ function pluginAgents(o = {}) {
       ]
     },
     "subharness-editor": {
-      description: "Editing subagent: changes files in an isolated worktree, never commits",
+      description: "Editing subagent: changes files in a git worktree or in the project directory",
       mode: "subagent",
-      system: editorSystem(shell),
-      permissions: editorRules(shell)
+      system: EDITOR_SYSTEM,
+      permissions: editorRules({ shell: "none", allow: [] })
     }
   };
 }
@@ -36824,6 +36834,7 @@ import { spawn as spawn2 } from "node:child_process";
 // src/config.ts
 import { homedir } from "node:os";
 import { join, win32 } from "node:path";
+var SHELL_MODES = ["none", "sandbox", "allowlist", "unsandboxed"];
 function str(env, name) {
   const v = env[name];
   return v === void 0 || v.trim() === "" ? void 0 : v.trim();
@@ -36883,6 +36894,20 @@ function passEnv(env) {
   }
   return list;
 }
+function shellModes(env) {
+  const v = str(env, "SUBHARNESS_SHELL_MODES");
+  if (v === void 0) return ["none", "sandbox", "allowlist"];
+  const list = v.split(",").map((s) => s.trim()).filter(Boolean);
+  if (!list.length) {
+    throw new Error(`SUBHARNESS_SHELL_MODES lists no mode ("${v}"): list at least one of ${SHELL_MODES.join(", ")}, or unset it for the default`);
+  }
+  for (const m of list) {
+    if (!SHELL_MODES.includes(m)) {
+      throw new Error(`SUBHARNESS_SHELL_MODES must list modes from ${SHELL_MODES.join(", ")}, got "${m}"`);
+    }
+  }
+  return list;
+}
 function loadConfig(env, platform = process.platform, home = homedir()) {
   const dirs = subharnessDirs(env, platform, home);
   return {
@@ -36899,7 +36924,9 @@ function loadConfig(env, platform = process.platform, home = homedir()) {
     maxNudges: int2(env, "SUBHARNESS_MAX_NUDGES", 4),
     maxTasks: int2(env, "SUBHARNESS_MAX_TASKS", 4),
     lowPriority: bool(env, "SUBHARNESS_LOW_PRIORITY", true),
-    editorShell: bool(env, "SUBHARNESS_EDITOR_SHELL", false),
+    shellModes: shellModes(env),
+    shellAllow: (str(env, "SUBHARNESS_SHELL_ALLOW") ?? "").split(",").map((s) => s.trim()).filter(Boolean),
+    legacyEditorShell: str(env, "SUBHARNESS_EDITOR_SHELL") !== void 0,
     maxOutputChars: int2(env, "SUBHARNESS_MAX_OUTPUT", 4e4),
     httpTimeoutMs: positive(env, "SUBHARNESS_HTTP_TIMEOUT_MS", 6e4),
     allowBroadDir: bool(env, "SUBHARNESS_ALLOW_BROAD_DIR", false),
@@ -37145,11 +37172,11 @@ var Limiter = class {
 
 // src/opencode.ts
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync as readFileSync3 } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { createServer } from "node:net";
 import { homedir as homedir2 } from "node:os";
-import { join as join4 } from "node:path";
+import { join as join5 } from "node:path";
 
 // src/env.ts
 var NAMES = /* @__PURE__ */ new Set([
@@ -37276,8 +37303,394 @@ function filteredKeyNames(parent, cfg, expected) {
   }).map(([name]) => name).sort();
 }
 
+// src/registry.ts
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync as statSync2, unlinkSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+var DEFAULT_MAX_AGE_MS = 7 * 24 * 3600 * 1e3;
+var FINISHED = ["completed", "failed", "interrupted", "stopped"];
+var STATUSES = ["queued", "running", ...FINISHED];
+var COUNTERS = ["steps", "edits", "compactions", "nudges"];
+function processAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+}
+function validRecord(t) {
+  if (!t || typeof t !== "object") return false;
+  const r = t;
+  const c = r.counters;
+  return typeof r.id === "string" && typeof r.description === "string" && typeof r.agent === "string" && typeof r.cwd === "string" && (r.mode === "read" || r.mode === "edit") && STATUSES.includes(r.status) && typeof r.createdAt === "number" && !!c && typeof c === "object" && COUNTERS.every((k) => typeof c[k] === "number") && (r.shell === void 0 || SHELL_MODES.includes(r.shell)) && (r.worktree === void 0 || typeof r.worktree === "object" && r.worktree !== null && typeof r.worktree.path === "string" && typeof r.worktree.branch === "string");
+}
+function upgrade(t) {
+  const r = t;
+  if (r.mode === "edit" && r.shell === void 0) r.shell = r.editorShell === true ? "sandbox" : "none";
+  delete r.editorShell;
+  return r;
+}
+var sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+var TaskRegistry = class _TaskRegistry {
+  #file;
+  #now;
+  #pid;
+  #isAlive;
+  #staleLockMs;
+  #tasks = /* @__PURE__ */ new Map();
+  constructor(file2, o) {
+    this.#file = file2;
+    this.#now = o.now ?? Date.now;
+    this.#pid = o.pid ?? process.pid;
+    this.#isAlive = o.isAlive ?? processAlive;
+    this.#staleLockMs = o.staleLockMs ?? 5e3;
+  }
+  /** A missing, unreadable or corrupt file loads as empty; it is left alone until the next write. */
+  static load(file2, o = {}) {
+    const reg = new _TaskRegistry(file2, typeof o === "function" ? { now: o } : o);
+    reg.#tasks = reg.#read();
+    return reg;
+  }
+  get pid() {
+    return this.#pid;
+  }
+  get(id) {
+    this.#refresh();
+    return this.#tasks.get(id);
+  }
+  list() {
+    this.#refresh();
+    return this.#sorted();
+  }
+  /** The owner of a record is another process that is still running (its runs can't be touched from here). */
+  ownedByOtherLive(rec) {
+    return rec.owner !== void 0 && rec.owner !== this.#pid && this.#isAlive(rec.owner);
+  }
+  /** Saves the record as this process's own. */
+  upsert(rec) {
+    this.#transact(() => {
+      rec.owner = this.#pid;
+      rec.updatedAt = Math.max(this.#now(), (rec.updatedAt ?? 0) + 1);
+      this.#tasks.set(rec.id, rec);
+    });
+  }
+  /**
+   * At startup: running or queued tasks whose owner process is gone (or never recorded, or this process's id from an
+   * earlier life) are marked interrupted. Returns their ids. Another live server's tasks are left alone.
+   */
+  markRunningInterrupted() {
+    const ids = [];
+    this.#transact(() => {
+      const now = this.#now();
+      for (const t of this.#tasks.values()) {
+        if (t.status !== "running" && t.status !== "queued") continue;
+        if (t.owner !== void 0 && t.owner !== this.#pid && this.#isAlive(t.owner)) continue;
+        this.#interrupt(t, now);
+        ids.push(t.id);
+      }
+      return ids.length > 0;
+    });
+    return ids;
+  }
+  /**
+   * While running: marks one running or queued task interrupted, as markRunningInterrupted does at startup, when
+   * another process owned it and has exited (or no owner was recorded). Returns whether it did.
+   */
+  markOrphanInterrupted(id) {
+    let done2 = false;
+    this.#transact(() => {
+      const t = this.#tasks.get(id);
+      if (!t || t.status !== "running" && t.status !== "queued") return false;
+      if (t.owner === this.#pid || t.owner !== void 0 && this.#isAlive(t.owner)) return false;
+      this.#interrupt(t, this.#now());
+      done2 = true;
+    });
+    return done2;
+  }
+  #interrupt(t, now) {
+    t.status = "interrupted";
+    t.finishedAt = now;
+    t.owner = this.#pid;
+    t.updatedAt = Math.max(now, (t.updatedAt ?? 0) + 1);
+  }
+  prune(maxAgeMs = DEFAULT_MAX_AGE_MS) {
+    let n = 0;
+    this.#transact(() => {
+      const cutoff = this.#now() - maxAgeMs;
+      for (const [id, t] of this.#tasks) {
+        if (FINISHED.includes(t.status) && (t.finishedAt ?? t.createdAt) < cutoff) {
+          this.#tasks.delete(id);
+          n++;
+        }
+      }
+      return n > 0;
+    });
+    return n;
+  }
+  #sorted() {
+    return [...this.#tasks.values()].sort((a, b) => b.createdAt - a.createdAt);
+  }
+  #read() {
+    const out = /* @__PURE__ */ new Map();
+    try {
+      const list = JSON.parse(readFileSync(this.#file, "utf8"))?.tasks;
+      if (Array.isArray(list)) {
+        for (const t of list) if (validRecord(t)) out.set(t.id, upgrade(t));
+      }
+    } catch {
+    }
+    return out;
+  }
+  /**
+   * The file's records, with this process's own in-memory records laid over them (the same objects, which the
+   * runner keeps changing) unless the file has a newer copy written by another process.
+   */
+  #merge() {
+    const disk = this.#read();
+    for (const [id, mine] of this.#tasks) {
+      if (mine.owner !== this.#pid) continue;
+      const d = disk.get(id);
+      if (!d || d.owner === this.#pid || (d.updatedAt ?? 0) <= (mine.updatedAt ?? 0)) disk.set(id, mine);
+    }
+    this.#tasks = disk;
+  }
+  #refresh() {
+    this.#merge();
+  }
+  /** Lock, merge with the file, apply `change`, write if it changed something (`false` = nothing), unlock. */
+  #transact(change) {
+    mkdirSync(dirname(this.#file), { recursive: true });
+    const release = this.#lock();
+    try {
+      this.#merge();
+      if (change() === false) return;
+      const tmp = `${this.#file}.tmp-${this.#pid}`;
+      writeFileSync(tmp, JSON.stringify({ tasks: this.#sorted() }, null, 2));
+      renameSync(tmp, this.#file);
+    } finally {
+      release();
+    }
+  }
+  /** An exclusive lock file next to the registry (O_EXCL); one older than staleLockMs is removed. */
+  #lock() {
+    const lock = `${this.#file}.lock`;
+    for (let delay = 2; ; delay = Math.min(delay * 2, 50)) {
+      try {
+        const fd = openSync(lock, "wx");
+        try {
+          writeFileSync(fd, String(this.#pid));
+        } finally {
+          closeSync(fd);
+        }
+        return () => {
+          try {
+            unlinkSync(lock);
+          } catch {
+          }
+        };
+      } catch (e) {
+        if (e.code !== "EEXIST") throw e;
+      }
+      try {
+        if (Date.now() - statSync2(lock).mtimeMs > this.#staleLockMs) unlinkSync(lock);
+      } catch {
+      }
+      sleepSync(delay);
+    }
+  }
+};
+
+// src/sandbox.ts
+import { spawnSync } from "node:child_process";
+import { accessSync as accessSync2, constants as constants2, mkdirSync as mkdirSync2, readdirSync, readFileSync as readFileSync2, renameSync as renameSync2, rmSync, writeFileSync as writeFileSync2 } from "node:fs";
+import { delimiter as delimiter2, dirname as dirname2, join as join3 } from "node:path";
+function sandboxFilePath(cfg, id = String(process.pid)) {
+  return join3(cfg.dirs.state, "sandbox", `${id}.json`);
+}
+function sweepSandboxFiles(cfg, isAlive) {
+  const dir = dirname2(sandboxFilePath(cfg, "0"));
+  let names;
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const n of names) {
+    const m = /^(\d+)\.json$/.exec(n);
+    if (m && !isAlive(Number(m[1]))) rmSync(join3(dir, n), { force: true });
+  }
+}
+function worktreeGitPaths(commonDir, worktreeId) {
+  return [
+    join3(commonDir, "worktrees", worktreeId),
+    join3(commonDir, "objects"),
+    join3(commonDir, "refs", "heads", "subharness"),
+    join3(commonDir, "logs")
+  ];
+}
+var isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+function buildSandboxConfig(user, extraWrite) {
+  const u = user ?? {};
+  if (u.filesystem !== void 0 && !isObj(u.filesystem)) {
+    throw new Error('sandbox.json (user override): "filesystem" must be an object');
+  }
+  const fs = u.filesystem ?? {};
+  const w = fs.allowWrite;
+  if (w !== void 0 && !(Array.isArray(w) && w.every((x) => typeof x === "string"))) {
+    throw new Error('sandbox.json (user override): "filesystem.allowWrite" must be an array of strings');
+  }
+  const userWrite = w ?? [];
+  return {
+    mode: "permissive",
+    ...u,
+    filesystem: { ...fs, allowWrite: [.../* @__PURE__ */ new Set([".", ...userWrite, ...extraWrite])] }
+  };
+}
+function readUser(cfg) {
+  const file2 = join3(cfg.dirs.config, "sandbox.json");
+  let text3;
+  try {
+    text3 = readFileSync2(file2, "utf8");
+  } catch (e) {
+    if (e.code === "ENOENT") return void 0;
+    throw new Error(`cannot read ${file2}: ${e.message}`);
+  }
+  try {
+    const v = JSON.parse(text3);
+    if (!isObj(v)) throw new Error("not a JSON object");
+    return v;
+  } catch (e) {
+    throw new Error(`${file2} is not valid sandbox config: ${e.message}`);
+  }
+}
+var SandboxFile = class {
+  cfg;
+  id;
+  paths = [];
+  chain = Promise.resolve();
+  constructor(cfg, id = String(process.pid)) {
+    this.cfg = cfg;
+    this.id = id;
+  }
+  add(paths) {
+    return this.queue((cur) => [...cur, ...paths.filter((p) => !cur.includes(p))]);
+  }
+  remove(paths) {
+    return this.queue((cur) => cur.filter((p) => !paths.includes(p)));
+  }
+  /** Wait for pending writes, then delete the file. */
+  dispose() {
+    const run = this.chain.then(() => rmSync(sandboxFilePath(this.cfg, this.id), { force: true }));
+    this.chain = run.catch(() => {
+    });
+    return run;
+  }
+  queue(change) {
+    const run = this.chain.then(() => {
+      const next = change(this.paths);
+      this.write(next);
+      this.paths = next;
+    });
+    this.chain = run.catch(() => {
+    });
+    return run;
+  }
+  write(paths) {
+    const file2 = sandboxFilePath(this.cfg, this.id);
+    mkdirSync2(dirname2(file2), { recursive: true });
+    const tmp = `${file2}.${process.pid}.tmp`;
+    try {
+      writeFileSync2(tmp, JSON.stringify(buildSandboxConfig(readUser(this.cfg), paths), null, 2) + "\n");
+      renameSync2(tmp, file2);
+    } finally {
+      rmSync(tmp, { force: true });
+    }
+  }
+};
+function sandboxStatus(o) {
+  if (o.serverKind !== "private") {
+    return { state: "not-loaded", why: "the sandbox plugin is only loaded into the private opencode server; this server is used as configured" };
+  }
+  if (o.platform === "win32") return { state: "unavailable", why: "Windows has no sandbox support" };
+  if (o.platform === "darwin") {
+    return o.which("sandbox-exec") ? { state: "active" } : { state: "unavailable", why: "sandbox-exec was not found on PATH" };
+  }
+  if (!o.which("bwrap")) return { state: "unavailable", why: "bwrap (bubblewrap) was not found on PATH" };
+  if (!o.which("socat")) {
+    return { state: "unavailable", why: "socat was not found on PATH; without it the sandbox silently runs unsandboxed" };
+  }
+  if (o.run("bwrap", ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--", "true"]) !== 0) {
+    return { state: "unavailable", why: "bwrap cannot create a sandbox here (user namespaces may be disabled, or blocked by AppArmor)" };
+  }
+  return { state: "active" };
+}
+function whichOnPath(b, path = process.env.PATH ?? "") {
+  for (const dir of path.split(delimiter2).filter(Boolean)) {
+    const f = join3(dir, b);
+    try {
+      accessSync2(f, constants2.X_OK);
+      return f;
+    } catch {
+    }
+  }
+  return void 0;
+}
+var statusCache = /* @__PURE__ */ new Map();
+function hostSandboxStatus(serverKind) {
+  let s = statusCache.get(serverKind);
+  if (!s) {
+    s = sandboxStatus({
+      platform: process.platform,
+      which: (b) => whichOnPath(b),
+      run: (cmd, args) => spawnSync(cmd, args, { stdio: "ignore", timeout: 1e4 }).status ?? 1,
+      serverKind
+    });
+    statusCache.set(serverKind, s);
+  }
+  return s;
+}
+var SANDBOX_PLUGIN = "opencode-sandbox";
+function pluginLoadState(entries, installed) {
+  const mine = entries.filter((e) => {
+    if (!isObj(e)) return false;
+    const src = isObj(e.source) ? e.source : {};
+    return e.id === SANDBOX_PLUGIN || src.target === SANDBOX_PLUGIN;
+  });
+  const status = (e) => isObj(e.state) ? e.state : {};
+  if (mine.some((e) => status(e).status === "active")) return { state: "loaded" };
+  const failed2 = mine.find((e) => status(e).status === "failed");
+  const note = installed ? "" : `; the package is not installed (is npm reachable?)`;
+  if (failed2) {
+    const err = typeof status(failed2).error === "string" ? String(status(failed2).error) : "load error";
+    return { state: "failed", why: `opencode could not load the ${SANDBOX_PLUGIN} plugin (${err})${note}` };
+  }
+  if (!installed) return { state: "failed", why: `the ${SANDBOX_PLUGIN} plugin is not installed (is npm reachable?)` };
+  return { state: "pending" };
+}
+function applyPluginState(host, plugin) {
+  if (host.state === "active" && plugin?.state === "failed") return { state: "not-loaded", why: plugin.why, unconfined: true };
+  return host;
+}
+function sandboxPluginInstalled(cacheHome) {
+  const dir = join3(cacheHome, "opencode", "npm", `${SANDBOX_PLUGIN}@latest`);
+  let subs;
+  try {
+    subs = readdirSync(dir);
+  } catch {
+    return false;
+  }
+  return subs.some((s) => {
+    try {
+      accessSync2(join3(dir, s, "node_modules", SANDBOX_PLUGIN, "package.json"), constants2.R_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
+
 // src/configreport.ts
-import { join as join3 } from "node:path";
+import { join as join4 } from "node:path";
 function providerStatus(p, i) {
   const conn = i?.connections ?? [];
   const env = conn.find((c) => c.type === "env");
@@ -37303,8 +37716,8 @@ function redactUrl(raw) {
   return raw.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#\s]*@/i, "$1");
 }
 function configFilePath(configDir, existing) {
-  const json2 = join3(configDir, "opencode.json");
-  const jsonc = join3(configDir, "opencode.jsonc");
+  const json2 = join4(configDir, "opencode.json");
+  const jsonc = join4(configDir, "opencode.jsonc");
   if (existing(json2)) return { path: json2 };
   if (existing(jsonc)) return { path: jsonc, note: "this JSONC file exists; edit it rather than creating opencode.json" };
   return { path: json2, note: "does not exist yet; create it" };
@@ -37312,6 +37725,27 @@ function configFilePath(configDir, existing) {
 function parseDebugPaths(text3) {
   const m = /^\s*config\s+(\S.*?)\s*$/m.exec(text3);
   return m ? m[1] : void 0;
+}
+function sandboxFix(platform) {
+  if (platform === "win32") return "the sandbox is not available on Windows";
+  if (platform === "darwin") return "sandbox-exec is missing; it ships with macOS, so check that /usr/bin is on PATH";
+  return "install bubblewrap and socat (for example apt install bubblewrap socat); on Ubuntu 24.04 and later an AppArmor rule must also allow unprivileged user namespaces for bwrap";
+}
+function shellLines(sh) {
+  const out = ["", "Shell"];
+  out.push(`- modes allowed (SUBHARNESS_SHELL_MODES): ${sh.modes.join(", ")}`);
+  out.push(`- allow list (SUBHARNESS_SHELL_ALLOW): ${sh.allow.length ? sh.allow.join(", ") : "empty"}`);
+  const st = sh.sandbox;
+  if (st.state === "active") out.push("- sandbox: active");
+  else if (st.state === "not-loaded") {
+    out.push(`- sandbox: not loaded: ${st.why}`);
+    if (st.unconfined) out.push("- the shell runs without OS sandboxing until the plugin loads; check that npm is reachable from this machine and restart the MCP server. The subharness-setup skill walks through it.");
+  } else {
+    out.push(`- sandbox: unavailable: ${st.why}`);
+    out.push(`- the shell runs without OS sandboxing in permissive mode until this is fixed: ${sandboxFix(sh.platform)}. The subharness-setup skill walks through it.`);
+  }
+  if (sh.legacyEditorShell) out.push("- SUBHARNESS_EDITOR_SHELL is no longer used; use SUBHARNESS_SHELL_MODES and the `shell` parameter of the agent tool.");
+  return out;
 }
 var SNIPPET = `{
   "$schema": "https://opencode.ai/config.json",
@@ -37337,6 +37771,7 @@ function formatReport(i) {
   out.push(...i.layers.map((l) => `- ${l}`));
   if (i.privateDirs) out.push(`- private server data: ${i.privateDirs.data} (keys saved with the auth command live here); state: ${i.privateDirs.state}`);
   if (i.legacy?.length) out.push("", "Left in the old folder", ...i.legacy.map((l) => `- ${l}`));
+  if (i.shell) out.push(...shellLines(i.shell));
   if (i.filtered.length) {
     out.push("", "Environment");
     out.push(`- set here but not passed to opencode, although a provider expects it: ${i.filtered.join(", ")}. To pass one on, add its name to SUBHARNESS_PASS_ENV (names only, comma separated).`);
@@ -37427,11 +37862,12 @@ function freePort() {
   });
 }
 function sharedServiceFile(env = process.env) {
-  return join4(env.XDG_STATE_HOME || join4(homedir2(), ".local", "state"), "opencode", "service.json");
+  return join5(env.XDG_STATE_HOME || join5(homedir2(), ".local", "state"), "opencode", "service.json");
 }
 var PRIVATE_SETTINGS = Object.freeze({ formatter: false, lsp: false });
-function mergeConfigContent(existing, agents, settings = {}) {
-  if (Object.keys(agents).length === 0 && Object.keys(settings).length === 0) return existing;
+var PRIVATE_PLUGINS = Object.freeze(["opencode-sandbox"]);
+function mergeConfigContent(existing, agents, settings = {}, plugins = []) {
+  if (Object.keys(agents).length === 0 && Object.keys(settings).length === 0 && plugins.length === 0) return existing;
   let base = {};
   if (existing) {
     try {
@@ -37441,7 +37877,12 @@ function mergeConfigContent(existing, agents, settings = {}) {
     }
   }
   const theirs = base.agents && typeof base.agents === "object" ? base.agents : {};
-  return JSON.stringify({ ...base, ...settings, agents: { ...theirs, ...agents } });
+  const extra = {};
+  if (plugins.length) {
+    const own2 = Array.isArray(base.plugins) ? base.plugins : [];
+    extra.plugins = [...own2, ...plugins.filter((p) => !own2.includes(p))];
+  }
+  return JSON.stringify({ ...base, ...settings, ...extra, agents: { ...theirs, ...agents } });
 }
 function privateServerEnv(cfg) {
   return { ...cfg.dirs.server, OPENCODE_CONFIG: configFilePath(cfg.dirs.config, existsSync).path };
@@ -37449,6 +37890,8 @@ function privateServerEnv(cfg) {
 var OpencodeBackend = class {
   /** Locations whose provider lists have settled (see configFacts); `settleMs` is the gap between reads. */
   settled = /* @__PURE__ */ new Set();
+  /** The private server's sandbox config file (OPENCODE_SANDBOX_CONFIG_PATH); undefined for shared and URL servers. */
+  sandbox;
   settleMs = 500;
   cfg;
   extraAgents;
@@ -37483,6 +37926,8 @@ var OpencodeBackend = class {
     if (pending) await pending.catch(() => {
     });
     await this.teardown();
+    await this.sandbox?.dispose().catch(() => {
+    });
   }
   /** Forgets the endpoint and kills our server, if any. Does not wait for a pending start. */
   async teardown() {
@@ -37513,7 +37958,7 @@ var OpencodeBackend = class {
       const file2 = sharedServiceFile();
       let info;
       try {
-        info = JSON.parse(readFileSync(file2, "utf8"));
+        info = JSON.parse(readFileSync3(file2, "utf8"));
       } catch {
         throw new BackendUnavailable(`no shared opencode service is registered (${file2} is missing or unreadable): start it with "opencode service start", or set SUBHARNESS_SERVER=private`);
       }
@@ -37547,14 +37992,27 @@ var OpencodeBackend = class {
     for (const d of [...Object.values(this.cfg.dirs.server), this.cfg.dirs.config]) await mkdir(d, { recursive: true });
     const password = randomBytes(24).toString("hex");
     const port = await freePort();
+    sweepSandboxFiles(this.cfg, processAlive);
+    this.sandbox ??= new SandboxFile(this.cfg);
+    try {
+      await this.sandbox.add([]);
+    } catch (e) {
+      throw new BackendUnavailable(`the sandbox config could not be written: ${e.message}`);
+    }
+    const inherited = opencodeEnv(process.env, this.cfg);
+    for (const k of Object.keys(inherited)) {
+      const u = k.toUpperCase();
+      if (u === "OPENCODE_DISABLE_SANDBOX" || u.startsWith("OPENCODE_SANDBOX")) delete inherited[k];
+    }
     const env = {
-      ...opencodeEnv(process.env, this.cfg),
+      ...inherited,
       ...privateServerEnv(this.cfg),
       OPENCODE_PASSWORD: password,
       OPENCODE_DISABLE_PROJECT_CONFIG: "1",
-      OPENCODE_CONFIG_PROJECT_DISABLE: "1"
+      OPENCODE_CONFIG_PROJECT_DISABLE: "1",
+      OPENCODE_SANDBOX_CONFIG_PATH: sandboxFilePath(this.cfg)
     };
-    const content = mergeConfigContent(process.env.OPENCODE_CONFIG_CONTENT, this.extraAgents, PRIVATE_SETTINGS);
+    const content = mergeConfigContent(process.env.OPENCODE_CONFIG_CONTENT, this.extraAgents, PRIVATE_SETTINGS, [...PRIVATE_PLUGINS]);
     if (content !== void 0) env.OPENCODE_CONFIG_CONTENT = content;
     let child;
     try {
@@ -37822,6 +38280,17 @@ var OpencodeBackend = class {
    * provider and integration responses are read: `/api/provider` entries carry `settings`, which can hold a real
    * `apiKey` (only whether one is set is kept), and `/api/credential` is never requested.
    */
+  /** Whether the sandbox plugin loaded for `cwd`; a server that can't answer leaves it pending (nothing known to be wrong). */
+  async sandboxPlugin(cwd) {
+    await this.ensureLocation(cwd);
+    let entries = [];
+    try {
+      entries = (await this.api("GET", `/api/plugin?${this.loc(cwd)}`)).data ?? [];
+    } catch (e) {
+      if (e instanceof BackendUnavailable) throw e;
+    }
+    return pluginLoadState(entries, sandboxPluginInstalled(this.cfg.dirs.server.XDG_CACHE_HOME));
+  }
   async configFacts(cwd = process.cwd()) {
     await this.ensureLocation(cwd);
     const read = async () => {
@@ -37933,197 +38402,6 @@ function mapEvent(type, d, tools) {
   }
 }
 
-// src/registry.ts
-import { closeSync, mkdirSync, openSync, readFileSync as readFileSync2, renameSync, statSync as statSync2, unlinkSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
-var DEFAULT_MAX_AGE_MS = 7 * 24 * 3600 * 1e3;
-var FINISHED = ["completed", "failed", "interrupted", "stopped"];
-var STATUSES = ["queued", "running", ...FINISHED];
-var COUNTERS = ["steps", "edits", "compactions", "nudges"];
-function processAlive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return e.code === "EPERM";
-  }
-}
-function validRecord(t) {
-  if (!t || typeof t !== "object") return false;
-  const r = t;
-  const c = r.counters;
-  return typeof r.id === "string" && typeof r.description === "string" && typeof r.agent === "string" && typeof r.cwd === "string" && (r.mode === "read" || r.mode === "edit") && STATUSES.includes(r.status) && typeof r.createdAt === "number" && !!c && typeof c === "object" && COUNTERS.every((k) => typeof c[k] === "number") && (r.worktree === void 0 || typeof r.worktree === "object" && r.worktree !== null && typeof r.worktree.path === "string" && typeof r.worktree.branch === "string");
-}
-var sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-var TaskRegistry = class _TaskRegistry {
-  #file;
-  #now;
-  #pid;
-  #isAlive;
-  #staleLockMs;
-  #tasks = /* @__PURE__ */ new Map();
-  constructor(file2, o) {
-    this.#file = file2;
-    this.#now = o.now ?? Date.now;
-    this.#pid = o.pid ?? process.pid;
-    this.#isAlive = o.isAlive ?? processAlive;
-    this.#staleLockMs = o.staleLockMs ?? 5e3;
-  }
-  /** A missing, unreadable or corrupt file loads as empty; it is left alone until the next write. */
-  static load(file2, o = {}) {
-    const reg = new _TaskRegistry(file2, typeof o === "function" ? { now: o } : o);
-    reg.#tasks = reg.#read();
-    return reg;
-  }
-  get pid() {
-    return this.#pid;
-  }
-  get(id) {
-    this.#refresh();
-    return this.#tasks.get(id);
-  }
-  list() {
-    this.#refresh();
-    return this.#sorted();
-  }
-  /** The owner of a record is another process that is still running (its runs can't be touched from here). */
-  ownedByOtherLive(rec) {
-    return rec.owner !== void 0 && rec.owner !== this.#pid && this.#isAlive(rec.owner);
-  }
-  /** Saves the record as this process's own. */
-  upsert(rec) {
-    this.#transact(() => {
-      rec.owner = this.#pid;
-      rec.updatedAt = Math.max(this.#now(), (rec.updatedAt ?? 0) + 1);
-      this.#tasks.set(rec.id, rec);
-    });
-  }
-  /**
-   * At startup: running or queued tasks whose owner process is gone (or never recorded, or this process's id from an
-   * earlier life) are marked interrupted. Returns their ids. Another live server's tasks are left alone.
-   */
-  markRunningInterrupted() {
-    const ids = [];
-    this.#transact(() => {
-      const now = this.#now();
-      for (const t of this.#tasks.values()) {
-        if (t.status !== "running" && t.status !== "queued") continue;
-        if (t.owner !== void 0 && t.owner !== this.#pid && this.#isAlive(t.owner)) continue;
-        this.#interrupt(t, now);
-        ids.push(t.id);
-      }
-      return ids.length > 0;
-    });
-    return ids;
-  }
-  /**
-   * While running: marks one running or queued task interrupted, as markRunningInterrupted does at startup, when
-   * another process owned it and has exited (or no owner was recorded). Returns whether it did.
-   */
-  markOrphanInterrupted(id) {
-    let done2 = false;
-    this.#transact(() => {
-      const t = this.#tasks.get(id);
-      if (!t || t.status !== "running" && t.status !== "queued") return false;
-      if (t.owner === this.#pid || t.owner !== void 0 && this.#isAlive(t.owner)) return false;
-      this.#interrupt(t, this.#now());
-      done2 = true;
-    });
-    return done2;
-  }
-  #interrupt(t, now) {
-    t.status = "interrupted";
-    t.finishedAt = now;
-    t.owner = this.#pid;
-    t.updatedAt = Math.max(now, (t.updatedAt ?? 0) + 1);
-  }
-  prune(maxAgeMs = DEFAULT_MAX_AGE_MS) {
-    let n = 0;
-    this.#transact(() => {
-      const cutoff = this.#now() - maxAgeMs;
-      for (const [id, t] of this.#tasks) {
-        if (FINISHED.includes(t.status) && (t.finishedAt ?? t.createdAt) < cutoff) {
-          this.#tasks.delete(id);
-          n++;
-        }
-      }
-      return n > 0;
-    });
-    return n;
-  }
-  #sorted() {
-    return [...this.#tasks.values()].sort((a, b) => b.createdAt - a.createdAt);
-  }
-  #read() {
-    const out = /* @__PURE__ */ new Map();
-    try {
-      const list = JSON.parse(readFileSync2(this.#file, "utf8"))?.tasks;
-      if (Array.isArray(list)) {
-        for (const t of list) if (validRecord(t)) out.set(t.id, t);
-      }
-    } catch {
-    }
-    return out;
-  }
-  /**
-   * The file's records, with this process's own in-memory records laid over them (the same objects, which the
-   * runner keeps changing) unless the file has a newer copy written by another process.
-   */
-  #merge() {
-    const disk = this.#read();
-    for (const [id, mine] of this.#tasks) {
-      if (mine.owner !== this.#pid) continue;
-      const d = disk.get(id);
-      if (!d || d.owner === this.#pid || (d.updatedAt ?? 0) <= (mine.updatedAt ?? 0)) disk.set(id, mine);
-    }
-    this.#tasks = disk;
-  }
-  #refresh() {
-    this.#merge();
-  }
-  /** Lock, merge with the file, apply `change`, write if it changed something (`false` = nothing), unlock. */
-  #transact(change) {
-    mkdirSync(dirname(this.#file), { recursive: true });
-    const release = this.#lock();
-    try {
-      this.#merge();
-      if (change() === false) return;
-      const tmp = `${this.#file}.tmp-${this.#pid}`;
-      writeFileSync(tmp, JSON.stringify({ tasks: this.#sorted() }, null, 2));
-      renameSync(tmp, this.#file);
-    } finally {
-      release();
-    }
-  }
-  /** An exclusive lock file next to the registry (O_EXCL); one older than staleLockMs is removed. */
-  #lock() {
-    const lock = `${this.#file}.lock`;
-    for (let delay = 2; ; delay = Math.min(delay * 2, 50)) {
-      try {
-        const fd = openSync(lock, "wx");
-        try {
-          writeFileSync(fd, String(this.#pid));
-        } finally {
-          closeSync(fd);
-        }
-        return () => {
-          try {
-            unlinkSync(lock);
-          } catch {
-          }
-        };
-      } catch (e) {
-        if (e.code !== "EEXIST") throw e;
-      }
-      try {
-        if (Date.now() - statSync2(lock).mtimeMs > this.#staleLockMs) unlinkSync(lock);
-      } catch {
-      }
-      sleepSync(delay);
-    }
-  }
-};
-
 // src/runner.ts
 import { existsSync as existsSync3 } from "node:fs";
 
@@ -38208,8 +38486,8 @@ var RunMonitor = class {
 
 // src/worktree.ts
 import { execFile } from "node:child_process";
-import { appendFileSync, existsSync as existsSync2, lstatSync, mkdirSync as mkdirSync2, readdirSync, readFileSync as readFileSync3, readlinkSync, realpathSync, rmSync, writeFileSync as writeFileSync2 } from "node:fs";
-import { basename, isAbsolute as isAbsolute2, join as join5, relative, resolve, sep } from "node:path";
+import { appendFileSync, existsSync as existsSync2, lstatSync, mkdirSync as mkdirSync3, readdirSync as readdirSync2, readFileSync as readFileSync4, readlinkSync, realpathSync, rmSync as rmSync2, writeFileSync as writeFileSync3 } from "node:fs";
+import { basename, isAbsolute as isAbsolute2, join as join6, relative, resolve, sep } from "node:path";
 var devNull = process.platform === "win32" ? "NUL" : "/dev/null";
 function git(dir, args, env) {
   return new Promise((resolve4, reject) => {
@@ -38233,18 +38511,18 @@ function isSubharnessWorktreePath(p) {
   return false;
 }
 function ensureExcluded(common) {
-  const file2 = join5(common, "info", "exclude");
-  const text3 = existsSync2(file2) ? readFileSync3(file2, "utf8") : "";
+  const file2 = join6(common, "info", "exclude");
+  const text3 = existsSync2(file2) ? readFileSync4(file2, "utf8") : "";
   if (text3.split(/\r?\n/).some((l) => /^\/?\.subharness\/?$/.test(l.trim()))) return;
-  mkdirSync2(join5(common, "info"), { recursive: true });
+  mkdirSync3(join6(common, "info"), { recursive: true });
   appendFileSync(file2, `${text3 && !text3.endsWith("\n") ? "\n" : ""}.subharness/
 `);
 }
 async function createWorktree(repoDir, taskId, o = {}) {
   const branch = `subharness/${taskId.slice(0, 12)}`;
   const top = realpathSync((await git(repoDir, ["rev-parse", "--show-toplevel"])).trim());
-  const base = join5(top, ".subharness", "worktrees");
-  const path = join5(base, taskId);
+  const base = join6(top, ".subharness", "worktrees");
+  const path = join6(base, taskId);
   let exists = true;
   try {
     await git(repoDir, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
@@ -38254,12 +38532,12 @@ async function createWorktree(repoDir, taskId, o = {}) {
   if (exists) throw new Error(`branch ${branch} already exists in ${repoDir}; not overwriting it`);
   const common = realpathSync(resolve(repoDir, (await git(repoDir, ["rev-parse", "--git-common-dir"])).trim()));
   ensureExcluded(common);
-  mkdirSync2(base, { recursive: true });
+  mkdirSync3(base, { recursive: true });
   await git(repoDir, ["worktree", "add", "-b", branch, path, "HEAD"]);
   try {
     const gitDir = (o.adminDir ?? adminDir)(common, path);
-    const dotGit = readFileSync3(join5(path, ".git")).toString("base64");
-    return { path, branch, gitDir, dotGit };
+    const dotGit = readFileSync4(join6(path, ".git")).toString("base64");
+    return { path, branch, gitDir, commonDir: common, dotGit };
   } catch (e) {
     await removeWorktree(repoDir, { path, branch }).catch(() => {
     });
@@ -38267,24 +38545,24 @@ async function createWorktree(repoDir, taskId, o = {}) {
   }
 }
 function restoreDotGit(wt) {
-  const file2 = join5(wt.path, ".git");
+  const file2 = join6(wt.path, ".git");
   const original = Buffer.from(wt.dotGit, "base64");
   try {
-    if (lstatSync(file2).isFile() && readFileSync3(file2).equals(original)) return false;
+    if (lstatSync(file2).isFile() && readFileSync4(file2).equals(original)) return false;
   } catch {
   }
-  rmSync(file2, { recursive: true, force: true });
-  writeFileSync2(file2, original, { flag: "wx" });
+  rmSync2(file2, { recursive: true, force: true });
+  writeFileSync3(file2, original, { flag: "wx" });
   return true;
 }
 function adminDir(common, path) {
-  const want = /* @__PURE__ */ new Set([join5(path, ".git"), join5(realpathSync(path), ".git")]);
-  const base = join5(common, "worktrees");
-  const names = readdirSync(base);
+  const want = /* @__PURE__ */ new Set([join6(path, ".git"), join6(realpathSync(path), ".git")]);
+  const base = join6(common, "worktrees");
+  const names = readdirSync2(base);
   const guess = basename(path);
   for (const name of [guess, ...names.filter((n) => n !== guess)]) {
     try {
-      if (want.has(readFileSync3(join5(base, name, "gitdir"), "utf8").trim())) return join5(base, name);
+      if (want.has(readFileSync4(join6(base, name, "gitdir"), "utf8").trim())) return join6(base, name);
     } catch {
     }
   }
@@ -38337,13 +38615,13 @@ async function projectOutwardSymlinks(dir) {
 }
 function linksLeaving(dir, lsFiles, excludeDotGit) {
   const root = realpathSync(dir);
-  const dotGit = join5(root, ".git");
+  const dotGit = join6(root, ".git");
   const bad = [];
   for (const entry of lsFiles.split("\0")) {
     const tab = entry.indexOf("	");
     if (tab < 0 || !entry.startsWith("120000 ")) continue;
     const rel = entry.slice(tab + 1);
-    const link = join5(root, rel);
+    const link = join6(root, rel);
     try {
       const target = readlinkSync(link);
       if (isAbsolute2(target) || target.split(/[\\/]+/).includes("..")) throw new Error("absolute or ..");
@@ -38662,13 +38940,13 @@ function shapeFromClientInfo(name) {
 import { randomBytes as randomBytes2 } from "node:crypto";
 import { realpathSync as realpathSync3, statSync as statSync4 } from "node:fs";
 import { homedir as homedir4 } from "node:os";
-import { basename as basename2, dirname as dirname3, join as join7, resolve as resolve3, sep as sep3 } from "node:path";
+import { basename as basename2, dirname as dirname4, join as join8, resolve as resolve3, sep as sep3 } from "node:path";
 
 // src/configop.ts
 import { execFile as execFile2 } from "node:child_process";
 import { existsSync as existsSync4 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
-import { dirname as dirname2, join as join6 } from "node:path";
+import { dirname as dirname3, join as join7 } from "node:path";
 var KNOWN_SETTINGS = /* @__PURE__ */ new Set([
   "SUBHARNESS_ALLOW_BROAD_DIR",
   "SUBHARNESS_CLIENT_TYPE",
@@ -38689,6 +38967,8 @@ var KNOWN_SETTINGS = /* @__PURE__ */ new Set([
   "SUBHARNESS_READ_MODEL",
   "SUBHARNESS_READ_STEPS",
   "SUBHARNESS_SERVER",
+  "SUBHARNESS_SHELL_ALLOW",
+  "SUBHARNESS_SHELL_MODES",
   "SUBHARNESS_STALL_STEPS",
   "SUBHARNESS_STATE_DIR",
   "SUBHARNESS_TIMEOUT"
@@ -38723,7 +39003,7 @@ async function configReport(deps, a) {
   if (!configDir && priv) {
     configDir = await debugConfigDir(deps, env);
     if (!configDir) {
-      configDir = env.XDG_CONFIG_HOME ? join6(env.XDG_CONFIG_HOME, "opencode") : join6(homedir3(), ".config", "opencode");
+      configDir = env.XDG_CONFIG_HOME ? join7(env.XDG_CONFIG_HOME, "opencode") : join7(homedir3(), ".config", "opencode");
       guess = true;
     }
   }
@@ -38758,7 +39038,16 @@ async function configReport(deps, a) {
       catalogue = { heading: `All ${facts.integrations.length} known providers`, lines: catalogueLines(facts.integrations, [], Infinity) };
     }
   }
+  let sandbox = (deps.sandboxStatus ?? (() => hostSandboxStatus(cfg.server.kind)))();
+  if (priv && facts) sandbox = applyPluginState(sandbox, await backend.sandboxPlugin?.(process.cwd()).catch(() => void 0));
   return formatReport({
+    shell: {
+      modes: cfg.shellModes,
+      allow: cfg.shellAllow,
+      platform: process.platform,
+      legacyEditorShell: cfg.legacyEditorShell,
+      sandbox
+    },
     settings,
     binary: cfg.opencodeBin,
     version: facts?.version,
@@ -38782,15 +39071,15 @@ function legacyLines(cfg, platform = process.platform) {
   const old = cfg.legacyDir;
   if (!old || old === cfg.dirs.state) return [];
   const out = [];
-  const from = join6(old, "opencode", "data", "opencode", "auth.json");
+  const from = join7(old, "opencode", "data", "opencode", "auth.json");
   if (existsSync4(from)) {
-    const to = join6(cfg.dirs.server.XDG_DATA_HOME, "opencode", "auth.json");
-    const dir = dirname2(to);
+    const to = join7(cfg.dirs.server.XDG_DATA_HOME, "opencode", "auth.json");
+    const dir = dirname3(to);
     const q = (v) => `'${v.replace(/'/g, "'\\''")}'`;
     const cmd = platform === "win32" ? `(if not exist "${dir}" mkdir "${dir}") && copy "${from}" "${to}"` : `mkdir -p ${q(dir)} && cp ${q(from)} ${q(to)}`;
     out.push(`saved keys are still in the old folder ${old}; subharness no longer reads them. To keep them (overwrites any keys saved since): ${cmd}`);
   }
-  if (existsSync4(join6(old, "tasks.json"))) out.push(`an old task list (tasks.json) is in ${old}; its tasks are not shown. Delete it when you no longer need it`);
+  if (existsSync4(join7(old, "tasks.json"))) out.push(`an old task list (tasks.json) is in ${old}; its tasks are not shown. Delete it when you no longer need it`);
   return out;
 }
 
@@ -38903,6 +39192,35 @@ var WAIT_HINT = "call wait with this task_id";
 var BACKGROUND_TEXT = `Moved to the background; ${WAIT_HINT}.`;
 var ToolError = class extends Error {
 };
+var NOT_OURS = "this opencode server is not subharness's own private server";
+function resolveShell(requested, kind, cfg) {
+  let note;
+  let mode = requested;
+  if (mode === void 0) {
+    if (kind === "private") mode = cfg.shellModes.includes("sandbox") ? "sandbox" : "none";
+    else {
+      mode = "none";
+      note = `Shell: none (the default here): ${NOT_OURS}, so subharness can't add its sandbox and uses the server as you configured it.`;
+    }
+  }
+  if (mode === "sandbox" && kind !== "private") {
+    throw new ToolError(`shell: "sandbox" is not available: ${NOT_OURS}, so the sandbox can't be added to it; subharness uses it as you configured it. Use shell "none", "allowlist" or "unsandboxed"`);
+  }
+  if (mode === "unsandboxed" && kind === "private") {
+    throw new ToolError(`shell: "unsandboxed" is refused: subharness's private opencode server is always sandboxed; use shell "sandbox" or "allowlist"`);
+  }
+  if (!cfg.shellModes.includes(mode)) {
+    throw new ToolError(`shell: "${mode}" is not allowed by SUBHARNESS_SHELL_MODES (allowed: ${cfg.shellModes.join(", ")})`);
+  }
+  if (mode === "allowlist" && !cfg.shellAllow.length) {
+    throw new ToolError(`shell: "allowlist" needs SUBHARNESS_SHELL_ALLOW (a comma list of shell command patterns), which is empty`);
+  }
+  return note ? { mode, note } : { mode };
+}
+function sandboxPaths(wt) {
+  if (!wt.gitDir) return void 0;
+  return worktreeGitPaths(wt.commonDir ?? dirname4(dirname4(wt.gitDir)), basename2(wt.gitDir));
+}
 function errorText2(e) {
   let msg = e instanceof Error ? e.message : String(e);
   if (e instanceof BackendUnavailable && !msg.includes("SUBHARNESS_OPENCODE_BIN") && !msg.includes("SUBHARNESS_HTTP_TIMEOUT_MS")) {
@@ -38957,10 +39275,10 @@ function pathForms(p) {
   const tail = [];
   for (; ; ) {
     try {
-      const real2 = join7(realpathSync3(head), ...tail);
+      const real2 = join8(realpathSync3(head), ...tail);
       return real2 === abs ? [abs] : [abs, real2];
     } catch {
-      const up = dirname3(head);
+      const up = dirname4(head);
       if (up === head) return [abs];
       tail.unshift(basename2(head));
       head = up;
@@ -39087,7 +39405,7 @@ ${statusLine(rec)}`, [rec], true));
   };
   const adopt = async (id, description) => {
     const dir = await backend.sessionDirectory(id);
-    const worktrees = pathForms(join7(cfg.stateDir, "worktrees"));
+    const worktrees = pathForms(join8(cfg.stateDir, "worktrees"));
     const dirs = pathForms(dir);
     if (dirs.some((d) => isSubharnessWorktreePath(d) || worktrees.some((w) => d === w || d.startsWith(w + sep3)))) {
       throw new ToolError(`task ${id}: this was an editing task whose record expired; start a new task (its session worked in ${dir})`);
@@ -39109,20 +39427,42 @@ ${statusLine(rec)}`, [rec], true));
       counters: { steps: 0, edits: 0, compactions: 0, nudges: 0 }
     };
   };
+  const checkInPlaceSymlinks = async (dir) => {
+    if (!await isGitWorkTree(dir)) return;
+    let links;
+    try {
+      links = await projectOutwardSymlinks(dir);
+    } catch (e) {
+      links = [`(could not check: ${e instanceof Error ? e.message : String(e)})`];
+    }
+    if (links.length) {
+      throw new ToolError(
+        `editing refused: the project tracks symlinks that lead outside it, through which an editing agent could change files elsewhere: ${links.join(", ")}. Remove or retarget them, or run read-only.`
+      );
+    }
+  };
+  const sandboxLine = async (mode, dir) => {
+    if (cfg.server.kind !== "private" || mode !== "sandbox" && mode !== "allowlist") return void 0;
+    const host = (deps.sandboxStatus ?? (() => hostSandboxStatus(cfg.server.kind)))();
+    if (host.state === "unavailable") return `Warning: the shell runs without OS sandboxing: ${host.why} (the sandbox is in permissive mode).`;
+    const plugin = await backend.sandboxPlugin?.(dir).catch(() => void 0);
+    const st = applyPluginState(host, plugin);
+    return st.state === "not-loaded" && st.unconfined ? `Warning: the shell runs without OS sandboxing: ${st.why}.` : void 0;
+  };
   return {
     async agent(args, extra) {
-      const agent = args.subagent_type ?? (args.isolation ? EDITOR : READER);
+      const wantWorktree = args.worktree;
+      const agent = args.subagent_type ?? READER;
       if (!PLUGIN_AGENTS.includes(agent)) {
         throw new ToolError(
-          `subagent_type "${agent}" is not available: subharness v0.1 runs only ${READER} (read-only) and ${EDITOR} (with isolation: "worktree"), whose permissions it sets itself; opencode's own agents can't be confined reliably`
+          `subagent_type "${agent}" is not available: subharness runs only ${READER} (read-only) and ${EDITOR} (with worktree: true or false), whose permissions it sets itself; opencode's own agents can't be confined reliably`
         );
       }
-      if (agent === READER && args.isolation) {
-        throw new ToolError(`${READER} is read-only and needs no worktree; drop isolation, or use ${EDITOR} to change files`);
+      const editing = agent === EDITOR;
+      if (editing && wantWorktree === void 0) {
+        throw new ToolError(`${EDITOR} changes files: set worktree: true to run it in a new git worktree on its own branch, or worktree: false to let it work in cwd`);
       }
-      if (agent === EDITOR && !args.isolation) {
-        throw new ToolError(`${EDITOR} changes files; set isolation: "worktree" to run it in its own git worktree (only ${READER} runs without isolation)`);
-      }
+      const useWorktree = editing && wantWorktree === true;
       if (args.cwd !== void 0) {
         let isDir2 = false;
         try {
@@ -39134,12 +39474,14 @@ ${statusLine(rec)}`, [rec], true));
       const dir = resolveProjectDir(args.cwd, await roots(), deps.processCwd);
       if (!dir) throw new ToolError("no usable project directory: pass cwd");
       checkNotBroad(dir);
-      if (args.isolation && !await isGitWorkTree(dir)) {
-        throw new ToolError(`isolation: "worktree" needs a git work tree, and ${dir} is not inside one; run read-only (no isolation) or pick a git repository as cwd`);
+      const shell = editing ? resolveShell(args.shell, cfg.server.kind, cfg) : void 0;
+      if (useWorktree && !await isGitWorkTree(dir)) {
+        throw new ToolError(`worktree: true needs a git work tree, and ${dir} is not inside one; use worktree: false to edit in place, or pick a git repository as cwd`);
       }
+      if (editing && !useWorktree) await checkInPlaceSymlinks(dir);
       await backend.start();
       await checkAgentAvailable(agent, dir);
-      const mode = agent === READER ? "read" : "edit";
+      const mode = editing ? "edit" : "read";
       let model;
       if (args.model !== void 0) {
         let r = resolveModel(args.model, await backend.models(dir), cfg.preferredProviders);
@@ -39154,7 +39496,8 @@ ${statusLine(rec)}`, [rec], true));
         model = cfg.readModel;
       }
       let worktree;
-      if (args.isolation) {
+      let wtPaths;
+      if (useWorktree) {
         worktree = await createWorktree(dir, `w${randomBytes2(6).toString("hex")}`);
         let links;
         try {
@@ -39170,21 +39513,27 @@ ${statusLine(rec)}`, [rec], true));
             cleanup = ` The worktree could not be removed (${e instanceof Error ? e.message : String(e)}): remove ${worktree.path} and branch ${worktree.branch} by hand.`;
           }
           throw new ToolError(
-            `isolation refused: the repository tracks symlinks that lead outside the worktree, through which an editing agent could change files elsewhere: ${links.join(", ")}. Remove or retarget them, or run read-only (no isolation).${cleanup}`
+            `worktree refused: the repository tracks symlinks that lead outside the worktree, through which an editing agent could change files elsewhere: ${links.join(", ")}. Remove or retarget them, or run read-only.${cleanup}`
           );
         }
       }
       const sessionCwd = worktree?.path ?? dir;
       let id;
       try {
+        if (worktree && backend.sandbox) {
+          wtPaths = sandboxPaths(worktree);
+          if (wtPaths) await backend.sandbox.add(wtPaths);
+        }
         id = await backend.createSession({
           cwd: sessionCwd,
           title: args.description,
-          ...worktree ? { permissions: isolationRules(cfg.editorShell) } : {}
+          ...shell ? { permissions: sessionRules({ shell: shell.mode, allow: cfg.shellAllow }) } : {}
         });
         if (!TASK_ID.test(id)) throw new ToolError(`opencode returned an unusable session id "${id}"`);
       } catch (e) {
         if (worktree) {
+          if (wtPaths) await backend.sandbox?.remove(wtPaths).catch(() => {
+          });
           try {
             await removeWorktree(dir, worktree);
           } catch (r) {
@@ -39205,12 +39554,11 @@ ${statusLine(rec)}`, [rec], true));
         counters: { steps: 0, edits: 0, compactions: 0, nudges: 0 }
       };
       if (model !== void 0) rec.model = model;
-      if (worktree) {
-        rec.worktree = worktree;
-        rec.editorShell = cfg.editorShell;
-      }
+      if (worktree) rec.worktree = worktree;
+      if (shell) rec.shell = shell.mode;
       if (args.max_turns !== void 0) rec.maxTurns = args.max_turns;
-      const warning = worktree ? void 0 : await symlinkWarning(dir);
+      const notes = [mode === "read" ? await symlinkWarning(dir) : void 0, shell?.note, shell ? await sandboxLine(shell.mode, sessionCwd) : void 0];
+      const warning = notes.filter(Boolean).join("\n") || void 0;
       const promise2 = startRun(rec, args.prompt);
       return foreground(rec, promise2, args.run_in_background, extra, warning);
     },
@@ -39232,18 +39580,20 @@ ${statusLine(rec)}`, [rec], true));
         if (!PLUGIN_AGENTS.includes(rec.agent)) {
           throw new ToolError(`task ${id} uses ${rec.agent}, which subharness v0.1 no longer runs; start a new task with ${READER} or ${EDITOR}`);
         }
-        if (rec.agent === EDITOR && !rec.worktree) {
-          throw new ToolError(`task ${id} uses ${rec.agent} without a worktree; only ${READER} runs outside one, so start a new task with isolation: "worktree"`);
-        }
         if (!rec.worktree) checkNotBroad(rec.cwd);
+        const editing = rec.mode === "edit";
+        const shell = editing ? resolveShell(rec.shell ?? "none", cfg.server.kind, cfg) : void 0;
+        if (editing && !rec.worktree) await checkInPlaceSymlinks(rec.cwd);
         await backend.start();
         await checkAgentAvailable(rec.agent, rec.cwd);
-        if (rec.worktree) {
-          await backend.setSessionPermissions(id, isolationRules(cfg.editorShell));
-          rec.editorShell = cfg.editorShell;
+        if (shell) {
+          const paths = rec.worktree && backend.sandbox ? sandboxPaths(rec.worktree) : void 0;
+          if (paths) await backend.sandbox.add(paths);
+          await backend.setSessionPermissions(id, sessionRules({ shell: shell.mode, allow: cfg.shellAllow }));
+          rec.shell = shell.mode;
         }
         delete rec.result;
-        warning = rec.worktree ? void 0 : await symlinkWarning(rec.cwd);
+        warning = shell ? await sandboxLine(shell.mode, rec.cwd) : await symlinkWarning(rec.cwd);
         promise2 = startRun(rec, args.message);
       } finally {
         reserved.delete(id);
@@ -39375,7 +39725,7 @@ ${finalReport(rec, idLabel)}`, [rec]);
       return opResult(`Tasks:
 ${lines.join("\n")}
 
-Agent types: ${READER} (read-only, the default), ${EDITOR} (edits; needs isolation: "worktree").`, tasks);
+Agent types: ${READER} (read-only, the default), ${EDITOR} (edits; needs worktree: true or false).`, tasks);
     },
     async models(args) {
       const words = (args.filter ?? "").toLowerCase().split(/\s+/).filter(Boolean);
@@ -39403,11 +39753,22 @@ var READER_TYPES = /* @__PURE__ */ new Set([
   "subagent_general",
   READER
 ]);
-function mapAgentType(name, editing) {
-  if (name === EDITOR || editing && (name === void 0 || READER_TYPES.has(name))) return { subagent_type: EDITOR, isolation: "worktree" };
-  if (name === void 0 || READER_TYPES.has(name)) return { subagent_type: READER };
+function mapAgentType(name, editing, worktree) {
+  if (editing && worktree === false) throw new ToolError('isolation: "worktree" and worktree: false disagree; set one');
+  const wt = editing || worktree === true ? true : worktree;
+  if (name !== void 0 && READER_TYPES.has(name) && !editing && worktree === true) {
+    throw new ToolError(`worktree: true is not valid for the read-only agent type "${name}": ask for the editor with the agent type ${EDITOR} (or the harness's own isolation: "worktree"), or leave worktree out to stay read-only`);
+  }
+  if (name === EDITOR) return { subagent_type: EDITOR, worktree: wt ?? true };
+  if (name === void 0 || READER_TYPES.has(name)) return wt === true ? { subagent_type: EDITOR, worktree: true } : { subagent_type: READER };
   return { subagent_type: name };
 }
+var worktreeField = external_exports.boolean().optional().describe(
+  "Editor only: true works in a new git worktree on its own branch, false edits the project directory itself"
+);
+var shellField = external_exports.enum(SHELL_MODES).optional().describe(
+  "Editor only: its shell mode (none, sandbox, allowlist or unsandboxed); default sandbox on subharness's private server, none on a shared or URL server"
+);
 function firstWords(prompt) {
   const w = prompt.trim().split(/\s+/).filter(Boolean).slice(0, 5).join(" ");
   return w || "subagent task";
@@ -39466,8 +39827,8 @@ function registerModels(server2, ops, spawn3, name = "models") {
   }, tool(async (a) => (await ops.models(a)).text));
 }
 var RESUME_REFUSAL = "resume continues the existing task; its agent and worktree can't change";
-async function checkResume(ops, id, agentType, isolation, model) {
-  if (isolation) throw new ToolError(RESUME_REFUSAL);
+async function checkResume(ops, id, agentType, isolation, model, more = {}) {
+  if (isolation || more.worktree !== void 0 || more.shell !== void 0) throw new ToolError(RESUME_REFUSAL);
   if (model !== void 0) throw new ToolError("resume keeps the task's model; model can't change");
   if (agentType === void 0) return;
   const wanted = mapAgentType(agentType, false).subagent_type;
@@ -39495,7 +39856,7 @@ function agentList(records, empty) {
   return `Agents:
 ${lines.join("\n")}
 
-Agent types: ${READER} (read-only, the default), ${EDITOR} (edits; needs isolation: "worktree").`;
+Agent types: ${READER} (read-only, the default), ${EDITOR} (edits; needs worktree: true or false).`;
 }
 var NOW_S = 1e-3;
 function registerReadTool(server2, ops, cfg, t) {
@@ -39535,11 +39896,14 @@ function register(server2, ops, cfg) {
       task: external_exports.string().min(1).describe("The full task: the subagent sees nothing of this conversation"),
       model: external_exports.string().optional().describe('Model as "provider/model[#variant]" or loose words (see models)'),
       isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files"),
+      worktree: worktreeField,
+      shell: shellField,
       run_in_background: external_exports.boolean().optional().describe("Return a task_id at once instead of waiting")
     }
   }, tool(async (a, extra) => {
     const r = await ops.agent({
-      ...mapAgentType(void 0, a.isolation === "worktree"),
+      ...mapAgentType(void 0, a.isolation === "worktree", a.worktree),
+      shell: a.shell,
       prompt: `${a.systemPrompt}
 
 ${a.task}`,
@@ -39566,6 +39930,8 @@ function register2(server2, ops, cfg) {
       agent_type: external_exports.string().optional().describe("explore or default (read-only); subharness-editor edits"),
       model: external_exports.string().optional().describe('Model as "provider/model[#variant]" or loose words (see models)'),
       isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files"),
+      worktree: worktreeField,
+      shell: shellField,
       fork_context: unsupported("Fork this conversation into the subagent"),
       reasoning_effort: unsupported("Reasoning effort"),
       items: unsupported("Structured input items")
@@ -39573,7 +39939,8 @@ function register2(server2, ops, cfg) {
   }, tool(async (a, extra) => {
     refuseNative(a, ["fork_context", "reasoning_effort", "items"]);
     const r = await ops.agent({
-      ...mapAgentType(a.agent_type, a.isolation === "worktree"),
+      ...mapAgentType(a.agent_type, a.isolation === "worktree", a.worktree),
+      shell: a.shell,
       prompt: a.message,
       description: firstWords(a.message),
       model: a.model,
@@ -39651,7 +40018,9 @@ function register3(server2, ops, cfg) {
         Role: external_exports.string().min(1).describe("A 2-5 word description of the subagent's role"),
         Prompt: external_exports.string().min(1).describe("A clear, actionable task description for the subagent"),
         Workspace: external_exports.enum(["inherit", "branch"]).optional().describe("inherit (default): read-only; branch: isolated git worktree so it may edit"),
-        Model: external_exports.string().optional().describe('Model as "provider/model[#variant]" or loose words (see models)')
+        Model: external_exports.string().optional().describe('Model as "provider/model[#variant]" or loose words (see models)'),
+        Worktree: worktreeField,
+        Shell: shellField
       }).strict()).min(1).max(8).describe("Subagents to launch concurrently")
     }
   }, tool(async (a, extra) => {
@@ -39661,7 +40030,8 @@ function register3(server2, ops, cfg) {
     for (const s of a.Subagents) {
       try {
         const r = await ops.agent({
-          ...mapAgentType(s.TypeName === "self" ? READER : s.TypeName, s.Workspace === "branch"),
+          ...mapAgentType(s.TypeName === "self" ? READER : s.TypeName, s.Workspace === "branch", s.Worktree),
+          shell: s.Shell,
           prompt: s.Prompt,
           description: s.Role,
           model: s.Model,
@@ -39747,15 +40117,18 @@ function register4(server2, ops, cfg) {
       model: external_exports.string().optional().describe('Model as "provider/model[#variant]" or loose words (see models)'),
       run_in_background: external_exports.boolean().optional().describe("Run in the background and return the agent ID at once"),
       resume: external_exports.string().optional().describe("An agent ID to continue; prompt becomes its next message"),
-      isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the agent may edit files")
+      isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the agent may edit files"),
+      worktree: worktreeField,
+      shell: shellField
     }
   }, tool(async (a, extra) => {
     if (a.resume) {
-      await checkResume(ops, a.resume, a.subagent_type === "plan" ? "explore" : a.subagent_type, a.isolation, a.model);
+      await checkResume(ops, a.resume, a.subagent_type === "plan" ? "explore" : a.subagent_type, a.isolation, a.model, { worktree: a.worktree, shell: a.shell });
       return started2(await ops.sendMessage({ task_id: a.resume, message: a.prompt, run_in_background: a.run_in_background }, extra));
     }
     return started2(await ops.agent({
-      ...mapAgentType(a.subagent_type === "plan" ? "explore" : a.subagent_type, a.isolation === "worktree"),
+      ...mapAgentType(a.subagent_type === "plan" ? "explore" : a.subagent_type, a.isolation === "worktree", a.worktree),
+      shell: a.shell,
       prompt: a.prompt,
       description: a.description,
       model: a.model,
@@ -39799,12 +40172,15 @@ function register5(server2, ops, cfg) {
       agent_type: external_exports.string().optional().describe("explore or general-purpose (read-only); subharness-editor edits"),
       model: external_exports.string().optional().describe('Model as "provider/model[#variant]" or loose words (see models)'),
       mode: external_exports.enum(["sync", "background"]).optional().describe("sync (default) or background"),
-      isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files")
+      isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files"),
+      worktree: worktreeField,
+      shell: shellField
     }
   }, tool(async (a, extra) => {
     const asked = a.mode === "background";
     return started(await ops.agent({
-      ...mapAgentType(a.agent_type, a.isolation === "worktree"),
+      ...mapAgentType(a.agent_type, a.isolation === "worktree", a.worktree),
+      shell: a.shell,
       prompt: a.prompt,
       description: a.description,
       model: a.model,
@@ -39860,18 +40236,21 @@ function register6(server2, ops, cfg) {
       resume: external_exports.string().optional().describe("A task_id to continue instead of starting a new task"),
       run_in_background: external_exports.boolean().optional().describe("Return a task_id at once instead of waiting"),
       isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files"),
+      worktree: worktreeField,
+      shell: shellField,
       attachments: unsupported("Image attachments")
     }
   }, tool(async (a, extra) => {
     refuseNative(a, ["attachments"]);
     if (a.resume) {
-      await checkResume(ops, a.resume, a.subagent_type === "generalPurpose" ? void 0 : a.subagent_type, a.isolation, a.model);
+      await checkResume(ops, a.resume, a.subagent_type === "generalPurpose" ? void 0 : a.subagent_type, a.isolation, a.model, { worktree: a.worktree, shell: a.shell });
       const r2 = await ops.sendMessage({ task_id: a.resume, message: a.prompt, run_in_background: a.run_in_background }, extra);
       return { content: [{ type: "text", text: r2.text }], isError: failed(r2) ? true : void 0 };
     }
     const type = a.subagent_type === "generalPurpose" ? "general-purpose" : a.subagent_type;
     const r = await ops.agent({
-      ...mapAgentType(type, a.isolation === "worktree"),
+      ...mapAgentType(type, a.isolation === "worktree", a.worktree),
+      shell: a.shell,
       prompt: a.prompt,
       description: a.description,
       model: a.model,
@@ -39896,15 +40275,18 @@ function register7(server2, ops, cfg) {
       is_background: external_exports.boolean().optional().describe("Run in the background and return the agent_id at once"),
       resume: external_exports.string().optional().describe("An agent_id to continue instead of starting a new subagent"),
       model: external_exports.string().optional().describe('Model as "provider/model[#variant]" or loose words (see models)'),
-      isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files")
+      isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files"),
+      worktree: worktreeField,
+      shell: shellField
     }
   }, tool(async (a, extra) => {
     if (a.resume) {
-      await checkResume(ops, a.resume, a.profile, a.isolation, a.model);
+      await checkResume(ops, a.resume, a.profile, a.isolation, a.model, { worktree: a.worktree, shell: a.shell });
       return started3(await ops.sendMessage({ task_id: a.resume, message: a.prompt, run_in_background: a.is_background }, extra));
     }
     return started3(await ops.agent({
-      ...mapAgentType(a.profile, a.isolation === "worktree"),
+      ...mapAgentType(a.profile, a.isolation === "worktree", a.worktree),
+      shell: a.shell,
       prompt: a.prompt,
       description: a.title,
       model: a.model,
@@ -39933,11 +40315,14 @@ function register8(server2, ops, cfg) {
       prompt: external_exports.string().min(1).describe("The full task: the subagent sees nothing of this conversation"),
       model: external_exports.string().optional().describe('Model as "provider/model[#variant]" or loose words (see models)'),
       isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files"),
+      worktree: worktreeField,
+      shell: shellField,
       run_in_background: external_exports.boolean().optional().describe("Return a task_id at once instead of waiting")
     }
   }, tool(async (a, extra) => {
     const r = await ops.agent({
-      ...mapAgentType(a.agent_name, a.isolation === "worktree"),
+      ...mapAgentType(a.agent_name, a.isolation === "worktree", a.worktree),
+      shell: a.shell,
       prompt: a.prompt,
       description: firstWords(a.prompt),
       model: a.model,
@@ -39959,18 +40344,29 @@ var gemini = { id: "gemini", register: register8 };
 var result = (r) => ({ content: [{ type: "text", text: r.text }], isError: failed(r) ? true : void 0 });
 function register9(server2, ops, cfg) {
   server2.registerTool("agent", {
-    description: `Start a subagent on an opencode model to do a task and return its report. By default it is read-only (${READER}): it reads, searches and answers but cannot change files. To let it change files set isolation: "worktree": it then works as ${EDITOR} in a new git worktree on its own branch and the report lists the changed files; your working tree is never touched. Calls that take longer than the foreground limit move to the background and return a task_id for wait.`,
+    description: `Start a subagent on an opencode model to do a task and return its report. By default it is read-only (${READER}): it reads, searches and answers but cannot change files. To let it change files set role: "editor": it then works as ${EDITOR}, in a new git worktree on its own branch (worktree: true) or in the project directory (worktree: false), and the report lists the changed files. Calls that take longer than the foreground limit move to the background and return a task_id for wait.`,
     inputSchema: {
       prompt: external_exports.string().min(1).describe("The full task: the subagent sees nothing of this conversation"),
       description: external_exports.string().min(1).describe("A short (3-5 word) description of the task"),
-      subagent_type: external_exports.string().optional().describe(`${READER} (default, read-only) or ${EDITOR} (needs isolation: "worktree"); no other type in v0.1`),
+      role: external_exports.enum(["reader", "editor"]).optional().describe(`reader (default, read-only, ${READER}) or editor (${EDITOR}; needs worktree true or false)`),
+      subagent_type: external_exports.string().optional().describe(`Alias of role: ${READER} or ${EDITOR}`),
       model: external_exports.string().optional().describe('Model as "provider/model[#variant]" or loose words such as "opus 5.5" (see models)'),
       run_in_background: external_exports.boolean().optional().describe("Return a task_id at once instead of waiting"),
-      isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files"),
+      worktree: worktreeField,
+      shell: shellField,
       cwd: external_exports.string().optional().describe("Project directory (default: the client's first root, else the server's directory)"),
       max_turns: external_exports.number().int().positive().optional().describe("Stop after this many model steps")
     }
-  }, tool(async (a, extra) => result(await ops.agent(a, extra))));
+  }, tool(async ({ role, ...a }, extra) => {
+    if (role !== void 0) {
+      const wanted = role === "editor" ? EDITOR : READER;
+      if (a.subagent_type !== void 0 && a.subagent_type !== wanted) {
+        throw new ToolError(`role ${role} and subagent_type ${a.subagent_type} disagree; give one`);
+      }
+      a.subagent_type = wanted;
+    }
+    return result(await ops.agent(a, extra));
+  }));
   server2.registerTool("send_message", {
     description: "Send a follow-up message to a finished, stopped or interrupted task: the same subagent session continues with its earlier context. Also accepts an opencode session id this server has not seen (taken over read-only).",
     inputSchema: {
@@ -40022,21 +40418,24 @@ function register10(server2, ops, cfg) {
         'Isolation mode: "none" (default, a read-only reader) or "worktree" (an editor in its own git worktree; its edits do not affect your workspace).'
       ),
       resume_from: external_exports.string().nullable().optional().describe("Resume from a previously completed subagent's conversation. Pass the subagent_id returned by a prior spawn_subagent call."),
+      worktree: external_exports.boolean().nullable().optional().describe("Editor only: true works in a new git worktree (the same as isolation worktree); false stays a reader"),
+      shell: shellField.nullable(),
       cwd: external_exports.string().nullable().optional().describe('Explicit project directory for the subagent. Mutually exclusive with isolation="worktree". Not allowed with resume_from.'),
       model: external_exports.string().nullable().optional().describe('Optional model as "provider/model[#variant]" or loose words (see models). Do not pass if resume_from is set.')
     }
   }, tool(async (a, extra) => {
-    const worktree = a.isolation === "worktree";
+    const worktree = a.isolation === "worktree" || a.worktree === true;
     const background = a.background ?? true;
     if (a.cwd != null && a.cwd !== "" && worktree) throw new ToolError('cwd and isolation: "worktree" are mutually exclusive');
     if (a.resume_from === "") throw new ToolError("resume_from is empty: pass the subagent_id of an earlier subagent, or leave it out");
     if (a.resume_from != null) {
       if (a.cwd != null) throw new ToolError("cwd can't be used with resume_from: the resumed subagent keeps its directory");
-      await checkResume(ops, a.resume_from, void 0, worktree ? "worktree" : void 0, a.model ?? void 0);
+      await checkResume(ops, a.resume_from, void 0, worktree ? "worktree" : void 0, a.model ?? void 0, { worktree: a.worktree ?? void 0, shell: a.shell ?? void 0 });
       return started4(await ops.sendMessage({ task_id: a.resume_from, message: a.prompt, run_in_background: background }, extra), background, true);
     }
     return started4(await ops.agent({
-      ...mapAgentType(void 0, worktree),
+      ...mapAgentType(void 0, a.isolation === "worktree", a.worktree ?? void 0),
+      shell: a.shell ?? void 0,
       prompt: a.prompt,
       description: a.description,
       model: a.model ?? void 0,
@@ -40103,7 +40502,7 @@ function registerTools(server2, deps, shape = "generic") {
 function serverVersion() {
   if (true) return "0.4.0";
   const url2 = new URL("../../plugin.config.json", import.meta.url);
-  return JSON.parse(readFileSync4(url2, "utf8")).version;
+  return JSON.parse(readFileSync5(url2, "utf8")).version;
 }
 var chosen = /* @__PURE__ */ new WeakMap();
 function chosenShape(server2) {
@@ -40140,11 +40539,11 @@ function prepareLateTools(server2, fallback) {
   }
 }
 function defaultBackend(cfg) {
-  return new OpencodeBackend(cfg, cfg.server.kind === "private" ? pluginAgents({ editorShell: cfg.editorShell }) : {});
+  return new OpencodeBackend(cfg, cfg.server.kind === "private" ? pluginAgents() : {});
 }
 function createServer2(deps = {}) {
   const cfg = deps.cfg ?? loadConfig(process.env);
-  const registry2 = deps.registry ?? TaskRegistry.load(join8(cfg.stateDir, "tasks.json"));
+  const registry2 = deps.registry ?? TaskRegistry.load(join9(cfg.stateDir, "tasks.json"));
   registry2.markRunningInterrupted();
   checkInterruptedWorktrees(registry2);
   registry2.prune();
@@ -40158,6 +40557,7 @@ function createServer2(deps = {}) {
     progressMs: deps.progressMs,
     stopGraceMs: deps.stopGraceMs,
     env: deps.env,
+    sandboxStatus: deps.sandboxStatus,
     argv1: process.argv[1]
   };
   const log = deps.log ?? ((line) => void process.stderr.write(`${line}

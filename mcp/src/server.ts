@@ -18,6 +18,7 @@ import type { ShapeSource } from "./client.ts";
 import type { ShapeId } from "./shapes/index.ts";
 import { registerTools } from "./tools.ts";
 import type { ToolDeps } from "./ops.ts";
+import type { SandboxStatus } from "./sandbox.ts";
 
 // Set by scripts/bundle.mjs from plugin.config.json; undefined when run unbundled.
 declare const __SUBHARNESS_VERSION__: string | undefined;
@@ -43,6 +44,8 @@ export interface Deps {
   env: NodeJS.ProcessEnv;
   /** Writes one line to stderr (default: process.stderr). */
   log: (line: string) => void;
+  /** Whether the OS sandbox can work here (default: probed once per process). */
+  sandboxStatus: () => SandboxStatus;
 }
 
 const chosen = new WeakMap<McpServer, { id: ShapeId; source: ShapeSource }>();
@@ -93,7 +96,7 @@ function prepareLateTools(server: McpServer, fallback: () => void): void {
 
 /** The opencode backend for a config: our agents are injected only into a private server. */
 export function defaultBackend(cfg: Config): Backend {
-  return new OpencodeBackend(cfg, cfg.server.kind === "private" ? pluginAgents({ editorShell: cfg.editorShell }) : {});
+  return new OpencodeBackend(cfg, cfg.server.kind === "private" ? pluginAgents() : {});
 }
 
 /**
@@ -119,6 +122,7 @@ export function createServer(deps: Partial<Deps> = {}): McpServer {
     progressMs: deps.progressMs,
     stopGraceMs: deps.stopGraceMs,
     env: deps.env,
+    sandboxStatus: deps.sandboxStatus,
     argv1: process.argv[1],
   };
   const log = deps.log ?? ((line: string) => void process.stderr.write(`${line}\n`));

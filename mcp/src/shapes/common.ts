@@ -1,7 +1,8 @@
 // Helpers shared by the shapes: agent-type mapping, the first words of a prompt, and the companion tools.
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { Config } from "../config.ts";
+import { SHELL_MODES } from "../config.ts";
+import type { Config, ShellMode } from "../config.ts";
 import { EDITOR, READER, ToolError, failed, pollReport, report, statusLine, tool } from "../ops.ts";
 import type { OpResult, Ops, ToolResult } from "../ops.ts";
 import type { TaskRecord } from "../registry.ts";
@@ -11,15 +12,31 @@ const READER_TYPES = new Set([
 ]);
 
 /**
- * Maps a harness's agent-type name to subharness's. Reader-like names (and none) give the reader unless `editing`;
- * the editor name or `editing` gives the editor in a worktree; any other name passes through unchanged so
- * `ops.agent` refuses it with its usual text.
+ * Maps a harness's agent-type name to subharness's. Reader-like names (and none) give the reader; the editor name
+ * gives the editor (worktree unless `worktree` is false: the editor in cwd). `editing` (the harness's own isolation:
+ * "worktree") lifts a reader-like name to the editor in a worktree; with no name (a shape without agent types) `worktree: true`
+ * does too. An explicit reader-like name with a bare `worktree: true` is an error, and a bare `worktree: false` on one
+ * stays a reader (a request is never silently widened). Any other name passes through unchanged so `ops.agent` refuses it.
  */
-export function mapAgentType(name: string | undefined, editing: boolean): { subagent_type: string; isolation?: "worktree" } {
-  if (name === EDITOR || (editing && (name === undefined || READER_TYPES.has(name)))) return { subagent_type: EDITOR, isolation: "worktree" };
-  if (name === undefined || READER_TYPES.has(name)) return { subagent_type: READER };
+export function mapAgentType(name: string | undefined, editing: boolean, worktree?: boolean): { subagent_type: string; worktree?: boolean } {
+  if (editing && worktree === false) throw new ToolError('isolation: "worktree" and worktree: false disagree; set one');
+  const wt = editing || worktree === true ? true : worktree;
+  // A reader-like name with a bare `worktree: true` asks for two things at once: refuse it rather than pick one.
+  if (name !== undefined && READER_TYPES.has(name) && !editing && worktree === true) {
+    throw new ToolError(`worktree: true is not valid for the read-only agent type "${name}": ask for the editor with the agent type ${EDITOR} (or the harness's own isolation: "worktree"), or leave worktree out to stay read-only`);
+  }
+  if (name === EDITOR) return { subagent_type: EDITOR, worktree: wt ?? true };
+  if (name === undefined || READER_TYPES.has(name)) return wt === true ? { subagent_type: EDITOR, worktree: true } : { subagent_type: READER };
   return { subagent_type: name };
 }
+
+/** The `worktree` parameter every shape declares. */
+export const worktreeField = z.boolean().optional().describe(
+  "Editor only: true works in a new git worktree on its own branch, false edits the project directory itself");
+
+/** The `shell` parameter every shape declares. */
+export const shellField = z.enum(SHELL_MODES as [ShellMode, ...ShellMode[]]).optional().describe(
+  "Editor only: its shell mode (none, sandbox, allowlist or unsandboxed); default sandbox on subharness's private server, none on a shared or URL server");
 
 /** The first five words of `prompt`, or a fixed label when it is blank. */
 export function firstWords(prompt: string): string {
@@ -113,11 +130,13 @@ export function registerModels(server: McpServer, ops: Ops, spawn: string, name 
 const RESUME_REFUSAL = "resume continues the existing task; its agent and worktree can't change";
 
 /**
- * Refuses a resume that also asks for isolation or for another agent type than the task has. A reader-like name is
+ * Refuses a resume that also asks for isolation, a worktree, a shell mode or for another agent type than the task has. A reader-like name is
  * accepted for any task (some harnesses require a type on every call); the editor's name needs an editor task (an unknown id can only be adopted read-only).
  */
-export async function checkResume(ops: Ops, id: string, agentType: string | undefined, isolation: string | undefined, model?: string): Promise<void> {
-  if (isolation) throw new ToolError(RESUME_REFUSAL);
+export async function checkResume(
+  ops: Ops, id: string, agentType: string | undefined, isolation: string | undefined, model?: string, more: { worktree?: boolean; shell?: string } = {},
+): Promise<void> {
+  if (isolation || more.worktree !== undefined || more.shell !== undefined) throw new ToolError(RESUME_REFUSAL);
   if (model !== undefined) throw new ToolError("resume keeps the task's model; model can't change");
   if (agentType === undefined) return;
   const wanted = mapAgentType(agentType, false).subagent_type;
@@ -149,7 +168,7 @@ export function registerAgentIdCompanions(server: McpServer, ops: Ops, spawn: st
 /** Tasks listed with `agent_id` labels, and the two agent types. */
 export function agentList(records: TaskRecord[], empty: string): string {
   const lines = records.length ? taskLines(records, "agent_id") : [empty];
-  return `Agents:\n${lines.join("\n")}\n\nAgent types: ${READER} (read-only, the default), ${EDITOR} (edits; needs isolation: "worktree").`;
+  return `Agents:\n${lines.join("\n")}\n\nAgent types: ${READER} (read-only, the default), ${EDITOR} (edits; needs worktree: true or false).`;
 }
 
 const NOW_S = 0.001;

@@ -81,7 +81,8 @@ The Grok Build Terminal UI (`grok`, xAI's CLI) is detected by its client name, `
 for the plugin; any name a user gives the server matches the `grok-shell-` prefix). Its tool-name prefix is
 `subharness__` (so `subharness__spawn_subagent`), as in Cline, and Grok reaches MCP tools through its
 `search_tool` and `use_tool`, so the model finds them by searching. `spawn_subagent` runs in the background
-by default; `isolation: "none"` (or none) is a read-only reader, `"worktree"` an editor in a git worktree.
+by default; `isolation: "none"` (or none) is a read-only reader, `"worktree"` (or `worktree: true`) an editor in a git
+worktree. The shape has no agent-type field, so a Grok call cannot ask for an editor in the project directory.
 The Grok Build Agents Window is the renamed Cursor desktop app; it and the legacy `cursor-agent` CLI
 use the Cursor plugin form and the `cursor` shape. The app sends the client name `cursor-vscode`
 (verified with Cursor 3.32.25), which selects the `cursor` shape. The `cursor-agent` CLI creates its MCP
@@ -100,7 +101,7 @@ and so is any unknown parameter: nothing is dropped silently.
 
 | Tool | Parameters | What it does |
 |---|---|---|
-| `agent` | `prompt`, `description`, `subagent_type`, `model`, `run_in_background`, `isolation: "worktree"`, `cwd`, `max_turns` | Starts a subagent and returns its report (foreground) or a `task_id` (background). A foreground call that runs past `SUBHARNESS_FOREGROUND_SECONDS` moves to the background. |
+| `agent` | `prompt`, `description`, `role` (`reader` default, `editor`), `subagent_type` (alias of `role`), `worktree` (boolean, required for an editor), `shell` (editors only), `model`, `run_in_background`, `cwd`, `max_turns` | Starts a subagent and returns its report (foreground) or a `task_id` (background). A foreground call that runs past `SUBHARNESS_FOREGROUND_SECONDS` moves to the background. |
 | `send_message` | `task_id`, `message`, `run_in_background` | Continues a finished, stopped or interrupted task with its history (and worktree). |
 | `wait` | `task_id` (one or a list), `timeout_seconds` | Returns the reports of finished tasks; a task still running shows `running`, so call `wait` again. Also waits for tasks another window runs. |
 | `stop` | `task_id` | Interrupts a task and returns what it produced so far. A run that has not settled after 10 s is marked `stopped` and given up on; it may keep running inside opencode for a while, so with its slot already freed more runs than `SUBHARNESS_MAX_TASKS` can briefly be active, and a `send_message` to it right away may find the session still busy. |
@@ -110,6 +111,27 @@ and so is any unknown parameter: nothing is dropped silently.
 
 `model` takes a `provider/model[#variant]` id or loose words (`"kimi k3"`). Tasks are kept for 7
 days; worktrees are never deleted automatically.
+
+### Role, worktree and shell in every shape
+
+The other shapes carry the same three ideas in their own words. The harness's own isolation field
+(`isolation: "worktree"`, Antigravity `Workspace: "branch"`) means `role: editor, worktree: true`; the
+shapes also take `worktree` and `shell` themselves. Rules:
+
+- `role: editor` without `worktree` is an error naming both values. `worktree` and `shell` are ignored
+  for readers.
+- A reader-like type name with a bare `worktree: true` (`agent_type: "explore", worktree: true`) is an **error** telling you to
+  name `subharness-editor` or use the harness's own isolation field: a request is never silently widened.
+- A harness's "no isolation" (Grok's `isolation: "none"`, a bare `worktree: false` on a reader-like
+  type name such as `explore`) stays a **reader**: it is never widened to an editor in the project
+  directory.
+- To get an editor in the project directory (`worktree: false`), name the editor type: `subharness-editor`
+  in the shape's type field (`subagent_type`, `agent_type`, `agent_name`, Devin's `profile`, Antigravity's
+  `TypeName`) with `worktree: false`. Shapes with **no type field** (Grok, Cline) can only ask for an editor in a
+  worktree; to get an editor in the project directory there, set `SUBHARNESS_CLIENT_TYPE=generic` so the
+  server presents the `generic` tools (`role: "editor"`, `worktree: false`).
+- A resume (`send_message` or the shape's resume parameter) reuses the task's stored `role`, `worktree` and `shell`,
+  checks `SUBHARNESS_SHELL_MODES` again, and refuses any of them passed again.
 
 ## Read-only and editing agents
 
@@ -135,30 +157,127 @@ days; worktrees are never deleted automatically.
   `.env`, `.github`) or contain `/.`, and git options that write files or run programs
   (`--output`, `--ext-diff`, `--textconv`, `-c`, `-C`, `--no-index`, pager options and a few more;
   their long prefixes, so for example `git log --oneline` and `git status --short` are refused
-  too, use `-s`). Searching uses opencode's glob and grep tools.
+  too, use `-s`). Revision ranges (`git diff BASE..HEAD`, `A...B`, `--stat`, `-U<n>`) work. The read,
+  glob and grep tools reach dot folders inside the project (`.superpowers/`, `.github/`), except `.git/`,
+  `.opencode/` and the secret files above; that makes a reader able to do a review from `git diff BASE..HEAD`
+  and files under `.superpowers/`. Searching uses opencode's glob and grep tools.
 
-- **Editing (`isolation: "worktree"`, type `subharness-editor`).** subharness creates a
-  git worktree from the project's HEAD on a new `subharness/...` branch, in
-  `.subharness/worktrees/<id>` at the root of the project's repo, and runs the agent there. The report lists the changed files; changes are left
-  uncommitted for you to review and merge. The editor may read, search, edit and write only
-  inside the worktree (its rules are also set on the session): no path outside it, no `.env`
+- **Editing (`role: editor`, type `subharness-editor`).** The call must say `worktree`:
+  - `worktree: true`: subharness creates a git worktree from the project's HEAD on a new
+    `subharness/...` branch, in `.subharness/worktrees/<id>` at the root of the project's repo, and runs
+    the agent there. The repo must be a git repository.
+  - `worktree: false`: the editor works in `cwd` itself, on whatever branch is checked out. This also works
+    in a folder that is not a git repository (then there is nothing to commit).
+
+  The report lists the changed files. An editor with a shell may `git add` and `git commit`; the
+  prompt says not to when you don't want that. The editor may read, search, edit and write only
+  inside its working directory (its rules are also set on the session): no path outside it, no `.env`
   reads, no edit of `.git` or of opencode project config (`.opencode/`, `opencode.json(c)`) in any
-  case spelling. Only `subharness-reader` runs without isolation, and only `subharness-editor`
-  with it.
-- **Editing agents have no shell by default**, so they cannot run builds, tests or linters.
-  `SUBHARNESS_EDITOR_SHELL=true` gives them a shell that is **not sandboxed**: opencode does not
-  check paths inside shell arguments, so a command can read or write anywhere your user can.
-  Turn it on only for models and prompts you trust.
-- Isolation is refused for a repository that tracks a symlink pointing outside the repo (an
-  absolute target, a `..` segment, or a link that resolves outside).
-- Not a git repository: editing is refused; read-only works anywhere except in `/`, your home
-  folder or a folder above it, which are refused for every agent unless
-  `SUBHARNESS_ALLOW_BROAD_DIR=true`.
+  case spelling. The editor's shell is set by `shell` (see [Shell modes](#shell-modes)); with `shell: none`
+  it cannot run anything, so it cannot commit.
+- Isolation (`worktree: true`) is refused for a repository that tracks a symlink pointing outside the
+  repo (an absolute target, a `..` segment, or a link that resolves outside).
+- Read-only works anywhere except in `/`, your home folder or a folder above it, which are
+  refused for every agent (editors in `cwd` included) unless `SUBHARNESS_ALLOW_BROAD_DIR=true`.
+  `worktree: true` in a folder that is not a git repository is refused.
 - **Review before you take an editor's changes.** Check the diff first, especially files that run
   code when you commit or use tools in the repo (git hooks such as `.husky/` or `.githooks/`,
   `package.json` scripts, lint-staged, eslint or prettier config, `Makefile`, CI files). The
   skill's "Review and merge a worktree" section has commands that take the changes without
   running the repo's hooks.
+
+### Shell modes
+
+`shell` (editors only; ignored for readers) chooses the editor's shell:
+
+| Mode | Private server (default) | Shared or URL server |
+|---|---|---|
+| `none` | no shell: no builds, tests or commits | no shell |
+| `sandbox` | the shell is allowed and every command runs inside the OS sandbox (below). **The default.** | refused: subharness cannot add its sandbox to a server it does not own |
+| `allowlist` | only commands matching `SUBHARNESS_SHELL_ALLOW`, still inside the sandbox | only those commands, on the server as you configured it |
+| `unsandboxed` | refused: the private server is always sandboxed | the shell is allowed, as the server is configured |
+
+- Default when `shell` is left out: `sandbox` on the private server (`none` if `sandbox` is not in
+  `SUBHARNESS_SHELL_MODES`), `none` on a shared or URL server (the result then carries one line saying why).
+- `SUBHARNESS_SHELL_MODES` (comma list, default `none,sandbox,allowlist`; a list with no mode in it, such as `,`, is an error
+  at start, and a blank value counts as unset) is the modes a call may ask for. It is
+  yours, not the calling agent's: a mode outside it is an error naming the setting. `unsandboxed` has to be
+  added to it explicitly.
+- `allowlist` with an empty `SUBHARNESS_SHELL_ALLOW` is an error. The list is comma-separated opencode shell
+  patterns, for example `npm test*,git add *,git commit *`. **`git add` and `git commit` must be in the list
+  if the editor should commit.**
+- `SUBHARNESS_EDITOR_SHELL` is gone. It is replaced by `SUBHARNESS_SHELL_MODES` and the `shell` parameter;
+  if it is still set, `config` says so and ignores it.
+- Whatever the mode, the editor's rules deny `git push`, `rebase`, `reset`, `checkout`, `switch`, `branch`,
+  `worktree`, `tag` and `update-ref`. Under `sandbox` and `unsandboxed` these are **best effort**: a shell can
+  get around command rules (a script, `bash -c`, an alias), so they stop an honest mistake, not a determined
+  agent. Only the OS sandbox actually confines anything.
+
+### The sandbox
+
+On the private server subharness loads the [`opencode-sandbox`](https://github.com/isanchez31/opencode-sandbox-plugin)
+plugin (installed from npm by opencode at first start, unpinned) in `permissive` mode: it wraps each shell command
+with Seatbelt on macOS or bubblewrap (`bwrap`, plus `socat` for the network proxy) on Linux. Commands may write only
+to the project directory (`"."`), the worktree's own git paths and temp folders (`/tmp` is writable); credential
+folders are unreadable and the network follows the plugin's allowlist. Permissive means: where the sandbox cannot
+run, commands run unsandboxed instead of failing.
+
+- The plugin reads only a file subharness writes in its state folder (`sandbox/<pid>.json`, via
+  `OPENCODE_SANDBOX_CONFIG_PATH`), never a project's `.opencode/sandbox.json`, so a project cannot weaken it.
+- The write list always contains `"."` and, for each worktree task, the worktree's git paths
+  (`<common>/worktrees/<id>`, `objects`, `refs/heads/subharness`, `logs`) so commits work.
+- **User overrides:** `~/.config/subharness/sandbox.json` (folder moved by `SUBHARNESS_STATE_DIR`; `%APPDATA%\subharness`
+  on Windows) holds the plugin's settings (more network hosts, more write paths, ...), merged per top-level key with
+  arrays replaced. `filesystem.allowWrite` there is **appended to** subharness's list: the `"."` entry and the
+  worktree git paths are always kept. This is the way to open up the private server; it is never unsandboxed.
+- A worktree that is removed by hand keeps its write grant until the subharness process exits.
+- The write list is **per subharness process, not per session**: every sandboxed shell started by that process can write the
+  granted paths of every live worktree it runs, and the project directory (`"."`) of every editor working in cwd.
+- Commit signing with a key in `~/.ssh` or `~/.gnupg` fails inside the sandbox (those folders are hidden). Sign
+  outside it or turn signing off for agent commits.
+
+**Status.** The `config` tool's Shell section reports `active` (macOS with `sandbox-exec`, or Linux with `bwrap`
+passing `bwrap --ro-bind / / --dev /dev --proc /proc -- true` and `socat` on `PATH`), `unavailable` with the reason (no
+`bwrap` or `socat`, AppArmor's user-namespace restriction, Windows), or `not loaded` (shared or URL server, or the plugin did not load: see below). When
+it is unavailable, a task that asked for `sandbox` or `allowlist` runs unconfined, and its `agent` result carries one
+line saying so. The `subharness-setup` skill walks through fixing it.
+
+**Plugin load check.** A working host is not enough: opencode installs the plugin from npm, and an offline or broken install
+leaves the shell unwrapped. subharness therefore asks opencode's plugin list (`GET /api/plugin`) and the install cache. The
+plugin is listed `active` only after its first shell call, so before that a present install counts as pending and gives no
+warning. If opencode lists it as failed, or it is not in the cache, `config` reports `sandbox: not loaded: <reason>` plus a
+line saying the shell runs without OS sandboxing, and an `agent` or `send_message` result for a `sandbox` or `allowlist`
+task carries the same one-line warning. Fix the cause (usually npm not reachable) and restart the MCP server.
+
+**Plugin cache.** The first start installs the plugin into the private server's cache, in the
+`opencode/npm/opencode-sandbox@latest` folder of the server's cache root:
+
+| OS | Full path |
+|---|---|
+| Linux | `$XDG_CACHE_HOME/subharness/opencode/npm/opencode-sandbox@latest`, else `~/.cache/subharness/opencode/npm/opencode-sandbox@latest` |
+| macOS | the same as Linux (subharness uses the XDG default there too, not `~/Library/Caches`) |
+| Windows | `%LOCALAPPDATA%\subharness\opencode\cache\opencode\npm\opencode-sandbox@latest` |
+| any, with `SUBHARNESS_STATE_DIR=<dir>` | `<dir>/opencode/cache/opencode/npm/opencode-sandbox@latest` |
+
+If `opencode-sandbox@latest` is missing there after a start, the npm registry was not reachable.
+
+### Best effort
+
+What the shell modes do not promise:
+
+- **Reads are not confined.** The sandbox confines writes and network; a sandboxed shell can still read most
+  of the disk it can see (credential folders such as `~/.ssh` and `~/.gnupg` are hidden by the plugin).
+- **The shell sees the provider keys** the private server was given (the variables in "Keys and the environment").
+  An editor can print them and a network allowlist is the only thing that keeps them from leaving.
+- **Windows is unsandboxed.** Permissive mode runs commands unconfined there. `allowlist` limits which commands run, but does
+  not confine them: an allowed command is not sandboxed. Prefer `shell: none` there.
+- **Permissive fallback.** If the sandbox is unavailable, `sandbox` runs unconfined; the only notice is the one line
+  in the task result and the `config` report.
+- **Git command rules are advisory** under `sandbox` and `unsandboxed` (see "Shell modes").
+- **The calling harness's permissions are out of reach.** subharness's agents deny opencode's `subagent` and
+  `execute` tools, but what the harness lets its own agent do is the harness's business.
+- **Signing keys are hidden**, so signed commits fail in the sandbox; `/tmp` is writable.
+- **Shared and URL servers** get none of this: subharness adds no plugin and promises no confinement there.
 
 ### Known gaps
 
@@ -191,7 +310,7 @@ days; worktrees are never deleted automatically.
 - `shared`: use opencode's shared background service.
 - an `http(s)://` URL: an opencode server elsewhere.
 
-In `shared` and URL modes subharness cannot add its agents or enforce the read-only rules, so
+In `shared` and URL modes subharness cannot add its agents, its sandbox plugin or enforce the read-only rules, so
 `subharness-reader` and `subharness-editor` are refused there unless you define agents with those
 names in your own opencode config; they then run with your definitions and that server's config
 (formatters, LSP and project plugins included). The editor's session rules still apply.
@@ -206,6 +325,8 @@ The same for every harness and the terminal (`XDG_*_HOME` respected when set):
 | `~/.local/share/subharness/opencode/` | the private server's data, including the keys saved with `auth` |
 | `~/.local/state/subharness/tasks.json` | the task list, shared by every harness |
 | `~/.local/state/subharness/opencode/`, `~/.cache/subharness/opencode/` | the private server's state and cache |
+| `~/.config/subharness/sandbox.json` | optional: your overrides for the sandbox plugin (see "The sandbox") |
+| `~/.local/state/subharness/sandbox/<pid>.json` | the sandbox settings subharness writes per process (removed at exit) |
 | `<repo>/.subharness/worktrees/<id>` | editing tasks' worktrees (their git data stays in `.git/worktrees/`) |
 
 The extra `opencode` level is opencode's own: it adds that name to each folder it is given. On
@@ -326,7 +447,7 @@ comma-separated list of names, each optionally ending in `*` for a prefix (`MY_K
 exact name there is passed even if it starts with an excluded prefix (for example
 `CLAUDE_CODE_USE_BEDROCK`, which opencode reads); a `*` entry never matches excluded names.
 Every passed variable, provider keys and all `OPENCODE_*` included, can be read by an editor
-whose shell is turned on (`SUBHARNESS_EDITOR_SHELL`). SSH agent forwarding (`SSH_AUTH_SOCK`) and
+that has a shell (any `shell` mode but `none`). SSH agent forwarding (`SSH_AUTH_SOCK`) and
 git's environment settings are not passed, so git over SSH does not work in that shell.
 
 ## Free models
@@ -354,7 +475,8 @@ Set these in the MCP server's environment (for Claude Code, the shell you start 
 | `SUBHARNESS_MAX_NUDGES` | `4` | nudges before the run is stopped |
 | `SUBHARNESS_MAX_TASKS` | `4` | tasks running at once; more are queued |
 | `SUBHARNESS_LOW_PRIORITY` | `true` | run the private server at low CPU priority |
-| `SUBHARNESS_EDITOR_SHELL` | `false` | give editing agents a shell (not sandboxed, see above) |
+| `SUBHARNESS_SHELL_MODES` | `none,sandbox,allowlist` | shell modes an agent may ask for (`none`, `sandbox`, `allowlist`, `unsandboxed`); see "Shell modes". Replaces `SUBHARNESS_EDITOR_SHELL`, which is no longer read |
+| `SUBHARNESS_SHELL_ALLOW` | none | comma-separated shell command patterns for the `allowlist` mode (include `git add *` and `git commit *` if the editor should commit) |
 | `SUBHARNESS_MAX_OUTPUT` | `40000` | characters of a report returned (0 = no cap) |
 | `SUBHARNESS_HTTP_TIMEOUT_MS` | `60000` | limit on each request to opencode's API (not the event stream of a run) |
 | `SUBHARNESS_PASS_ENV` | none | extra variables for the private opencode server (names, or prefixes ending in `*`; see "Keys and the environment") |

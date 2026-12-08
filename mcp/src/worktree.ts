@@ -30,6 +30,8 @@ export interface Worktree {
   branch: string;
   /** `<common git dir>/worktrees/<name>`, found when the worktree was made (never from its `.git` file). */
   gitDir: string;
+  /** The repo's common git dir (realpath); the sandbox needs write access to parts of it. */
+  commonDir: string;
   /** The worktree's `.git` file as git wrote it (base64), to detect and undo changes by the agent. */
   dotGit: string;
 }
@@ -71,7 +73,7 @@ export async function createWorktree(
   try {
     const gitDir = (o.adminDir ?? adminDir)(common, path);
     const dotGit = readFileSync(join(path, ".git")).toString("base64");
-    return { path, branch, gitDir, dotGit };
+    return { path, branch, gitDir, commonDir: common, dotGit };
   } catch (e) {
     await removeWorktree(repoDir, { path, branch }).catch(() => {});
     throw e;

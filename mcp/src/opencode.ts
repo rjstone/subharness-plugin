@@ -9,6 +9,9 @@ import { join } from "node:path";
 import type { ChildProcess } from "node:child_process";
 import type { Config } from "./config.ts";
 import { opencodeEnv } from "./env.ts";
+import { processAlive } from "./registry.ts";
+import { SandboxFile, pluginLoadState, sandboxFilePath, sandboxPluginInstalled, sweepSandboxFiles } from "./sandbox.ts";
+import type { PluginLoad } from "./sandbox.ts";
 import { configFilePath } from "./configreport.ts";
 import type { Backend, BackendEvent, Connection, ConfigFacts, IntegrationInfo, ModelInfo, PermissionRule, ProviderInfo } from "./backend.ts";
 import { exited, findExecutable, hasExited, killGroup, killGroupNow, spawnGroup } from "./process.ts";
@@ -101,12 +104,17 @@ export function sharedServiceFile(env: NodeJS.ProcessEnv = process.env): string 
  */
 export const PRIVATE_SETTINGS: Readonly<Record<string, unknown>> = Object.freeze({ formatter: false, lsp: false });
 
+/** Plugins the private server always loads: opencode-sandbox wraps the shell tool in an OS sandbox. */
+export const PRIVATE_PLUGINS: readonly string[] = Object.freeze(["opencode-sandbox"]);
+
 /**
  * Any OPENCODE_CONFIG_CONTENT already set, with `settings` laid over its top-level keys and our agents merged
  * into its agents (ours win for our ids).
  */
-export function mergeConfigContent(existing: string | undefined, agents: Record<string, unknown>, settings: Readonly<Record<string, unknown>> = {}): string | undefined {
-  if (Object.keys(agents).length === 0 && Object.keys(settings).length === 0) return existing;
+export function mergeConfigContent(
+  existing: string | undefined, agents: Record<string, unknown>, settings: Readonly<Record<string, unknown>> = {}, plugins: string[] = [],
+): string | undefined {
+  if (Object.keys(agents).length === 0 && Object.keys(settings).length === 0 && plugins.length === 0) return existing;
   let base: Record<string, unknown> = {};
   if (existing) {
     try {
@@ -115,7 +123,12 @@ export function mergeConfigContent(existing: string | undefined, agents: Record<
     } catch { /* not JSON: opencode could not use it either; replaced by ours */ }
   }
   const theirs = base.agents && typeof base.agents === "object" ? (base.agents as Record<string, unknown>) : {};
-  return JSON.stringify({ ...base, ...settings, agents: { ...theirs, ...agents } });
+  const extra: Record<string, unknown> = {};
+  if (plugins.length) {
+    const own = Array.isArray(base.plugins) ? base.plugins : [];
+    extra.plugins = [...own, ...plugins.filter((p) => !own.includes(p))];
+  }
+  return JSON.stringify({ ...base, ...settings, ...extra, agents: { ...theirs, ...agents } });
 }
 
 /**
@@ -130,6 +143,8 @@ export function privateServerEnv(cfg: Config): Record<string, string> {
 export class OpencodeBackend implements Backend {
   /** Locations whose provider lists have settled (see configFacts); `settleMs` is the gap between reads. */
   private settled = new Set<string>();
+  /** The private server's sandbox config file (OPENCODE_SANDBOX_CONFIG_PATH); undefined for shared and URL servers. */
+  sandbox?: SandboxFile;
   settleMs = 500;
   private cfg: Config;
   private extraAgents: Record<string, unknown>;
@@ -166,6 +181,7 @@ export class OpencodeBackend implements Backend {
     const pending = this.starting;
     if (pending) await pending.catch(() => {});
     await this.teardown();
+    await this.sandbox?.dispose().catch(() => {});
   }
 
   /** Forgets the endpoint and kills our server, if any. Does not wait for a pending start. */
@@ -234,10 +250,26 @@ export class OpencodeBackend implements Backend {
     // with 2.4.4: plugins present at load and plugins added mid-run both stop loading; our agents still load).
     // opencode reads OPENCODE_CONFIG_PROJECT_DISABLE first, so a user's value of it must not override ours.
     // Only an allowlist of our own environment is passed (env.ts): opencode hands it to the shell tool.
+    // The sandbox plugin reads its config only from our per-process file. The OPENCODE_ allowlist prefix would
+    // pass a parent's OPENCODE_DISABLE_SANDBOX (skips sandboxing) and OPENCODE_SANDBOX_* (inline config wins
+    // over the path), so those are removed below.
+    sweepSandboxFiles(this.cfg, processAlive);
+    this.sandbox ??= new SandboxFile(this.cfg);
+    try {
+      await this.sandbox.add([]); // a valid file before the plugin first reads it
+    } catch (e) {
+      throw new BackendUnavailable(`the sandbox config could not be written: ${(e as Error).message}`);
+    }
+    const inherited = opencodeEnv(process.env, this.cfg);
+    for (const k of Object.keys(inherited)) {
+      const u = k.toUpperCase();
+      if (u === "OPENCODE_DISABLE_SANDBOX" || u.startsWith("OPENCODE_SANDBOX")) delete inherited[k];
+    }
     const env: NodeJS.ProcessEnv = {
-      ...opencodeEnv(process.env, this.cfg), ...privateServerEnv(this.cfg), OPENCODE_PASSWORD: password, OPENCODE_DISABLE_PROJECT_CONFIG: "1", OPENCODE_CONFIG_PROJECT_DISABLE: "1",
+      ...inherited, ...privateServerEnv(this.cfg), OPENCODE_PASSWORD: password, OPENCODE_DISABLE_PROJECT_CONFIG: "1", OPENCODE_CONFIG_PROJECT_DISABLE: "1",
+      OPENCODE_SANDBOX_CONFIG_PATH: sandboxFilePath(this.cfg),
     };
-    const content = mergeConfigContent(process.env.OPENCODE_CONFIG_CONTENT, this.extraAgents, PRIVATE_SETTINGS);
+    const content = mergeConfigContent(process.env.OPENCODE_CONFIG_CONTENT, this.extraAgents, PRIVATE_SETTINGS, [...PRIVATE_PLUGINS]);
     if (content !== undefined) env.OPENCODE_CONFIG_CONTENT = content;
 
     let child: ChildProcess;
@@ -498,6 +530,19 @@ export class OpencodeBackend implements Backend {
    * provider and integration responses are read: `/api/provider` entries carry `settings`, which can hold a real
    * `apiKey` (only whether one is set is kept), and `/api/credential` is never requested.
    */
+  /** Whether the sandbox plugin loaded for `cwd`; a server that can't answer leaves it pending (nothing known to be wrong). */
+  async sandboxPlugin(cwd: string): Promise<PluginLoad> {
+    await this.ensureLocation(cwd);
+    let entries: unknown[] = [];
+    try {
+      entries = (await this.api<{ data?: unknown[] }>("GET", `/api/plugin?${this.loc(cwd)}`)).data ?? [];
+    } catch (e) {
+      if (e instanceof BackendUnavailable) throw e;
+      // an opencode without this endpoint: fall back to the install cache alone
+    }
+    return pluginLoadState(entries, sandboxPluginInstalled(this.cfg.dirs.server.XDG_CACHE_HOME));
+  }
+
   async configFacts(cwd: string = process.cwd()): Promise<ConfigFacts> {
     await this.ensureLocation(cwd);
     const read = async () => {

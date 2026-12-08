@@ -14,6 +14,7 @@ import type { ProviderRow } from "./configreport.ts";
 import { filteredKeyNames, opencodeEnv } from "./env.ts";
 import { privateServerEnv } from "./opencode.ts";
 import { findExecutable } from "./process.ts";
+import { applyPluginState, hostSandboxStatus } from "./sandbox.ts";
 
 /** The settings subharness reads (config.ts, client.ts); any other SUBHARNESS_* variable is listed by name only. */
 const KNOWN_SETTINGS = new Set([
@@ -21,7 +22,7 @@ const KNOWN_SETTINGS = new Set([
   "SUBHARNESS_HTTP_TIMEOUT_MS", "SUBHARNESS_IDLE_TIMEOUT", "SUBHARNESS_LEGACY_DIR", "SUBHARNESS_LOOP_COMPACTIONS", "SUBHARNESS_LOW_PRIORITY",
   "SUBHARNESS_MAX_NUDGES", "SUBHARNESS_MAX_OUTPUT", "SUBHARNESS_MAX_TASKS", "SUBHARNESS_MODEL", "SUBHARNESS_OPENCODE_BIN",
   "SUBHARNESS_PASS_ENV", "SUBHARNESS_PREFERRED_PROVIDERS", "SUBHARNESS_READ_MODEL", "SUBHARNESS_READ_STEPS",
-  "SUBHARNESS_SERVER", "SUBHARNESS_STALL_STEPS", "SUBHARNESS_STATE_DIR", "SUBHARNESS_TIMEOUT",
+  "SUBHARNESS_SERVER", "SUBHARNESS_SHELL_ALLOW", "SUBHARNESS_SHELL_MODES", "SUBHARNESS_STALL_STEPS", "SUBHARNESS_STATE_DIR", "SUBHARNESS_TIMEOUT",
 ]);
 
 export interface ConfigArgs { provider?: string; all?: boolean }
@@ -110,7 +111,15 @@ export async function configReport(deps: ToolDeps, a: ConfigArgs): Promise<strin
     }
   }
 
+  // The host probe says the sandbox can work; opencode's plugin list says whether the plugin that applies it loaded.
+  let sandbox = (deps.sandboxStatus ?? (() => hostSandboxStatus(cfg.server.kind)))();
+  if (priv && facts) sandbox = applyPluginState(sandbox, await backend.sandboxPlugin?.(process.cwd()).catch(() => undefined));
+
   return formatReport({
+    shell: {
+      modes: cfg.shellModes, allow: cfg.shellAllow, platform: process.platform, legacyEditorShell: cfg.legacyEditorShell,
+      sandbox,
+    },
     settings,
     binary: cfg.opencodeBin,
     version: facts?.version,

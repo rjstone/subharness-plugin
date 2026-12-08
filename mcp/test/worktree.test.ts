@@ -37,6 +37,8 @@ test("createWorktree makes a worktree on a new branch; changedFiles lists change
   const taskId = "0123456789abcdef-task";
   const wt = await createWorktree(r, taskId);
   assert.equal(wt.branch, "subharness/0123456789ab");
+  assert.equal(wt.commonDir, realpathSync(join(r, ".git")));
+  assert.equal(wt.gitDir, join(wt.commonDir, "worktrees", taskId));
   assert.equal(wt.path, join(r, ".subharness", "worktrees", taskId));
   assert.ok(existsSync(join(wt.path, "a.txt")));
   assert.equal(git(wt.path, "rev-parse", "--abbrev-ref", "HEAD"), wt.branch);

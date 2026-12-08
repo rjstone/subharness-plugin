@@ -168,6 +168,9 @@ Settled by superpowers (no test needed):
 
 ## Research
 
+- [ ] **Re-audit the `OPENCODE_` environment prefix allowlist** (`mcp/src/env.ts`) on each opencode upgrade: read the new
+  release's environment variables for any that weaken a protection (like `OPENCODE_DISABLE_SANDBOX`, `OPENCODE_SANDBOX_*`,
+  project-config switches or plugin and config paths) and strip or pin them in `mcp/src/opencode.ts`.
 - [ ] **Agent Plugins 1.1** (draft): read the rest of the spec (root `hooks.json`,
   `displayName`, icon) and re-check conflict 4 once it is final.
 - [ ] **Cursor**: read `cursor/plugin-template` for anything the reference page left out. The

@@ -2,10 +2,10 @@
 // subagent tools), plus the models companion.
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { Config } from "../config.ts";
+import type { Config, ShellMode } from "../config.ts";
 import { EDITOR, READER, ToolError, pollReport, report, tool } from "../ops.ts";
 import type { OpResult, Ops, ToolResult } from "../ops.ts";
-import { checkResume, mapAgentType, registerModels, resumeNote, started as startedIn, taskLines, worktreeLine } from "./common.ts";
+import { checkResume, mapAgentType, registerModels, resumeNote, started as startedIn, taskLines, worktreeLine, shellField } from "./common.ts";
 import type { Shape } from "./index.ts";
 
 const HINT = "call get_command_or_subagent_output with this subagent_id";
@@ -43,24 +43,26 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
       isolation: z.enum(["none", "worktree"]).nullable().optional().describe(
         'Isolation mode: "none" (default, a read-only reader) or "worktree" (an editor in its own git worktree; its edits do not affect your workspace).'),
       resume_from: z.string().nullable().optional().describe("Resume from a previously completed subagent's conversation. Pass the subagent_id returned by a prior spawn_subagent call."),
+      worktree: z.boolean().nullable().optional().describe("Editor only: true works in a new git worktree (the same as isolation worktree); false stays a reader"),
+      shell: shellField.nullable(),
       cwd: z.string().nullable().optional().describe('Explicit project directory for the subagent. Mutually exclusive with isolation="worktree". Not allowed with resume_from.'),
       model: z.string().nullable().optional().describe('Optional model as "provider/model[#variant]" or loose words (see models). Do not pass if resume_from is set.'),
     },
   }, tool(async (a: {
-    prompt: string; description: string; background?: boolean; isolation?: "none" | "worktree" | null;
+    prompt: string; description: string; background?: boolean; isolation?: "none" | "worktree" | null; worktree?: boolean | null; shell?: ShellMode | null;
     resume_from?: string | null; cwd?: string | null; model?: string | null;
   }, extra): Promise<ToolResult> => {
-    const worktree = a.isolation === "worktree";
+    const worktree = a.isolation === "worktree" || a.worktree === true;
     const background = a.background ?? true;
     if (a.cwd != null && a.cwd !== "" && worktree) throw new ToolError('cwd and isolation: "worktree" are mutually exclusive');
     if (a.resume_from === "") throw new ToolError("resume_from is empty: pass the subagent_id of an earlier subagent, or leave it out");
     if (a.resume_from != null) {
       if (a.cwd != null) throw new ToolError("cwd can't be used with resume_from: the resumed subagent keeps its directory");
-      await checkResume(ops, a.resume_from, undefined, worktree ? "worktree" : undefined, a.model ?? undefined);
+      await checkResume(ops, a.resume_from, undefined, worktree ? "worktree" : undefined, a.model ?? undefined, { worktree: a.worktree ?? undefined, shell: a.shell ?? undefined });
       return started(await ops.sendMessage({ task_id: a.resume_from, message: a.prompt, run_in_background: background }, extra), background, true);
     }
     return started(await ops.agent({
-      ...mapAgentType(undefined, worktree),
+      ...mapAgentType(undefined, a.isolation === "worktree", a.worktree ?? undefined), shell: a.shell ?? undefined,
       prompt: a.prompt, description: a.description, model: a.model ?? undefined, run_in_background: background, cwd: a.cwd ?? undefined,
     }, extra), background);
   }));

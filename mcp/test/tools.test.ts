@@ -10,11 +10,15 @@ import { createServer } from "../src/server.ts";
 import { loadConfig } from "../src/config.ts";
 import { BackendUnavailable } from "../src/opencode.ts";
 import { FakeBackend } from "./fake-backend.ts";
-import { isolationRules } from "../src/agents.ts";
+import { sessionRules } from "../src/agents.ts";
+import type { SandboxStatus } from "../src/sandbox.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function setup(env: Record<string, string> = {}, prepare?: (stateDir: string) => void, progressMs?: number, stopGraceMs?: number) {
+async function setup(
+  env: Record<string, string> = {}, prepare?: (stateDir: string) => void, progressMs?: number, stopGraceMs?: number,
+  sandboxStatus: () => SandboxStatus = () => ({ state: "active" }),
+) {
   const root = mkdtempSync(join(tmpdir(), "subharness-tools-"));
   const stateDir = join(root, "state");
   const project = join(root, "project");
@@ -22,7 +26,7 @@ async function setup(env: Record<string, string> = {}, prepare?: (stateDir: stri
   prepare?.(stateDir);
   const cfg = loadConfig({ SUBHARNESS_STATE_DIR: stateDir, ...env });
   const backend = new FakeBackend();
-  const server = createServer({ cfg, backend, processCwd: project, progressMs, stopGraceMs });
+  const server = createServer({ cfg, backend, processCwd: project, progressMs, stopGraceMs, sandboxStatus });
   const client = new Client({ name: "test", version: "0.0.0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -105,7 +109,7 @@ test("run_in_background returns a task id at once and list shows it", async () =
 test("worktree isolation needs a git work tree; a read-only agent works in the same dir", async () => {
   const t = await setup();
   try {
-    const bad = await t.call("agent", { prompt: "edit", description: "edit", isolation: "worktree", cwd: t.project });
+    const bad = await t.call("agent", { prompt: "edit", description: "edit", role: "editor", worktree: true, cwd: t.project });
     assert.equal(bad.isError, true);
     assert.match(bad.text, /git work tree/);
     assert.equal(t.backend.sessions.length, 0);
@@ -117,12 +121,12 @@ test("worktree isolation needs a git work tree; a read-only agent works in the s
   }
 });
 
-test("the editor without isolation is refused", async () => {
+test("the editor without isolation or worktree is refused", async () => {
   const t = await setup();
   try {
     const r = await t.call("agent", { prompt: "x", description: "x", subagent_type: "subharness-editor" });
     assert.equal(r.isError, true);
-    assert.match(r.text, /isolation/);
+    assert.match(r.text, /worktree: true/);
     assert.equal(t.backend.sessions.length, 0);
   } finally {
     await t.close();
@@ -138,17 +142,17 @@ test("v0.1 runs only the plugin agents: opencode's own types are refused with or
     git("add", ".");
     git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
     for (const type of ["build", "general", "explore", "plan", "my-agent"]) {
-      for (const isolation of [undefined, "worktree"]) {
-        const r = await t.call("agent", { prompt: "x", description: "x", subagent_type: type, cwd: t.project, ...(isolation ? { isolation } : {}) });
+      for (const isolation of [undefined, true]) {
+        const r = await t.call("agent", { prompt: "x", description: "x", subagent_type: type, cwd: t.project, ...(isolation ? { worktree: isolation } : {}) });
         assert.equal(r.isError, true, `${type} ${isolation}`);
         assert.match(r.text, /not available.*subharness-reader.*subharness-editor/s, r.text);
       }
     }
-    const r = await t.call("agent", { prompt: "x", description: "x", subagent_type: "subharness-reader", isolation: "worktree", cwd: t.project });
-    assert.equal(r.isError, true);
-    assert.match(r.text, /read-only/);
-    assert.equal(t.backend.sessions.length, 0);
-    assert.deepEqual(readdirSync(t.stateDir).filter((x) => x.startsWith("worktree")), [], "a worktree was made for a refused call");
+    // The reader ignores isolation (as it ignores worktree): it runs read-only in the project, with no worktree.
+    const r = await t.call("agent", { prompt: "x", description: "x", subagent_type: "subharness-reader", worktree: true, cwd: t.project });
+    assert.equal(r.isError, false, r.text);
+    assert.equal(t.backend.sessions[0].cwd, t.project);
+    assert.doesNotMatch(git("worktree", "list").toString(), /\.subharness/);
   } finally {
     await t.close();
   }
@@ -162,7 +166,7 @@ test("worktree isolation in a git repo runs the editor in the worktree and lists
     writeFileSync(join(t.project, "a.txt"), "a\n");
     git("add", ".");
     git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
-    const r = await t.call("agent", { prompt: "edit", description: "edit", isolation: "worktree", cwd: t.project });
+    const r = await t.call("agent", { prompt: "edit", description: "edit", role: "editor", worktree: true, cwd: t.project });
     assert.equal(r.isError, false, r.text);
     assert.equal(t.backend.prompts[0].agent, "subharness-editor");
     const wt = t.backend.sessions[0].cwd;
@@ -304,7 +308,7 @@ test("a session that can't be created removes the worktree and branch made for i
     git("add", ".");
     git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
     t.backend.createError = new Error("session refused");
-    const r = await t.call("agent", { prompt: "x", description: "x", isolation: "worktree", cwd: t.project });
+    const r = await t.call("agent", { prompt: "x", description: "x", role: "editor", worktree: true, cwd: t.project });
     assert.equal(r.isError, true);
     assert.match(r.text, /session refused/);
     assert.deepEqual(existsSync(join(t.stateDir, "worktrees")) ? readdirSync(join(t.stateDir, "worktrees")) : [], []);
@@ -661,7 +665,7 @@ test("a stale idle before a nudge prompt's own turn starts is ignored", async ()
     t.backend.stepLimit = 3;
     t.backend.staleIdleOnPrompt = true;
     t.backend.staleIdleMinPrompt = 2; // only the nudge prompt gets a stale idle
-    const r = await t.call("agent", { prompt: "x", description: "nudge", subagent_type: "subharness-editor", isolation: "worktree", cwd: t.project, run_in_background: true });
+    const r = await t.call("agent", { prompt: "x", description: "nudge", subagent_type: "subharness-editor", worktree: true, cwd: t.project, run_in_background: true });
     const id = taskId(r.text)!;
     let w = await t.call("wait", { task_id: id });
     for (let i = 0; i < 8 && /status: (running|queued)/.test(w.text); i++) w = await t.call("wait", { task_id: id });
@@ -684,7 +688,7 @@ test("a timed-out nudge interrupt does not empty the report of a later guard sto
     t.backend.stepLimit = 3;
     t.backend.interruptHangs = true; // the nudge interrupt times out
     t.backend.reply = "the report";
-    const r = await t.call("agent", { prompt: "x", description: "nudge", subagent_type: "subharness-editor", isolation: "worktree", cwd: t.project, run_in_background: true });
+    const r = await t.call("agent", { prompt: "x", description: "nudge", subagent_type: "subharness-editor", worktree: true, cwd: t.project, run_in_background: true });
     const id = taskId(r.text)!;
     await sleep(500);
     t.backend.interruptHangs = false; // the later guard stop's interrupt answers
@@ -737,7 +741,7 @@ test("a stall nudge with a hung interrupt does not block the idle guard", async 
     t.backend.stepLimit = 3; // three steps without an edit: a stall nudge, then silence
     t.backend.interruptHangs = true;
     t.backend.lastReplyHangs = true;
-    const r = await t.call("agent", { prompt: "x", description: "nudge", subagent_type: "subharness-editor", isolation: "worktree", cwd: t.project, run_in_background: true });
+    const r = await t.call("agent", { prompt: "x", description: "nudge", subagent_type: "subharness-editor", worktree: true, cwd: t.project, run_in_background: true });
     const id = taskId(r.text)!;
     const started = Date.now();
     let w = await t.call("wait", { task_id: id });
@@ -884,11 +888,10 @@ test("isolated sessions are created with the rule that denies paths outside the 
     writeFileSync(join(t.project, "a.txt"), "a\n");
     git("add", ".");
     git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
-    await t.call("agent", { prompt: "edit", description: "edit", isolation: "worktree", cwd: t.project });
+    await t.call("agent", { prompt: "edit", description: "edit", role: "editor", worktree: true, cwd: t.project });
     await t.call("agent", { prompt: "read", description: "read", cwd: t.project });
-    assert.deepEqual(t.backend.sessions[0].permissions, isolationRules(false));
+    assert.deepEqual(t.backend.sessions[0].permissions, sessionRules({ shell: "sandbox", allow: [] }));
     assert.deepEqual(t.backend.sessions[0].permissions?.[0], { action: "*", resource: "*", effect: "deny" });
-    assert.ok(!t.backend.sessions[0].permissions?.some((r) => r.action === "shell" && r.effect === "allow"));
     assert.ok(t.backend.sessions[0].permissions?.some((r) => r.action === "external_directory" && r.effect === "deny"));
     assert.equal(t.backend.sessions[1].permissions, undefined);
   } finally {
@@ -896,7 +899,7 @@ test("isolated sessions are created with the rule that denies paths outside the 
   }
 });
 
-test("send_message refuses a stored editor task without a worktree, and any task of another agent type", async () => {
+test("send_message resumes a stored editor task in cwd, and refuses any task of another agent type", async () => {
   const stored = (id: string, agent: string, worktree?: object) => ({
     id, description: "tampered", agent, cwd: tmpdir(), mode: "edit", status: "completed", createdAt: Date.now(),
     counters: { steps: 0, edits: 0, compactions: 0, nudges: 0 }, ...(worktree ? { worktree } : {}),
@@ -904,24 +907,24 @@ test("send_message refuses a stored editor task without a worktree, and any task
   const t = await setup({}, (stateDir) => {
     mkdirSync(stateDir, { recursive: true });
     writeFileSync(join(stateDir, "tasks.json"), JSON.stringify({ tasks: [
-      stored("ses_bad", "subharness-editor"),
+      stored("ses_cwd", "subharness-editor"),
       stored("ses_build", "build", { path: tmpdir(), branch: "subharness/x" }), // an isolated build task from before v0.1's rule
     ] }));
   });
   try {
-    const r = await t.call("send_message", { task_id: "ses_bad", message: "go" });
-    assert.equal(r.isError, true);
-    assert.match(r.text, /worktree/);
     const b = await t.call("send_message", { task_id: "ses_build", message: "go" });
     assert.equal(b.isError, true);
     assert.match(b.text, /no longer runs/);
     assert.equal(t.backend.prompts.length, 0);
+    const r = await t.call("send_message", { task_id: "ses_cwd", message: "go" });
+    assert.equal(r.isError, false, r.text);
+    assert.deepEqual(t.backend.permissionUpdates[0].permissions, sessionRules({ shell: "none", allow: [] }));
   } finally {
     await t.close();
   }
 });
 
-test("send_message re-applies the current editor session rules, so turning SUBHARNESS_EDITOR_SHELL off reaches old tasks", async () => {
+test("send_message re-applies the editor session rules of the stored shell mode before the prompt", async () => {
   const wt = mkdtempSync(join(tmpdir(), "subharness-wt-"));
   const stored = (id: string, extra: object) => ({
     id, description: "edit", agent: "subharness-editor", cwd: wt, mode: "edit", status: "completed", createdAt: Date.now(),
@@ -930,42 +933,25 @@ test("send_message re-applies the current editor session rules, so turning SUBHA
   const t = await setup({}, (stateDir) => {
     mkdirSync(stateDir, { recursive: true });
     writeFileSync(join(stateDir, "tasks.json"), JSON.stringify({ tasks: [
-      stored("ses_shell", { editorShell: true }),
-      stored("ses_old", {}), // a record from before the field: loads, counts as no shell
+      stored("ses_shell", { editorShell: true }), // before shell modes: the sandboxed shell
+      stored("ses_old", {}), // a record from before the field: no shell
     ] }));
   });
   try {
-    for (const id of ["ses_shell", "ses_old"]) {
+    for (const [id, shell] of [["ses_shell", "sandbox"], ["ses_old", "none"]] as const) {
       const r = await t.call("send_message", { task_id: id, message: "go on" });
       assert.equal(r.isError, false, r.text);
       const u = t.backend.permissionUpdates.find((x) => x.id === id);
       assert.ok(u, id);
-      assert.deepEqual(u.permissions, isolationRules(false));
+      assert.deepEqual(u.permissions, sessionRules({ shell, allow: [] }));
       assert.ok(u.promptsBefore < t.backend.prompts.length && t.backend.prompts[u.promptsBefore].id === id, "rules before the prompt");
     }
     const saved = JSON.parse(readFileSync(join(t.stateDir, "tasks.json"), "utf8")).tasks.find((x: { id: string }) => x.id === "ses_shell");
-    assert.equal(saved.editorShell, false);
+    assert.equal(saved.shell, "sandbox");
+    assert.equal(saved.editorShell, undefined);
   } finally {
     await t.close();
     rmSync(wt, { recursive: true, force: true });
-  }
-});
-
-test("SUBHARNESS_EDITOR_SHELL=true keeps the shell for isolated sessions", async () => {
-  const t = await setup({ SUBHARNESS_EDITOR_SHELL: "true" });
-  try {
-    const git = (...a: string[]) => execFileSync("git", ["-C", t.project, ...a], { stdio: "pipe" });
-    git("init", "-q");
-    writeFileSync(join(t.project, "a.txt"), "a\n");
-    git("add", ".");
-    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
-    await t.call("agent", { prompt: "edit", description: "edit", isolation: "worktree", cwd: t.project });
-    assert.deepEqual(t.backend.sessions[0].permissions, isolationRules(true));
-    assert.ok(t.backend.sessions[0].permissions?.some((r) => r.action === "shell" && r.resource === "*" && r.effect === "allow"));
-    const saved = JSON.parse(readFileSync(join(t.stateDir, "tasks.json"), "utf8")).tasks[0];
-    assert.equal(saved.editorShell, true);
-  } finally {
-    await t.close();
   }
 });
 
@@ -979,7 +965,7 @@ test("isolation is refused for a repo with a tracked symlink leaving the worktre
     symlinkSync("a.txt", join(t.project, "ok-link"));
     git("add", ".");
     git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
-    const r = await t.call("agent", { prompt: "edit", description: "edit", isolation: "worktree", cwd: t.project });
+    const r = await t.call("agent", { prompt: "edit", description: "edit", role: "editor", worktree: true, cwd: t.project });
     assert.equal(r.isError, true);
     assert.match(r.text, /symlink/);
     assert.match(r.text, /\blnk\b/);
@@ -1033,11 +1019,365 @@ test("an edit task whose worktree .git was changed is failed and the file restor
       const cwd = t.backend.sessions.find((s) => s.id === id)!.cwd;
       writeFileSync(join(cwd, ".git"), "gitdir: evil\n");
     };
-    const r = await t.call("agent", { prompt: "edit", description: "edit", isolation: "worktree", cwd: t.project });
+    const r = await t.call("agent", { prompt: "edit", description: "edit", role: "editor", worktree: true, cwd: t.project });
     assert.match(r.text, /status: failed/);
     assert.match(r.text, /worktree \.git was modified by the subagent; restored/);
     const wt = t.backend.sessions[0].cwd;
     assert.match(readFileSync(join(wt, ".git"), "utf8"), /^gitdir: .*worktrees/);
+  } finally {
+    await t.close();
+  }
+});
+
+// --- worktree and shell parameters ---
+
+function gitInit(dir: string) {
+  const git = (...a: string[]) => execFileSync("git", ["-C", dir, ...a], { stdio: "pipe", encoding: "utf8" });
+  git("init", "-q");
+  writeFileSync(join(dir, "a.txt"), "a\n");
+  git("add", ".");
+  git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
+  return git;
+}
+const EDIT = { prompt: "edit", description: "edit", subagent_type: "subharness-editor" };
+const storedTasks = () => (t: { stateDir: string }) => JSON.parse(readFileSync(join(t.stateDir, "tasks.json"), "utf8")).tasks;
+
+test("editor needs worktree: the error names true and false", async () => {
+  const t = await setup();
+  try {
+    const r = await t.call("agent", { ...EDIT, cwd: t.project });
+    assert.equal(r.isError, true);
+    assert.match(r.text, /worktree: true/);
+    assert.match(r.text, /worktree: false/);
+    assert.equal(t.backend.sessions.length, 0);
+  } finally {
+    await t.close();
+  }
+});
+
+test("reader ignores worktree and shell", async () => {
+  const t = await setup();
+  try {
+    gitInit(t.project);
+    const r = await t.call("agent", { prompt: "r", description: "r", subagent_type: "subharness-reader", worktree: true, shell: "unsandboxed", cwd: t.project });
+    assert.equal(r.isError, false, r.text);
+    assert.equal(t.backend.sessions[0].cwd, t.project);
+    assert.equal(t.backend.sessions[0].permissions, undefined);
+    assert.equal(t.backend.prompts[0].agent, "subharness-reader");
+  } finally {
+    await t.close();
+  }
+});
+
+test("editor in cwd: no worktree, session in cwd, session rules applied", async () => {
+  const t = await setup();
+  try {
+    const git = gitInit(t.project);
+    const r = await t.call("agent", { ...EDIT, worktree: false, cwd: t.project });
+    assert.equal(r.isError, false, r.text);
+    assert.equal(t.backend.sessions[0].cwd, t.project);
+    assert.deepEqual(t.backend.sessions[0].permissions, sessionRules({ shell: "sandbox", allow: [] }));
+    assert.doesNotMatch(git("worktree", "list"), /\.subharness/);
+    const rec = storedTasks()(t)[0];
+    assert.equal(rec.mode, "edit");
+    assert.equal(rec.worktree, undefined);
+  } finally {
+    await t.close();
+  }
+});
+
+test("editor in cwd: a non-git folder is allowed", async () => {
+  const t = await setup();
+  try {
+    const r = await t.call("agent", { ...EDIT, worktree: false, cwd: t.project });
+    assert.equal(r.isError, false, r.text);
+    assert.equal(t.backend.sessions[0].cwd, t.project);
+  } finally {
+    await t.close();
+  }
+});
+
+test("editor in cwd: a broad directory is refused", async () => {
+  const t = await setup();
+  try {
+    const r = await t.call("agent", { ...EDIT, worktree: false, cwd: "/" });
+    assert.equal(r.isError, true);
+    assert.equal(t.backend.sessions.length, 0);
+  } finally {
+    await t.close();
+  }
+});
+
+test("editor in cwd: tracked symlinks leading outside are refused", async () => {
+  const t = await setup();
+  try {
+    symlinkSync(t.root, join(t.project, "lnk"));
+    gitInit(t.project);
+    const r = await t.call("agent", { ...EDIT, worktree: false, cwd: t.project });
+    assert.equal(r.isError, true);
+    assert.match(r.text, /symlink/);
+    assert.match(r.text, /\blnk\b/);
+    assert.equal(t.backend.sessions.length, 0);
+  } finally {
+    await t.close();
+  }
+});
+
+test("default shell on the private server is sandbox", async () => {
+  const t = await setup();
+  try {
+    gitInit(t.project);
+    const r = await t.call("agent", { ...EDIT, worktree: true, cwd: t.project });
+    assert.equal(r.isError, false, r.text);
+    assert.deepEqual(t.backend.sessions[0].permissions, sessionRules({ shell: "sandbox", allow: [] }));
+    assert.equal(storedTasks()(t)[0].shell, "sandbox");
+    assert.doesNotMatch(r.text, /without OS sandboxing/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("sandbox plugin that failed to load: the agent result carries the unconfined warning", async () => {
+  for (const shell of ["sandbox", "allowlist"] as const) {
+    const t = await setup({ SUBHARNESS_SHELL_MODES: "none,sandbox,allowlist", SUBHARNESS_SHELL_ALLOW: "git *" });
+    try {
+      t.backend.pluginLoad = { state: "failed", why: "opencode could not load the opencode-sandbox plugin (Plugin failed to load)" };
+      const r = await t.call("agent", { ...EDIT, worktree: false, shell, cwd: t.project });
+      assert.equal(r.isError, false, r.text);
+      assert.match(r.text, /Warning: the shell runs without OS sandboxing: opencode could not load the opencode-sandbox plugin/);
+      assert.equal(r.text.split("\n").filter((l) => /without OS sandboxing/.test(l)).length, 1);
+    } finally {
+      await t.close();
+    }
+  }
+});
+
+test("sandbox plugin pending or loaded: no warning; shell none: no check", async () => {
+  const t = await setup();
+  try {
+    for (const p of [{ state: "pending" }, { state: "loaded" }] as const) {
+      t.backend.pluginLoad = p;
+      const r = await t.call("agent", { ...EDIT, worktree: false, cwd: t.project });
+      assert.doesNotMatch(r.text, /without OS sandboxing/);
+    }
+    t.backend.pluginLoad = { state: "failed", why: "x" };
+    const none = await t.call("agent", { ...EDIT, worktree: false, shell: "none", cwd: t.project });
+    assert.doesNotMatch(none.text, /without OS sandboxing/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("default shell on a shared server is none, with a note saying why", async () => {
+  const t = await setup({ SUBHARNESS_SERVER: "shared" });
+  try {
+    gitInit(t.project);
+    const r = await t.call("agent", { ...EDIT, worktree: true, cwd: t.project });
+    assert.equal(r.isError, false, r.text);
+    assert.deepEqual(t.backend.sessions[0].permissions, sessionRules({ shell: "none", allow: [] }));
+    assert.match(r.text, /not subharness's own/);
+    assert.equal(r.text.split("\n").filter((l) => /not subharness's own/.test(l)).length, 1);
+  } finally {
+    await t.close();
+  }
+});
+
+test("shell: sandbox on a shared server is refused", async () => {
+  const t = await setup({ SUBHARNESS_SERVER: "shared" });
+  try {
+    const r = await t.call("agent", { ...EDIT, worktree: false, shell: "sandbox", cwd: t.project });
+    assert.equal(r.isError, true);
+    assert.match(r.text, /not subharness's own/);
+    assert.match(r.text, /as (you )?configured/);
+    assert.equal(t.backend.sessions.length, 0);
+  } finally {
+    await t.close();
+  }
+});
+
+test("shell: unsandboxed on the private server is refused", async () => {
+  const t = await setup({ SUBHARNESS_SHELL_MODES: "none,sandbox,allowlist,unsandboxed" });
+  try {
+    const r = await t.call("agent", { ...EDIT, worktree: false, shell: "unsandboxed", cwd: t.project });
+    assert.equal(r.isError, true);
+    assert.match(r.text, /always sandboxed/);
+    assert.equal(t.backend.sessions.length, 0);
+  } finally {
+    await t.close();
+  }
+});
+
+test("a shell mode outside SUBHARNESS_SHELL_MODES is refused", async () => {
+  const t = await setup({ SUBHARNESS_SERVER: "shared" });
+  try {
+    const r = await t.call("agent", { ...EDIT, worktree: false, shell: "unsandboxed", cwd: t.project });
+    assert.equal(r.isError, true);
+    assert.match(r.text, /SUBHARNESS_SHELL_MODES/);
+    assert.match(r.text, /none, sandbox, allowlist/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("shell: allowlist with an empty SUBHARNESS_SHELL_ALLOW is refused", async () => {
+  const t = await setup();
+  try {
+    const r = await t.call("agent", { ...EDIT, worktree: false, shell: "allowlist", cwd: t.project });
+    assert.equal(r.isError, true);
+    assert.match(r.text, /SUBHARNESS_SHELL_ALLOW/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("the record stores the shell mode", async () => {
+  const t = await setup({ SUBHARNESS_SHELL_ALLOW: "npm test" });
+  try {
+    const r = await t.call("agent", { ...EDIT, worktree: false, shell: "allowlist", cwd: t.project });
+    assert.equal(r.isError, false, r.text);
+    assert.equal(storedTasks()(t)[0].shell, "allowlist");
+    assert.deepEqual(t.backend.sessions[0].permissions, sessionRules({ shell: "allowlist", allow: ["npm test"] }));
+  } finally {
+    await t.close();
+  }
+});
+
+test("resume re-checks the stored shell mode against SUBHARNESS_SHELL_MODES and re-applies its rules", async () => {
+  const wt = mkdtempSync(join(tmpdir(), "subharness-wt-"));
+  const stored = (id: string, extra: object) => ({
+    id, description: "edit", agent: "subharness-editor", cwd: wt, mode: "edit", status: "completed", createdAt: Date.now(),
+    counters: { steps: 0, edits: 0, compactions: 0, nudges: 0 }, ...extra,
+  });
+  const t = await setup({ SUBHARNESS_SHELL_MODES: "none" }, (stateDir) => {
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(join(stateDir, "tasks.json"), JSON.stringify({ tasks: [
+      stored("ses_sb", { shell: "sandbox" }),
+      stored("ses_old", { editorShell: true, worktree: { path: wt, branch: "subharness/x" } }), // maps to sandbox
+      stored("ses_none", { shell: "none" }),
+    ] }));
+  });
+  try {
+    for (const id of ["ses_sb", "ses_old"]) {
+      const r = await t.call("send_message", { task_id: id, message: "go" });
+      assert.equal(r.isError, true, id);
+      assert.match(r.text, /SUBHARNESS_SHELL_MODES/);
+    }
+    const ok = await t.call("send_message", { task_id: "ses_none", message: "go" });
+    assert.equal(ok.isError, false, ok.text);
+    assert.deepEqual(t.backend.permissionUpdates.map((u) => u.id), ["ses_none"]);
+    assert.deepEqual(t.backend.permissionUpdates[0].permissions, sessionRules({ shell: "none", allow: [] }));
+  } finally {
+    await t.close();
+    rmSync(wt, { recursive: true, force: true });
+  }
+});
+
+function fakeSandbox(t: { backend: FakeBackend }) {
+  const log: { op: "add" | "remove"; paths: string[]; sessions: number }[] = [];
+  const set = new Set<string>();
+  t.backend.sandbox = {
+    async add(paths: string[]) { await sleep(5); paths.forEach((p) => set.add(p)); log.push({ op: "add", paths, sessions: t.backend.sessions.length }); },
+    async remove(paths: string[]) { paths.forEach((p) => set.delete(p)); log.push({ op: "remove", paths, sessions: t.backend.sessions.length }); },
+  };
+  return { log, set };
+}
+
+test("a worktree's git paths are added to the sandbox before its session; removal drops them", async () => {
+  const t = await setup();
+  try {
+    gitInit(t.project);
+    const sb = fakeSandbox(t);
+    const ok = await t.call("agent", { ...EDIT, worktree: true, cwd: t.project });
+    assert.equal(ok.isError, false, ok.text);
+    assert.equal(sb.log[0].op, "add");
+    assert.equal(sb.log[0].sessions, 0);
+    const common = realpathSync(join(t.project, ".git"));
+    assert.ok(sb.log[0].paths.includes(join(common, "objects")));
+    assert.ok(sb.log[0].paths.some((p) => p.startsWith(join(common, "worktrees") + "/")));
+    t.backend.createError = new Error("session refused");
+    const bad = await t.call("agent", { ...EDIT, worktree: true, cwd: t.project });
+    assert.equal(bad.isError, true);
+    const last = sb.log[sb.log.length - 1];
+    assert.equal(last.op, "remove");
+    assert.deepEqual(last.paths, sb.log[sb.log.length - 2].paths);
+  } finally {
+    await t.close();
+  }
+});
+
+test("concurrent worktree starts: both worktrees' paths are listed, each before its session", async () => {
+  const t = await setup();
+  try {
+    gitInit(t.project);
+    const sb = fakeSandbox(t);
+    const [a, b] = await Promise.all([
+      t.call("agent", { ...EDIT, worktree: true, cwd: t.project, run_in_background: true }),
+      t.call("agent", { ...EDIT, worktree: true, cwd: t.project, run_in_background: true }),
+    ]);
+    assert.equal(a.isError, false, a.text);
+    assert.equal(b.isError, false, b.text);
+    const adds = sb.log.filter((x) => x.op === "add");
+    assert.equal(adds.length, 2);
+    const wtDirs = adds.map((x) => x.paths[0]);
+    assert.notEqual(wtDirs[0], wtDirs[1]);
+    for (const d of wtDirs) assert.ok(sb.set.has(d), d);
+    for (const s of t.backend.sessions) {
+      const name = s.cwd.split("/").pop()!;
+      const add = adds.find((x) => x.paths[0].endsWith("/" + name));
+      assert.ok(add, s.cwd);
+      assert.ok(add.sessions < t.backend.sessions.indexOf(s) + 1, "paths added before the session");
+    }
+  } finally {
+    await t.close();
+  }
+});
+
+test("resuming a worktree task re-adds its sandbox paths", async () => {
+  const t = await setup();
+  try {
+    gitInit(t.project);
+    const sb = fakeSandbox(t);
+    const r = await t.call("agent", { ...EDIT, worktree: true, cwd: t.project });
+    const id = taskId(r.text)!;
+    const first = sb.log[0].paths;
+    sb.set.clear();
+    const m = await t.call("send_message", { task_id: id, message: "more" });
+    assert.equal(m.isError, false, m.text);
+    assert.deepEqual(sb.log[sb.log.length - 1], { op: "add", paths: first, sessions: 1 });
+  } finally {
+    await t.close();
+  }
+});
+
+test("an unavailable sandbox adds exactly one line to a sandbox-mode result", async () => {
+  const t = await setup({}, undefined, undefined, undefined, () => ({ state: "unavailable", why: "bwrap (bubblewrap) was not found on PATH" }));
+  try {
+    const r = await t.call("agent", { ...EDIT, worktree: false, cwd: t.project });
+    assert.equal(r.isError, false, r.text);
+    const lines = r.text.split("\n").filter((l) => /without OS sandboxing/.test(l));
+    assert.equal(lines.length, 1, r.text);
+    assert.match(lines[0], /bwrap/);
+    const n = await t.call("agent", { ...EDIT, worktree: false, shell: "none", cwd: t.project });
+    assert.doesNotMatch(n.text, /without OS sandboxing/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("resuming an editor in cwd repeats the outward-symlink refusal", async () => {
+  const t = await setup();
+  try {
+    const git = gitInit(t.project);
+    const r = await t.call("agent", { ...EDIT, worktree: false, cwd: t.project });
+    assert.equal(r.isError, false, r.text);
+    const id = taskId(r.text)!;
+    symlinkSync(t.root, join(t.project, "lnk"));
+    git("add", ".");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "link");
+    const m = await t.call("send_message", { task_id: id, message: "more" });
+    assert.equal(m.isError, true);
+    assert.match(m.text, /symlink.*\blnk\b/s);
+    assert.equal(t.backend.prompts.length, 1);
   } finally {
     await t.close();
   }

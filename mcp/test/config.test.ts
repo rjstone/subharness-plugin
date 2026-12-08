@@ -17,7 +17,6 @@ test("defaults with empty env", () => {
   assert.equal(c.maxNudges, 4);
   assert.equal(c.maxTasks, 4);
   assert.equal(c.lowPriority, true);
-  assert.equal(c.editorShell, false);
   assert.equal(c.maxOutputChars, 40000);
   assert.deepEqual(c.preferredProviders, []);
   assert.equal(c.stateDir, "/home/u/.local/state/subharness");
@@ -48,10 +47,7 @@ test("integers and booleans validated", () => {
   assert.equal(loadConfig({ SUBHARNESS_LOW_PRIORITY: "FALSE" }).lowPriority, false);
   assert.equal(loadConfig({ SUBHARNESS_LOW_PRIORITY: "0" }).lowPriority, false);
   assert.throws(() => loadConfig({ SUBHARNESS_LOW_PRIORITY: "maybe" }), /SUBHARNESS_LOW_PRIORITY/);
-  assert.equal(loadConfig({ SUBHARNESS_EDITOR_SHELL: "true" }).editorShell, true);
-  assert.equal(loadConfig({ SUBHARNESS_EDITOR_SHELL: "1" }).editorShell, true);
-  assert.equal(loadConfig({ SUBHARNESS_EDITOR_SHELL: "0" }).editorShell, false);
-  assert.throws(() => loadConfig({ SUBHARNESS_EDITOR_SHELL: "yes" }), /SUBHARNESS_EDITOR_SHELL/);
+  assert.equal(loadConfig({ SUBHARNESS_EDITOR_SHELL: "true" }).legacyEditorShell, true);
 });
 
 test("models, bin and providers", () => {
@@ -112,4 +108,32 @@ test("subharnessDirs: well-known locations", () => {
 test("legacyDir: from SUBHARNESS_LEGACY_DIR unless unexpanded", () => {
   assert.equal(loadConfig({ SUBHARNESS_LEGACY_DIR: "/p" }, "linux", "/h").legacyDir, "/p");
   assert.equal(loadConfig({ SUBHARNESS_LEGACY_DIR: "${CLAUDE_PLUGIN_DATA}" }, "linux", "/h").legacyDir, undefined);
+});
+
+test("shell modes default", () => {
+  assert.deepEqual(loadConfig({}).shellModes, ["none", "sandbox", "allowlist"]);
+  assert.deepEqual(loadConfig({}).shellAllow, []);
+});
+
+test("shell modes parse", () => {
+  assert.deepEqual(loadConfig({ SUBHARNESS_SHELL_MODES: "none, unsandboxed" }).shellModes, ["none", "unsandboxed"]);
+});
+
+test("unknown shell mode throws", () => {
+  for (const v of [",", " , ,", ",,"]) {
+    assert.throws(() => loadConfig({ SUBHARNESS_SHELL_MODES: v }), (e: Error) => /SUBHARNESS_SHELL_MODES lists no mode/.test(e.message), `"${v}"`);
+  }
+  // a blank value is unset, like every other setting
+  assert.deepEqual(loadConfig({ SUBHARNESS_SHELL_MODES: "  " }).shellModes, ["none", "sandbox", "allowlist"]);
+  assert.throws(() => loadConfig({ SUBHARNESS_SHELL_MODES: "none,bogus" }), (e: Error) =>
+    e.message.includes("SUBHARNESS_SHELL_MODES") && e.message.includes("bogus"));
+});
+
+test("shell allow splits and trims", () => {
+  assert.deepEqual(loadConfig({ SUBHARNESS_SHELL_ALLOW: "npm test, git commit *" }).shellAllow, ["npm test", "git commit *"]);
+});
+
+test("legacy editor shell flagged", () => {
+  assert.equal(loadConfig({}).legacyEditorShell, false);
+  assert.equal(loadConfig({ SUBHARNESS_EDITOR_SHELL: "false" }).legacyEditorShell, true);
 });
