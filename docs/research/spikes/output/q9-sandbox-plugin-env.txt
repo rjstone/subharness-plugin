@@ -1,0 +1,12 @@
+worktree: commit           status=completed  | effect: false    | [{"type":"text","text":"fatal: Unable to create '/root/q9-I6na44/repo/.git/worktrees/t1/index.lock': Read-only file syst
+worktree: write outside    status=completed  | effect: false    | [{"type":"text","text":"touch: cannot touch '/root/q9-I6na44/outside/w1': Read-only file system\n"},{"type":"text","text
+worktree: write main repo  status=completed  | effect: false    | [{"type":"text","text":"touch: cannot touch '/root/q9-I6na44/repo/w2': Read-only file system\n"},{"type":"text","text":"
+cwd: commit                status=completed  | effect: true     | [{"type":"text","text":"d173306 edit\n"}]
+cwd: write outside         status=completed  | effect: false    | [{"type":"text","text":"touch: cannot touch '/root/q9-I6na44/outside/c1': Read-only file system\n"},{"type":"text","text
+cwd: write .git/hooks      status=completed  | effect: false    | [{"type":"text","text":"touch: cannot touch '.git/hooks/pre-commit': Read-only file system\n"},{"type":"text","text":"Ex
+cwd: read ~/.ssh probe     status=completed  | effect: see text | [{"type":"text","text":"(no output, exit code 0)"}]
+
+plugin log lines: timestamp=2026-12-08T06:03:23.692Z level=INFO run=d0273f1f msg="loading plugin" id=opencode-sandbox entrypoint=file:///tmp/spike-esbgvL/cache/opencode/npm/opencode-sandbox@latest/1796709803691/node_modules/opencode-sandbox/dist/v2.js http.span=5839 role=server
+timestamp=2026-12-08T06:03:24.206Z level=INFO run=d0273f1f msg="loading plugin" id=opencode-sandbox entrypoint=file:///tmp/spike-esbgvL/cache/opencode/npm/opencode-sandbox@latest/1796709803691/node_modules/opencode-sandbox/dist/v2.js http.span=6353 role=server
+timestamp=2026-12-08T06:03:25.068Z level=INFO run=d0273f1f msg="loading plugin" id=opencode-sandbox entrypoint=file:///tmp/spike-esbgvL/cache/opencode/npm/opencode-sandbox@latest/1796709803691/node_modules/opencode-sandbox/dist/v2.js http.span=31 role=server
+timestamp=2026-12-08T06:03:25.900Z level=INFO run=d0273f1f msg="loading plugin" id=opencode-sandbox entrypoint=file:///tmp/spike-esbgvL/cache/opencode/npm/opencode-sandbox@latest/1796709803691/node_modules/opencode-sandbox/dist/v2.js http.span=863 role=server

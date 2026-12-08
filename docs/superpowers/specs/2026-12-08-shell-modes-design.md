@@ -93,8 +93,12 @@ plugin and promises no confinement.
 - Injected config gains the plugin (key `plugin` vs `plugins` confirmed by spike), unpinned (the user's
   call; the repo's npx-pinning rule covers our own launch commands, noted as an exception), merged with
   plugins from the user's `OPENCODE_CONFIG_CONTENT`.
-- Server env sets `OPENCODE_SANDBOX_CONFIG` with `"mode": "permissive"` so a project's
-  `.opencode/sandbox.json` is never read. User overrides: `~/.config/subharness/sandbox.json`, shallow-merged
+- Server env sets `OPENCODE_SANDBOX_CONFIG_PATH` to a file subharness writes in its state folder
+  (`"mode": "permissive"`), so a project's `.opencode/sandbox.json` is never read and a bad file fails
+  closed. q9: `allowWrite` must list `"."` plus, for each worktree task, `<common>/worktrees/<id>`,
+  `<common>/objects`, `<common>/refs/heads/subharness`, `<common>/logs` (otherwise worktree commits fail);
+  the plugin re-reads the file per newly opened directory, so subharness rewrites it (serialized) before a
+  new worktree's first session. User overrides: `~/.config/subharness/sandbox.json`, shallow-merged
   per top-level key (arrays replaced); `mode` as the user sets it.
 - **Wider sandbox settings** (more write paths, network hosts) are the way to "open up" the private
   server; it is never unsandboxed. If the spike shows the plugin reads its config only at startup, these
@@ -105,8 +109,8 @@ plugin and promises no confinement.
 
 ### Sandbox status
 
-`config` reports one of: active (macOS, or Linux with `bwrap` passing `bwrap --ro-bind / / --dev /dev --proc /proc -- true`),
-unavailable (why: no `bwrap`, AppArmor userns restriction, Windows), or not loaded (shared/URL server).
+`config` reports one of: active (macOS, or Linux with `socat` on PATH and `bwrap` passing `bwrap --ro-bind / / --dev /dev --proc /proc -- true`),
+unavailable (why: no `bwrap`, no `socat`, AppArmor userns restriction, Windows), or not loaded (shared/URL server).
 In permissive mode an unavailable sandbox means `sandbox` runs unconfined: the `agent` result for such a task
 carries one line saying so.
 

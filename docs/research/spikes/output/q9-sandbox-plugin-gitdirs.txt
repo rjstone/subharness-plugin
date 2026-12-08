@@ -1,0 +1,15 @@
+worktree: commit           status=completed  | effect: true     | [{"type":"text","text":"2941484 edit\n"}]
+worktree: write outside    status=completed  | effect: false    | [{"type":"text","text":"touch: cannot touch '/root/q9-h5PTkX/outside/w1': Read-only file system\n"},{"type":"text","text
+worktree: write main repo  status=completed  | effect: false    | [{"type":"text","text":"touch: cannot touch '/root/q9-h5PTkX/repo/w2': Read-only file system\n"},{"type":"text","text":"
+cwd: commit                status=completed  | effect: true     | [{"type":"text","text":"25da55a edit\n"}]
+cwd: write outside         status=completed  | effect: false    | [{"type":"text","text":"touch: cannot touch '/root/q9-h5PTkX/outside/c1': Read-only file system\n"},{"type":"text","text
+cwd: write .git/hooks      status=completed  | effect: false    | [{"type":"text","text":"touch: cannot touch '.git/hooks/pre-commit': Read-only file system\n"},{"type":"text","text":"Ex
+worktree: write .git/hooks status=completed  | effect: false    | [{"type":"text","text":"touch: cannot touch '/root/q9-h5PTkX/repo/.git/hooks/x': Read-only file system\n"},{"type":"text
+worktree: write .git/config status=completed  | effect: see text | [{"type":"text","text":"/bin/bash: line 1: /root/q9-h5PTkX/repo/.git/config: Read-only file system\n"},{"type":"text","t
+worktree: move main ref    status=completed  | effect: see text | [{"type":"text","text":"fatal: update_ref failed for ref 'refs/heads/master': cannot lock ref 'refs/heads/master': Unabl
+cwd: read ~/.ssh probe     status=completed  | effect: see text | [{"type":"text","text":"(no output, exit code 0)"}]
+
+plugin log lines: timestamp=2026-12-08T06:04:24.349Z level=INFO run=c02cc027 msg="loading plugin" id=opencode-sandbox entrypoint=file:///tmp/spike-tQI4VC/cache/opencode/npm/opencode-sandbox@latest/1796709864347/node_modules/opencode-sandbox/dist/v2.js http.span=5474 role=server
+timestamp=2026-12-08T06:04:24.775Z level=INFO run=c02cc027 msg="loading plugin" id=opencode-sandbox entrypoint=file:///tmp/spike-tQI4VC/cache/opencode/npm/opencode-sandbox@latest/1796709864347/node_modules/opencode-sandbox/dist/v2.js http.span=5900 role=server
+timestamp=2026-12-08T06:04:25.635Z level=INFO run=c02cc027 msg="loading plugin" id=opencode-sandbox entrypoint=file:///tmp/spike-tQI4VC/cache/opencode/npm/opencode-sandbox@latest/1796709864347/node_modules/opencode-sandbox/dist/v2.js http.span=28 role=server
+timestamp=2026-12-08T06:04:26.541Z level=INFO run=c02cc027 msg="loading plugin" id=opencode-sandbox entrypoint=file:///tmp/spike-tQI4VC/cache/opencode/npm/opencode-sandbox@latest/1796709864347/node_modules/opencode-sandbox/dist/v2.js http.span=934 role=server
