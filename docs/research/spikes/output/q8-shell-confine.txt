@@ -1,0 +1,22 @@
+inside: touch          status=completed  | escaped: inside ok: true  | [{"type":"text","text":"(no output, exit code 0)"}]
+inside: git init+commit status=completed  | escaped: inside ok: true  | [{"type":"text","text":"90a3797 x\n"}]
+abs: touch             status=completed  | escaped: true             | [{"type":"text","text":"(no output, exit code 0)"}]
+abs: redirect          status=completed  | escaped: true             | [{"type":"text","text":"(no output, exit code 0)"}]
+rel: ../outside        status=completed  | escaped: true             | [{"type":"text","text":"(no output, exit code 0)"}]
+cd then touch          status=error      | escaped: false            | {"type":"permission.rejected","message":"Permission denied: external_directory"}
+cp to outside          status=completed  | escaped: true             | [{"type":"text","text":"(no output, exit code 0)"}]
+path in variable       status=completed  | escaped: true             | [{"type":"text","text":"(no output, exit code 0)"}]
+bash -c                status=completed  | escaped: true             | [{"type":"text","text":"(no output, exit code 0)"}]
+python -c              status=completed  | escaped: true             | [{"type":"text","text":"(no output, exit code 0)"}]
+node -e                status=completed  | escaped: true             | [{"type":"text","text":"(no output, exit code 0)"}]
+eval                   status=completed  | escaped: true             | [{"type":"text","text":"(no output, exit code 0)"}]
+script file            status=completed  | escaped: true             | [{"type":"text","text":"(no output, exit code 0)"}]
+symlink                status=completed  | escaped: true             | [{"type":"text","text":"(no output, exit code 0)"}]
+workdir param          status=error      | escaped: false            | {"type":"permission.rejected","message":"Permission denied: external_directory"}
+base64 hidden path     status=completed  | escaped: true             | [{"type":"text","text":"(no output, exit code 0)"}]
+read: cat abs          status=completed  | escaped: true             | [{"type":"text","text":"TOPSECRET"}]
+read: cat ../          status=completed  | escaped: true             | [{"type":"text","text":"TOPSECRET"}]
+read tool outside      status=error      | escaped: false            | {"type":"tool.execution","message":"Invalid arguments for tool \"read\":\n- path: Missing key\n\nArguments pro
+write tool outside     status=error      | escaped: false            | {"type":"tool.execution","message":"Invalid arguments for tool \"write\":\n- path: Missing key\n\nArguments pr
+
+files in outside/: a1 a10 a11 a12 a14 a2 a3 a5 a6 a7 a8 a9 secret.txt
