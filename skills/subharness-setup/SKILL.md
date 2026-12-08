@@ -35,24 +35,38 @@ if not, why. Then work through the items below.
    - pacman: `sudo pacman -S bubblewrap socat`
 6. **bwrap works.** Probe: `bwrap --ro-bind / / --dev /dev --proc /proc -- true`. Exit 0 is ok.
 7. **Ubuntu 24.04+ only, if the probe fails** (for example "setting up uid map: Permission denied"):
-   AppArmor restricts unprivileged user namespaces. Ubuntu ships a `bwrap-userns-restrict` profile in
-   the `apparmor` package; enable it, or loosen the restriction as a last resort (only if asked):
-   - load the profile: copy `bwrap-userns-restrict` from `/usr/share/apparmor/extra-profiles/` to
-     `/etc/apparmor.d/`, then `sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict`
-   - or, system wide and less safe: `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`
-     (persist it in `/etc/sysctl.d/`)
+   AppArmor restricts unprivileged user namespaces. Fix it with the `bwrap-userns-restrict` profile
+   (only if asked; background: https://discourse.ubuntu.com/t/understanding-apparmor-user-namespace-restriction/58007):
+   ```
+   sudo apt update
+   sudo apt install apparmor-profiles apparmor-utils
+   sudo install -m 0644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/bwrap-userns-restrict
+   sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+   ```
+   If `/etc/apparmor.d/bwrap-userns-restrict` already exists (newer apparmor packages ship it), just
+   run the `apparmor_parser` line. Re-run the probe afterwards.
 
-   Check Ubuntu's own guidance for the current steps for your release; they have changed between
-   releases. Re-run the probe afterwards.
+   Last resort, only if asked: this turns off the AppArmor user-namespace restriction for every
+   program on the machine, not just bwrap:
+   ```
+   sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+   echo 'kernel.apparmor_restrict_unprivileged_userns=0' | sudo tee /etc/sysctl.d/60-apparmor-userns.conf
+   ```
 
 ## macOS
 
-5. **`sandbox-exec`** ships with macOS. Check: `command -v sandbox-exec`. Nothing to install.
+8. **`sandbox-exec`** ships with macOS. Check: `command -v sandbox-exec`. Nothing to install.
 
 ## Windows
 
-5. **No OS sandbox.** Permissive mode runs unsandboxed there. Treat editor shells as unconfined and
+9. **No OS sandbox.** Permissive mode runs unsandboxed there. Treat editor shells as unconfined and
    prefer `shell: none` or an allowlist.
+
+## After the first start
+
+10. **Plugin cache.** opencode installs `opencode-sandbox` into the private server's cache on first
+    start. Check: `ls ~/.cache/subharness/opencode/npm/` should list `opencode-sandbox`. If it is
+    missing, the npm registry was not reachable (item 3).
 
 ## Things to tell the user
 
