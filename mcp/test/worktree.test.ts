@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { changedFiles, createWorktree, isGitWorkTree, outwardSymlinks, projectOutwardSymlinks, removeWorktree, restoreDotGit } from "../src/worktree.ts";
+import { changedFiles, createWorktree, isGitWorkTree, isSubharnessWorktreePath, outwardSymlinks, projectOutwardSymlinks, removeWorktree, restoreDotGit } from "../src/worktree.ts";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
 
@@ -35,9 +35,9 @@ test("isGitWorkTree: true in a repo, false in a plain dir or missing dir", async
 test("createWorktree makes a worktree on a new branch; changedFiles lists changes", async (t) => {
   const r = repo(t), state = tmp(t);
   const taskId = "0123456789abcdef-task";
-  const wt = await createWorktree(r, state, taskId);
+  const wt = await createWorktree(r, taskId);
   assert.equal(wt.branch, "subharness/0123456789ab");
-  assert.equal(wt.path, join(state, "worktrees", taskId));
+  assert.equal(wt.path, join(r, ".subharness", "worktrees", taskId));
   assert.ok(existsSync(join(wt.path, "a.txt")));
   assert.equal(git(wt.path, "rev-parse", "--abbrev-ref", "HEAD"), wt.branch);
   assert.deepEqual(await changedFiles(wt), []);
@@ -51,8 +51,8 @@ test("createWorktree makes a worktree on a new branch; changedFiles lists change
 
 test("createWorktree fails clearly when the branch already exists", async (t) => {
   const r = repo(t), state = tmp(t);
-  await createWorktree(r, state, "abcdefabcdef-1");
-  await assert.rejects(createWorktree(r, state, "abcdefabcdef-2"), /already exists/);
+  await createWorktree(r, "abcdefabcdef-1");
+  await assert.rejects(createWorktree(r, "abcdefabcdef-2"), /already exists/);
 });
 
 test("outwardSymlinks: only relative, ..-free links resolving inside the worktree are allowed", async (t) => {
@@ -64,7 +64,7 @@ test("outwardSymlinks: only relative, ..-free links resolving inside the worktre
   symlinkSync("in-dir/f.txt", join(r, "via-inside-link"));
   git(r, "add", ".");
   git(r, "commit", "-q", "-m", "inside links");
-  const ok = await createWorktree(r, state, "inside-only");
+  const ok = await createWorktree(r, "inside-only");
   assert.deepEqual(await outwardSymlinks(ok), []);
 
   symlinkSync(outside, join(r, "abs-out"));
@@ -78,7 +78,7 @@ test("outwardSymlinks: only relative, ..-free links resolving inside the worktre
   symlinkSync("sub/a/b/up/../../../outside/new.txt", join(r, "L"));
   git(r, "add", ".");
   git(r, "commit", "-q", "-m", "outward links");
-  const bad = await createWorktree(r, state, "with-outward");
+  const bad = await createWorktree(r, "with-outward");
   assert.deepEqual(await outwardSymlinks(bad), [
     "L", "abs-out", "abs-to-inside-path", "dangling", "sub/a/b/up", "sub/dotdot-inside", "sub/rel-out", "to-dotgit",
   ]);
@@ -86,7 +86,7 @@ test("outwardSymlinks: only relative, ..-free links resolving inside the worktre
 
 test("changedFiles uses the stored git dir: an overwritten .git with a hostile fsmonitor runs nothing", async (t) => {
   const r = repo(t), state = tmp(t), evilRoot = tmp(t);
-  const wt = await createWorktree(r, state, "hijack");
+  const wt = await createWorktree(r, "hijack");
   assert.ok(wt.gitDir.startsWith(realpathSync(join(r, ".git"))), wt.gitDir);
   writeFileSync(join(wt.path, "edited.txt"), "x");
   // what an editor could write: .git -> a git dir whose config runs a command from git status
@@ -109,7 +109,7 @@ test("changedFiles uses the stored git dir: an overwritten .git with a hostile f
 
 test("removeWorktree removes the worktree folder and its branch", async (t) => {
   const r = repo(t), state = tmp(t);
-  const wt = await createWorktree(r, state, "to-remove");
+  const wt = await createWorktree(r, "to-remove");
   writeFileSync(join(wt.path, "new.txt"), "x");
   await removeWorktree(r, wt);
   assert.equal(existsSync(wt.path), false);
@@ -119,7 +119,7 @@ test("removeWorktree removes the worktree folder and its branch", async (t) => {
 
 test("createWorktree records the .git file; restoreDotGit puts back a changed, replaced or removed one", async (t) => {
   const r = repo(t), state = tmp(t), other = tmp(t);
-  const wt = await createWorktree(r, state, "dotgit");
+  const wt = await createWorktree(r, "dotgit");
   const original = readFileSync(join(wt.path, ".git"));
   assert.equal(Buffer.from(wt.dotGit, "base64").equals(original), true);
   assert.equal(restoreDotGit(wt), false); // intact: nothing to do
@@ -139,7 +139,7 @@ test("createWorktree records the .git file; restoreDotGit puts back a changed, r
 
 test("createWorktree removes the worktree and branch when its git admin dir can't be found", async (t) => {
   const r = repo(t), state = tmp(t);
-  await assert.rejects(createWorktree(r, state, "noadmin", { adminDir: () => { throw new Error("no admin dir"); } }), /no admin dir/);
+  await assert.rejects(createWorktree(r, "noadmin", { adminDir: () => { throw new Error("no admin dir"); } }), /no admin dir/);
   assert.equal(existsSync(join(state, "worktrees", "noadmin")), false);
   assert.equal(git(r, "branch", "--list", "subharness/*"), "");
   assert.doesNotMatch(git(r, "worktree", "list"), /noadmin/);
@@ -158,4 +158,49 @@ test("projectOutwardSymlinks: tracked links under a project folder that lead out
   git(d, "commit", "-q", "-m", "links");
   assert.deepEqual(await projectOutwardSymlinks(join(d, "sub")), ["deep/abs", "up"]);
   assert.deepEqual(await projectOutwardSymlinks(d), ["sub/deep/abs", "sub/up", "top"]); // any `..` counts, as for worktrees
+});
+
+test("createWorktree: from a subfolder, the worktree goes in the repo root's .subharness, which git status ignores", async (t) => {
+  const r = repo(t);
+  mkdirSync(join(r, "sub"));
+  const wt = await createWorktree(join(r, "sub"), "fromsub");
+  assert.equal(wt.path, join(r, ".subharness", "worktrees", "fromsub"));
+  assert.equal(git(r, "status", "--porcelain"), "");
+});
+
+test("createWorktree: .subharness/ is excluded once, in the common git dir; existing lines and a missing newline are respected", async (t) => {
+  const r = repo(t);
+  const ex = join(r, ".git", "info", "exclude");
+  rmSync(join(r, ".git", "info"), { recursive: true, force: true }); // a missing info/ is created
+  await createWorktree(r, "ex1");
+  await createWorktree(r, "ex2");
+  assert.equal(readFileSync(ex, "utf8").split("\n").filter((l) => l === ".subharness/").length, 1);
+  for (const line of ["/.subharness/", ".subharness", "/.subharness"]) {
+    const r2 = repo(t);
+    writeFileSync(join(r2, ".git", "info", "exclude"), `# mine\n${line}\n`);
+    await createWorktree(r2, "kept");
+    assert.equal(readFileSync(join(r2, ".git", "info", "exclude"), "utf8"), `# mine\n${line}\n`, line);
+  }
+  const r3 = repo(t);
+  writeFileSync(join(r3, ".git", "info", "exclude"), "# no newline");
+  await createWorktree(r3, "nl");
+  assert.equal(readFileSync(join(r3, ".git", "info", "exclude"), "utf8"), "# no newline\n.subharness/\n");
+});
+
+test("createWorktree in a linked worktree: exclude in the main repo's common dir, worktree under the linked one", async (t) => {
+  const r = repo(t);
+  const linked = join(tmp(t), "linked");
+  git(r, "worktree", "add", "-q", "-b", "other", linked);
+  const wt = await createWorktree(linked, "inlinked");
+  assert.equal(wt.path, join(linked, ".subharness", "worktrees", "inlinked"));
+  assert.match(readFileSync(join(r, ".git", "info", "exclude"), "utf8"), /^\.subharness\/$/m);
+  assert.equal(git(linked, "status", "--porcelain"), "");
+});
+
+test("isSubharnessWorktreePath: a .subharness/worktrees/<id> folder or anything under it", () => {
+  assert.equal(isSubharnessWorktreePath(join("/r", ".subharness", "worktrees", "w1")), true);
+  assert.equal(isSubharnessWorktreePath(join("/r", ".subharness", "worktrees", "w1", "a")), true);
+  assert.equal(isSubharnessWorktreePath(join("/r", ".subharness")), false);
+  assert.equal(isSubharnessWorktreePath(join("/r", ".subharness", "worktrees")), false);
+  assert.equal(isSubharnessWorktreePath(join("/r", "x.subharness", "worktrees", "w1")), false);
 });

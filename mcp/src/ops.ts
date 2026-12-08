@@ -17,7 +17,7 @@ import { BackendUnavailable } from "./opencode.ts";
 import { broadDirProblem, resolveProjectDir } from "./project.ts";
 import type { TaskRecord, TaskRegistry } from "./registry.ts";
 import { bounded, checkInterruptedWorktrees, runTask } from "./runner.ts";
-import { createWorktree, isGitWorkTree, outwardSymlinks, projectOutwardSymlinks, removeWorktree } from "./worktree.ts";
+import { createWorktree, isGitWorkTree, isSubharnessWorktreePath, outwardSymlinks, projectOutwardSymlinks, removeWorktree } from "./worktree.ts";
 import type { Worktree } from "./worktree.ts";
 
 export interface ToolDeps {
@@ -312,7 +312,8 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
     // Raw and real forms of both sides: a removed worktree has no realpath, and either side may name a symlink.
     const worktrees = pathForms(join(cfg.stateDir, "worktrees"));
     const dirs = pathForms(dir);
-    if (dirs.some((d) => worktrees.some((w) => d === w || d.startsWith(w + sep)))) {
+    // Worktrees live in <repo>/.subharness/worktrees; <stateDir>/worktrees is where versions before 0.5 put them.
+    if (dirs.some((d) => isSubharnessWorktreePath(d) || worktrees.some((w) => d === w || d.startsWith(w + sep)))) {
       throw new ToolError(`task ${id}: this was an editing task whose record expired; start a new task (its session worked in ${dir})`);
     }
     try {
@@ -372,7 +373,7 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
       }
       let worktree: Worktree | undefined;
       if (args.isolation) {
-        worktree = await createWorktree(dir, cfg.stateDir, `w${randomBytes(6).toString("hex")}`);
+        worktree = await createWorktree(dir, `w${randomBytes(6).toString("hex")}`);
         let links: string[];
         try {
           links = await outwardSymlinks(worktree);

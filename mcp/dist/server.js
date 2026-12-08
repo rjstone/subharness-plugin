@@ -38125,7 +38125,7 @@ var TaskRegistry = class _TaskRegistry {
 };
 
 // src/runner.ts
-import { existsSync as existsSync2 } from "node:fs";
+import { existsSync as existsSync3 } from "node:fs";
 
 // src/guards.ts
 var OK2 = { kind: "ok" };
@@ -38208,7 +38208,7 @@ var RunMonitor = class {
 
 // src/worktree.ts
 import { execFile } from "node:child_process";
-import { lstatSync, mkdirSync as mkdirSync2, readdirSync, readFileSync as readFileSync3, readlinkSync, realpathSync, rmSync, writeFileSync as writeFileSync2 } from "node:fs";
+import { appendFileSync, existsSync as existsSync2, lstatSync, mkdirSync as mkdirSync2, readdirSync, readFileSync as readFileSync3, readlinkSync, realpathSync, rmSync, writeFileSync as writeFileSync2 } from "node:fs";
 import { basename, isAbsolute as isAbsolute2, join as join5, relative, resolve, sep } from "node:path";
 var devNull = process.platform === "win32" ? "NUL" : "/dev/null";
 function git(dir, args, env) {
@@ -38227,9 +38227,24 @@ async function isGitWorkTree(dir) {
     return false;
   }
 }
-async function createWorktree(repoDir, stateDir, taskId, o = {}) {
+function isSubharnessWorktreePath(p) {
+  const parts = resolve(p).split(/[\\/]+/);
+  for (let i = 0; i + 2 < parts.length; i++) if (parts[i] === ".subharness" && parts[i + 1] === "worktrees" && parts[i + 2]) return true;
+  return false;
+}
+function ensureExcluded(common) {
+  const file2 = join5(common, "info", "exclude");
+  const text3 = existsSync2(file2) ? readFileSync3(file2, "utf8") : "";
+  if (text3.split(/\r?\n/).some((l) => /^\/?\.subharness\/?$/.test(l.trim()))) return;
+  mkdirSync2(join5(common, "info"), { recursive: true });
+  appendFileSync(file2, `${text3 && !text3.endsWith("\n") ? "\n" : ""}.subharness/
+`);
+}
+async function createWorktree(repoDir, taskId, o = {}) {
   const branch = `subharness/${taskId.slice(0, 12)}`;
-  const path = join5(stateDir, "worktrees", taskId);
+  const top = realpathSync((await git(repoDir, ["rev-parse", "--show-toplevel"])).trim());
+  const base = join5(top, ".subharness", "worktrees");
+  const path = join5(base, taskId);
   let exists = true;
   try {
     await git(repoDir, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
@@ -38237,8 +38252,9 @@ async function createWorktree(repoDir, stateDir, taskId, o = {}) {
     exists = false;
   }
   if (exists) throw new Error(`branch ${branch} already exists in ${repoDir}; not overwriting it`);
-  mkdirSync2(join5(stateDir, "worktrees"), { recursive: true });
   const common = realpathSync(resolve(repoDir, (await git(repoDir, ["rev-parse", "--git-common-dir"])).trim()));
+  ensureExcluded(common);
+  mkdirSync2(base, { recursive: true });
   await git(repoDir, ["worktree", "add", "-b", branch, path, "HEAD"]);
   try {
     const gitDir = (o.adminDir ?? adminDir)(common, path);
@@ -38363,7 +38379,7 @@ function checkInterruptedWorktrees(registry2, now = Date.now) {
   const failed2 = [];
   for (const rec of registry2.list()) {
     const wt = rec.worktree;
-    if (rec.status !== "interrupted" || rec.mode !== "edit" || !wt?.dotGit || !existsSync2(wt.path)) continue;
+    if (rec.status !== "interrupted" || rec.mode !== "edit" || !wt?.dotGit || !existsSync3(wt.path)) continue;
     if (registry2.ownedByOtherLive(rec)) continue;
     let error62;
     try {
@@ -38650,7 +38666,7 @@ import { basename as basename2, dirname as dirname2, join as join7, resolve as r
 
 // src/configop.ts
 import { execFile as execFile2 } from "node:child_process";
-import { existsSync as existsSync3 } from "node:fs";
+import { existsSync as existsSync4 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
 import { join as join6 } from "node:path";
 var KNOWN_SETTINGS = /* @__PURE__ */ new Set([
@@ -38711,7 +38727,7 @@ async function configReport(deps, a) {
       guess = true;
     }
   }
-  const configFile = priv ? configFilePath(cfg.dirs.config, existsSync3) : configDir ? configFilePath(configDir, (p) => facts?.configFiles.includes(p) ?? false) : void 0;
+  const configFile = priv ? configFilePath(cfg.dirs.config, existsSync4) : configDir ? configFilePath(configDir, (p) => facts?.configFiles.includes(p) ?? false) : void 0;
   const layers = [];
   if (priv) {
     layers.push(`subharness's own file (above) is laid over the global config folder; its settings win. Keys and providers set up for your normal opencode are seen too`);
@@ -38767,12 +38783,12 @@ function legacyLines(cfg, platform = process.platform) {
   if (!old || old === cfg.dirs.state) return [];
   const out = [];
   const from = join6(old, "opencode", "data", "opencode", "auth.json");
-  if (existsSync3(from)) {
+  if (existsSync4(from)) {
     const to = join6(cfg.dirs.server.XDG_DATA_HOME, "opencode", "auth.json");
     const cmd = platform === "win32" ? `copy "${from}" "${to}"` : `cp '${from.replace(/'/g, "'\\''")}' '${to.replace(/'/g, "'\\''")}'`;
     out.push(`saved keys are still in the old folder ${old}; subharness no longer reads them. To keep them (overwrites any keys saved since): ${cmd}`);
   }
-  if (existsSync3(join6(old, "tasks.json"))) out.push(`an old task list (tasks.json) is in ${old}; its tasks are not shown. Delete it when you no longer need it`);
+  if (existsSync4(join6(old, "tasks.json"))) out.push(`an old task list (tasks.json) is in ${old}; its tasks are not shown. Delete it when you no longer need it`);
   return out;
 }
 
@@ -39071,7 +39087,7 @@ ${statusLine(rec)}`, [rec], true));
     const dir = await backend.sessionDirectory(id);
     const worktrees = pathForms(join7(cfg.stateDir, "worktrees"));
     const dirs = pathForms(dir);
-    if (dirs.some((d) => worktrees.some((w) => d === w || d.startsWith(w + sep3)))) {
+    if (dirs.some((d) => isSubharnessWorktreePath(d) || worktrees.some((w) => d === w || d.startsWith(w + sep3)))) {
       throw new ToolError(`task ${id}: this was an editing task whose record expired; start a new task (its session worked in ${dir})`);
     }
     try {
@@ -39137,7 +39153,7 @@ ${statusLine(rec)}`, [rec], true));
       }
       let worktree;
       if (args.isolation) {
-        worktree = await createWorktree(dir, cfg.stateDir, `w${randomBytes2(6).toString("hex")}`);
+        worktree = await createWorktree(dir, `w${randomBytes2(6).toString("hex")}`);
         let links;
         try {
           links = await outwardSymlinks(worktree);

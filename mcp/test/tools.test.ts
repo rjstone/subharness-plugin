@@ -166,7 +166,7 @@ test("worktree isolation in a git repo runs the editor in the worktree and lists
     assert.equal(r.isError, false, r.text);
     assert.equal(t.backend.prompts[0].agent, "subharness-editor");
     const wt = t.backend.sessions[0].cwd;
-    assert.ok(wt.startsWith(join(t.stateDir, "worktrees")));
+    assert.ok(wt.startsWith(join(realpathSync(t.project), ".subharness", "worktrees")), wt);
     assert.match(r.text, /worktree .* \(subharness\//);
     assert.match(r.text, /No files changed/);
     const stored = JSON.parse(readFileSync(join(t.stateDir, "tasks.json"), "utf8")).tasks[0];
@@ -322,13 +322,14 @@ test("an unknown opencode session is adopted read-only by wait and send_message,
     t.backend.sessions.push({ id: "ses_old1", cwd: t.project, title: "old read" });
     t.backend.sessions.push({ id: "ses_old2", cwd: join(t.stateDir, "worktrees", "wabc123"), title: "old edit" });
     t.backend.sessions.push({ id: "ses_old3", cwd: join(t.stateDir, "worktrees", "wdef456", "sub"), title: "old edit" });
+    t.backend.sessions.push({ id: "ses_old4", cwd: join(t.project, ".subharness", "worktrees", "wfed789", "sub"), title: "old edit" });
     const w = await t.call("wait", { task_id: "ses_old1" });
     assert.equal(w.isError, false, w.text);
     assert.match(w.text, /Adopted/);
     const m = await t.call("send_message", { task_id: "ses_old1", message: "more" });
     assert.equal(m.isError, false, m.text);
     assert.equal(t.backend.prompts.at(-1)?.agent, "subharness-reader");
-    for (const id of ["ses_old2", "ses_old3"]) {
+    for (const id of ["ses_old2", "ses_old3", "ses_old4"]) {
       for (const [tool, args] of [["wait", { task_id: id }], ["send_message", { task_id: id, message: "go on" }]] as const) {
         const r = await t.call(tool, args);
         assert.equal(r.isError, true, `${tool} ${id}`);

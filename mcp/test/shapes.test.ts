@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { isSubharnessWorktreePath } from "../src/worktree.ts";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -145,8 +146,8 @@ test("editor paths through the Gemini and Cline shapes run in a worktree", async
     assert.equal(r.isError, false, `${shape}: ${r.text}`);
     assert.equal(r.backend.prompts[0].agent, "subharness-editor", shape);
     const wt = r.backend.sessions[0].cwd;
-    assert.ok(wt.startsWith(join(r.stateDir, "worktrees")), `${shape}: ${wt}`);
-    assert.ok(!wt.startsWith(r.project), shape);
+    assert.ok(isSubharnessWorktreePath(wt), `${shape}: ${wt}`);
+    assert.notEqual(wt, r.project, shape);
   }
 });
 
@@ -277,8 +278,8 @@ test("codex spawn_agent with isolation worktree runs the editor in a worktree", 
     await t.call("wait_agent", { targets: [id], timeout_ms: 5000 });
     assert.equal(t.backend.prompts[0].agent, "subharness-editor");
     const wt = t.backend.sessions[0].cwd;
-    assert.ok(wt.startsWith(join(t.stateDir, "worktrees")), wt);
-    assert.ok(!wt.startsWith(t.project));
+    assert.ok(isSubharnessWorktreePath(wt), wt);
+    assert.notEqual(wt, t.project);
   } finally {
     await t.close();
   }
@@ -437,8 +438,8 @@ test("copilot task with isolation worktree runs the editor in a worktree", async
     assert.equal(r.isError, false, r.text);
     assert.equal(t.backend.prompts[0].agent, "subharness-editor");
     const wt = t.backend.sessions[0].cwd;
-    assert.ok(wt.startsWith(join(t.stateDir, "worktrees")), wt);
-    assert.ok(!wt.startsWith(t.project));
+    assert.ok(isSubharnessWorktreePath(wt), wt);
+    assert.notEqual(wt, t.project);
   } finally {
     await t.close();
   }
@@ -537,7 +538,7 @@ test("cursor Task isolation worktree runs the editor in a worktree", async () =>
     assert.equal(r.isError, false, r.text);
     assert.equal(t.backend.prompts[0].agent, "subharness-editor");
     const wt = t.backend.sessions[0].cwd;
-    assert.ok(wt.startsWith(join(t.stateDir, "worktrees")), wt);
+    assert.ok(isSubharnessWorktreePath(wt), wt);
   } finally {
     await t.close();
   }
@@ -596,7 +597,7 @@ test("augment agent: general-purpose with isolation worktree runs the editor in 
     const r = await t.call("agent", { prompt: "edit it", description: "edit", subagent_type: "general-purpose", isolation: "worktree" });
     assert.equal(r.isError, false, r.text);
     assert.equal(t.backend.prompts[0].agent, "subharness-editor");
-    assert.ok(t.backend.sessions[0].cwd.startsWith(join(t.stateDir, "worktrees")));
+    assert.ok(isSubharnessWorktreePath(t.backend.sessions[0].cwd));
   } finally {
     await t.close();
   }
@@ -633,7 +634,7 @@ test("devin run_subagent with isolation worktree runs the editor in a worktree",
     const r = await t.call("run_subagent", { title: "edit", prompt: "edit it", profile: "subagent_general", isolation: "worktree" });
     assert.equal(r.isError, false, r.text);
     assert.equal(t.backend.prompts[0].agent, "subharness-editor");
-    assert.ok(t.backend.sessions[0].cwd.startsWith(join(t.stateDir, "worktrees")));
+    assert.ok(isSubharnessWorktreePath(t.backend.sessions[0].cwd));
   } finally {
     await t.close();
   }
@@ -716,7 +717,7 @@ test("antigravity invoke_subagent starts a reader and an editor in worktree, one
     await t.call("wait", { task_id: [cid(r.text, "research"), cid(r.text, "self")], timeout_seconds: 5 });
     const agents = t.backend.prompts.map((p) => p.agent).sort();
     assert.deepEqual(agents, ["subharness-editor", "subharness-reader"]);
-    assert.ok(t.backend.sessions.some((s) => s.cwd.startsWith(join(t.stateDir, "worktrees"))));
+    assert.ok(t.backend.sessions.some((s) => isSubharnessWorktreePath(s.cwd)));
     const list = await t.call("manage_subagents", { Action: "list" });
     assert.match(list.text, /conversation id: /);
     assert.match(list.text, /Code Editor/);
@@ -1225,7 +1226,7 @@ test("grok isolation worktree runs the editor in a worktree; cwd with it is refu
     assert.equal(r.isError, false, r.text);
     assert.match(r.text, /Worktree: /);
     assert.equal(t.backend.prompts[0].agent, "subharness-editor");
-    assert.ok(t.backend.sessions[0].cwd.startsWith(join(t.stateDir, "worktrees")), t.backend.sessions[0].cwd);
+    assert.ok(isSubharnessWorktreePath(t.backend.sessions[0].cwd), t.backend.sessions[0].cwd);
     const n = t.backend.prompts.length;
     const bad = await t.call("spawn_subagent", { prompt: "x", description: "x", isolation: "worktree", cwd: t.project });
     assert.equal(bad.isError, true);
