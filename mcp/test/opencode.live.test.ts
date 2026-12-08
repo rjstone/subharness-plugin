@@ -4,13 +4,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "../src/config.ts";
 import type { BackendEvent } from "../src/backend.ts";
 import { OpencodeBackend } from "../src/opencode.ts";
+import { pluginAgents, sessionRules } from "../src/agents.ts";
+import { worktreeGitPaths } from "../src/sandbox.ts";
+import { createWorktree, removeWorktree } from "../src/worktree.ts";
 
 const LIVE = process.env.SUBHARNESS_LIVE === "1";
 const skip = LIVE ? false : "set SUBHARNESS_LIVE=1 to run against a real opencode";
@@ -109,4 +112,59 @@ test("live: a real free model answers (a free-limit / 429 is reported as skipped
     assert.equal(c.got.at(-1)?.type, "idle");
     assert.ok((await b.lastReply(id)).trim().length > 0);
   } finally { await b.stop(); }
+});
+
+/** Why the OS sandbox cannot run here, or undefined when bwrap and socat work. */
+function noSandbox(): string | undefined {
+  if (process.platform !== "linux") return "the live sandbox test covers Linux (bwrap) only";
+  for (const b of ["bwrap", "socat"]) {
+    try { execFileSync("sh", ["-c", `command -v ${b}`], { stdio: "pipe" }); } catch { return `${b} is not installed`; }
+  }
+  try { execFileSync("bwrap", ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--", "true"], { stdio: "pipe" }); }
+  catch { return "bwrap cannot create a sandbox here"; }
+  return undefined;
+}
+
+test("live: the private server's shell is sandboxed: an editor in a worktree commits, writes outside fail", { skip: skip || noSandbox() || false, timeout: 300_000 }, async () => {
+  const mod: any = await import(MOCK);
+  const mock = await mod.startMock();
+  const old = process.env.OPENCODE_CONFIG_CONTENT;
+  process.env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ providers: mod.mockProvider(mock.port) });
+  // under $HOME, not /tmp: the sandbox leaves /tmp writable
+  const root = realpathSync(mkdtempSync(join(homedir(), ".sh-sbx-")));
+  const repo = join(root, "repo"), outside = join(root, "outside");
+  mkdirSync(repo); mkdirSync(outside);
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd, stdio: "pipe", encoding: "utf8" });
+  git(repo, "init", "-q");
+  writeFileSync(join(repo, "a.txt"), "a\n");
+  git(repo, "add", "a.txt");
+  git(repo, "-c", "commit.gpgsign=false", "commit", "-qm", "init");
+  const cfg = loadConfig({ SUBHARNESS_STATE_DIR: tmp(), ...(process.env.SUBHARNESS_OPENCODE_BIN ? { SUBHARNESS_OPENCODE_BIN: process.env.SUBHARNESS_OPENCODE_BIN } : {}) });
+  const b = new OpencodeBackend(cfg, pluginAgents());
+  const taskId = "sandboxlive0001";
+  const wt = await createWorktree(repo, taskId);
+  try {
+    await b.start();
+    assert.ok(b.sandbox);
+    await b.sandbox.add(worktreeGitPaths(wt.commonDir, taskId));
+    const rules = sessionRules({ shell: "sandbox", allow: [] });
+    const run = async (text: string) => {
+      const id = await b.createSession({ cwd: wt.path, title: "sbx", permissions: rules });
+      const c = collect(b, id, 120_000);
+      await b.prompt(id, { text, agent: "subharness-editor", model: "mock/m1" });
+      await c.done;
+      assert.equal(c.got.at(-1)?.type, "idle", JSON.stringify(c.got));
+    };
+    const commit = "echo b > b.txt && git add b.txt && git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -qm sandboxed";
+    await run(`go\nCALL shell ${JSON.stringify({ command: commit })}\nTEXT committed`);
+    assert.equal(git(wt.path, "log", "-1", "--format=%s").trim(), "sandboxed", "the commit inside the sandbox failed");
+    await run(`go\nCALL shell ${JSON.stringify({ command: `touch ${join(outside, "x")}` })}\nTEXT tried`);
+    assert.equal(existsSync(join(outside, "x")), false, "the sandboxed shell wrote outside the worktree");
+  } finally {
+    await b.stop();
+    if (old === undefined) delete process.env.OPENCODE_CONFIG_CONTENT; else process.env.OPENCODE_CONFIG_CONTENT = old;
+    mock.stop();
+    await removeWorktree(repo, wt).catch(() => {});
+    rmSync(root, { recursive: true, force: true });
+  }
 });

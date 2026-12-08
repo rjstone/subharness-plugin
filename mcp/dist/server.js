@@ -7256,8 +7256,8 @@ var require_dist = __commonJS({
 });
 
 // src/server.ts
-import { readFileSync as readFileSync4, realpathSync as realpathSync4 } from "node:fs";
-import { join as join8 } from "node:path";
+import { readFileSync as readFileSync5, realpathSync as realpathSync4 } from "node:fs";
+import { join as join9 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // node_modules/zod/v3/helpers/util.js
@@ -37169,11 +37169,11 @@ var Limiter = class {
 
 // src/opencode.ts
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync as readFileSync3 } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { createServer } from "node:net";
 import { homedir as homedir2 } from "node:os";
-import { join as join4 } from "node:path";
+import { join as join5 } from "node:path";
 
 // src/env.ts
 var NAMES = /* @__PURE__ */ new Set([
@@ -37300,8 +37300,298 @@ function filteredKeyNames(parent, cfg, expected) {
   }).map(([name]) => name).sort();
 }
 
+// src/registry.ts
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync as statSync2, unlinkSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+var DEFAULT_MAX_AGE_MS = 7 * 24 * 3600 * 1e3;
+var FINISHED = ["completed", "failed", "interrupted", "stopped"];
+var STATUSES = ["queued", "running", ...FINISHED];
+var COUNTERS = ["steps", "edits", "compactions", "nudges"];
+function processAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+}
+function validRecord(t) {
+  if (!t || typeof t !== "object") return false;
+  const r = t;
+  const c = r.counters;
+  return typeof r.id === "string" && typeof r.description === "string" && typeof r.agent === "string" && typeof r.cwd === "string" && (r.mode === "read" || r.mode === "edit") && STATUSES.includes(r.status) && typeof r.createdAt === "number" && !!c && typeof c === "object" && COUNTERS.every((k) => typeof c[k] === "number") && (r.worktree === void 0 || typeof r.worktree === "object" && r.worktree !== null && typeof r.worktree.path === "string" && typeof r.worktree.branch === "string");
+}
+var sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+var TaskRegistry = class _TaskRegistry {
+  #file;
+  #now;
+  #pid;
+  #isAlive;
+  #staleLockMs;
+  #tasks = /* @__PURE__ */ new Map();
+  constructor(file2, o) {
+    this.#file = file2;
+    this.#now = o.now ?? Date.now;
+    this.#pid = o.pid ?? process.pid;
+    this.#isAlive = o.isAlive ?? processAlive;
+    this.#staleLockMs = o.staleLockMs ?? 5e3;
+  }
+  /** A missing, unreadable or corrupt file loads as empty; it is left alone until the next write. */
+  static load(file2, o = {}) {
+    const reg = new _TaskRegistry(file2, typeof o === "function" ? { now: o } : o);
+    reg.#tasks = reg.#read();
+    return reg;
+  }
+  get pid() {
+    return this.#pid;
+  }
+  get(id) {
+    this.#refresh();
+    return this.#tasks.get(id);
+  }
+  list() {
+    this.#refresh();
+    return this.#sorted();
+  }
+  /** The owner of a record is another process that is still running (its runs can't be touched from here). */
+  ownedByOtherLive(rec) {
+    return rec.owner !== void 0 && rec.owner !== this.#pid && this.#isAlive(rec.owner);
+  }
+  /** Saves the record as this process's own. */
+  upsert(rec) {
+    this.#transact(() => {
+      rec.owner = this.#pid;
+      rec.updatedAt = Math.max(this.#now(), (rec.updatedAt ?? 0) + 1);
+      this.#tasks.set(rec.id, rec);
+    });
+  }
+  /**
+   * At startup: running or queued tasks whose owner process is gone (or never recorded, or this process's id from an
+   * earlier life) are marked interrupted. Returns their ids. Another live server's tasks are left alone.
+   */
+  markRunningInterrupted() {
+    const ids = [];
+    this.#transact(() => {
+      const now = this.#now();
+      for (const t of this.#tasks.values()) {
+        if (t.status !== "running" && t.status !== "queued") continue;
+        if (t.owner !== void 0 && t.owner !== this.#pid && this.#isAlive(t.owner)) continue;
+        this.#interrupt(t, now);
+        ids.push(t.id);
+      }
+      return ids.length > 0;
+    });
+    return ids;
+  }
+  /**
+   * While running: marks one running or queued task interrupted, as markRunningInterrupted does at startup, when
+   * another process owned it and has exited (or no owner was recorded). Returns whether it did.
+   */
+  markOrphanInterrupted(id) {
+    let done2 = false;
+    this.#transact(() => {
+      const t = this.#tasks.get(id);
+      if (!t || t.status !== "running" && t.status !== "queued") return false;
+      if (t.owner === this.#pid || t.owner !== void 0 && this.#isAlive(t.owner)) return false;
+      this.#interrupt(t, this.#now());
+      done2 = true;
+    });
+    return done2;
+  }
+  #interrupt(t, now) {
+    t.status = "interrupted";
+    t.finishedAt = now;
+    t.owner = this.#pid;
+    t.updatedAt = Math.max(now, (t.updatedAt ?? 0) + 1);
+  }
+  prune(maxAgeMs = DEFAULT_MAX_AGE_MS) {
+    let n = 0;
+    this.#transact(() => {
+      const cutoff = this.#now() - maxAgeMs;
+      for (const [id, t] of this.#tasks) {
+        if (FINISHED.includes(t.status) && (t.finishedAt ?? t.createdAt) < cutoff) {
+          this.#tasks.delete(id);
+          n++;
+        }
+      }
+      return n > 0;
+    });
+    return n;
+  }
+  #sorted() {
+    return [...this.#tasks.values()].sort((a, b) => b.createdAt - a.createdAt);
+  }
+  #read() {
+    const out = /* @__PURE__ */ new Map();
+    try {
+      const list = JSON.parse(readFileSync(this.#file, "utf8"))?.tasks;
+      if (Array.isArray(list)) {
+        for (const t of list) if (validRecord(t)) out.set(t.id, t);
+      }
+    } catch {
+    }
+    return out;
+  }
+  /**
+   * The file's records, with this process's own in-memory records laid over them (the same objects, which the
+   * runner keeps changing) unless the file has a newer copy written by another process.
+   */
+  #merge() {
+    const disk = this.#read();
+    for (const [id, mine] of this.#tasks) {
+      if (mine.owner !== this.#pid) continue;
+      const d = disk.get(id);
+      if (!d || d.owner === this.#pid || (d.updatedAt ?? 0) <= (mine.updatedAt ?? 0)) disk.set(id, mine);
+    }
+    this.#tasks = disk;
+  }
+  #refresh() {
+    this.#merge();
+  }
+  /** Lock, merge with the file, apply `change`, write if it changed something (`false` = nothing), unlock. */
+  #transact(change) {
+    mkdirSync(dirname(this.#file), { recursive: true });
+    const release = this.#lock();
+    try {
+      this.#merge();
+      if (change() === false) return;
+      const tmp = `${this.#file}.tmp-${this.#pid}`;
+      writeFileSync(tmp, JSON.stringify({ tasks: this.#sorted() }, null, 2));
+      renameSync(tmp, this.#file);
+    } finally {
+      release();
+    }
+  }
+  /** An exclusive lock file next to the registry (O_EXCL); one older than staleLockMs is removed. */
+  #lock() {
+    const lock = `${this.#file}.lock`;
+    for (let delay = 2; ; delay = Math.min(delay * 2, 50)) {
+      try {
+        const fd = openSync(lock, "wx");
+        try {
+          writeFileSync(fd, String(this.#pid));
+        } finally {
+          closeSync(fd);
+        }
+        return () => {
+          try {
+            unlinkSync(lock);
+          } catch {
+          }
+        };
+      } catch (e) {
+        if (e.code !== "EEXIST") throw e;
+      }
+      try {
+        if (Date.now() - statSync2(lock).mtimeMs > this.#staleLockMs) unlinkSync(lock);
+      } catch {
+      }
+      sleepSync(delay);
+    }
+  }
+};
+
+// src/sandbox.ts
+import { mkdirSync as mkdirSync2, readdirSync, readFileSync as readFileSync2, renameSync as renameSync2, rmSync, writeFileSync as writeFileSync2 } from "node:fs";
+import { dirname as dirname2, join as join3 } from "node:path";
+function sandboxFilePath(cfg, id = String(process.pid)) {
+  return join3(cfg.dirs.state, "sandbox", `${id}.json`);
+}
+function sweepSandboxFiles(cfg, isAlive) {
+  const dir = dirname2(sandboxFilePath(cfg, "0"));
+  let names;
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const n of names) {
+    const m = /^(\d+)\.json$/.exec(n);
+    if (m && !isAlive(Number(m[1]))) rmSync(join3(dir, n), { force: true });
+  }
+}
+var isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+function buildSandboxConfig(user, extraWrite) {
+  const u = user ?? {};
+  if (u.filesystem !== void 0 && !isObj(u.filesystem)) {
+    throw new Error('sandbox.json (user override): "filesystem" must be an object');
+  }
+  const fs = u.filesystem ?? {};
+  const w = fs.allowWrite;
+  if (w !== void 0 && !(Array.isArray(w) && w.every((x) => typeof x === "string"))) {
+    throw new Error('sandbox.json (user override): "filesystem.allowWrite" must be an array of strings');
+  }
+  const userWrite = w ?? [];
+  return {
+    mode: "permissive",
+    ...u,
+    filesystem: { ...fs, allowWrite: [.../* @__PURE__ */ new Set([".", ...userWrite, ...extraWrite])] }
+  };
+}
+function readUser(cfg) {
+  const file2 = join3(cfg.dirs.config, "sandbox.json");
+  let text3;
+  try {
+    text3 = readFileSync2(file2, "utf8");
+  } catch (e) {
+    if (e.code === "ENOENT") return void 0;
+    throw new Error(`cannot read ${file2}: ${e.message}`);
+  }
+  try {
+    const v = JSON.parse(text3);
+    if (!isObj(v)) throw new Error("not a JSON object");
+    return v;
+  } catch (e) {
+    throw new Error(`${file2} is not valid sandbox config: ${e.message}`);
+  }
+}
+var SandboxFile = class {
+  cfg;
+  id;
+  paths = [];
+  chain = Promise.resolve();
+  constructor(cfg, id = String(process.pid)) {
+    this.cfg = cfg;
+    this.id = id;
+  }
+  add(paths) {
+    return this.queue((cur) => [...cur, ...paths.filter((p) => !cur.includes(p))]);
+  }
+  remove(paths) {
+    return this.queue((cur) => cur.filter((p) => !paths.includes(p)));
+  }
+  /** Wait for pending writes, then delete the file. */
+  dispose() {
+    const run = this.chain.then(() => rmSync(sandboxFilePath(this.cfg, this.id), { force: true }));
+    this.chain = run.catch(() => {
+    });
+    return run;
+  }
+  queue(change) {
+    const run = this.chain.then(() => {
+      const next = change(this.paths);
+      this.write(next);
+      this.paths = next;
+    });
+    this.chain = run.catch(() => {
+    });
+    return run;
+  }
+  write(paths) {
+    const file2 = sandboxFilePath(this.cfg, this.id);
+    mkdirSync2(dirname2(file2), { recursive: true });
+    const tmp = `${file2}.${process.pid}.tmp`;
+    try {
+      writeFileSync2(tmp, JSON.stringify(buildSandboxConfig(readUser(this.cfg), paths), null, 2) + "\n");
+      renameSync2(tmp, file2);
+    } finally {
+      rmSync(tmp, { force: true });
+    }
+  }
+};
+
 // src/configreport.ts
-import { join as join3 } from "node:path";
+import { join as join4 } from "node:path";
 function providerStatus(p, i) {
   const conn = i?.connections ?? [];
   const env = conn.find((c) => c.type === "env");
@@ -37327,8 +37617,8 @@ function redactUrl(raw) {
   return raw.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#\s]*@/i, "$1");
 }
 function configFilePath(configDir, existing) {
-  const json2 = join3(configDir, "opencode.json");
-  const jsonc = join3(configDir, "opencode.jsonc");
+  const json2 = join4(configDir, "opencode.json");
+  const jsonc = join4(configDir, "opencode.jsonc");
   if (existing(json2)) return { path: json2 };
   if (existing(jsonc)) return { path: jsonc, note: "this JSONC file exists; edit it rather than creating opencode.json" };
   return { path: json2, note: "does not exist yet; create it" };
@@ -37451,11 +37741,12 @@ function freePort() {
   });
 }
 function sharedServiceFile(env = process.env) {
-  return join4(env.XDG_STATE_HOME || join4(homedir2(), ".local", "state"), "opencode", "service.json");
+  return join5(env.XDG_STATE_HOME || join5(homedir2(), ".local", "state"), "opencode", "service.json");
 }
+var PRIVATE_PLUGINS = Object.freeze(["opencode-sandbox"]);
 var PRIVATE_SETTINGS = Object.freeze({ formatter: false, lsp: false });
-function mergeConfigContent(existing, agents, settings = {}) {
-  if (Object.keys(agents).length === 0 && Object.keys(settings).length === 0) return existing;
+function mergeConfigContent(existing, agents, settings = {}, plugins = []) {
+  if (Object.keys(agents).length === 0 && Object.keys(settings).length === 0 && plugins.length === 0) return existing;
   let base = {};
   if (existing) {
     try {
@@ -37465,7 +37756,12 @@ function mergeConfigContent(existing, agents, settings = {}) {
     }
   }
   const theirs = base.agents && typeof base.agents === "object" ? base.agents : {};
-  return JSON.stringify({ ...base, ...settings, agents: { ...theirs, ...agents } });
+  const extra = {};
+  if (plugins.length) {
+    const own2 = Array.isArray(base.plugins) ? base.plugins : [];
+    extra.plugins = [...own2, ...plugins.filter((p) => !own2.includes(p))];
+  }
+  return JSON.stringify({ ...base, ...settings, ...extra, agents: { ...theirs, ...agents } });
 }
 function privateServerEnv(cfg) {
   return { ...cfg.dirs.server, OPENCODE_CONFIG: configFilePath(cfg.dirs.config, existsSync).path };
@@ -37473,6 +37769,8 @@ function privateServerEnv(cfg) {
 var OpencodeBackend = class {
   /** Locations whose provider lists have settled (see configFacts); `settleMs` is the gap between reads. */
   settled = /* @__PURE__ */ new Set();
+  /** The private server's sandbox config file (OPENCODE_SANDBOX_CONFIG_PATH); undefined for shared and URL servers. */
+  sandbox;
   settleMs = 500;
   cfg;
   extraAgents;
@@ -37507,6 +37805,8 @@ var OpencodeBackend = class {
     if (pending) await pending.catch(() => {
     });
     await this.teardown();
+    await this.sandbox?.dispose().catch(() => {
+    });
   }
   /** Forgets the endpoint and kills our server, if any. Does not wait for a pending start. */
   async teardown() {
@@ -37537,7 +37837,7 @@ var OpencodeBackend = class {
       const file2 = sharedServiceFile();
       let info;
       try {
-        info = JSON.parse(readFileSync(file2, "utf8"));
+        info = JSON.parse(readFileSync3(file2, "utf8"));
       } catch {
         throw new BackendUnavailable(`no shared opencode service is registered (${file2} is missing or unreadable): start it with "opencode service start", or set SUBHARNESS_SERVER=private`);
       }
@@ -37571,14 +37871,23 @@ var OpencodeBackend = class {
     for (const d of [...Object.values(this.cfg.dirs.server), this.cfg.dirs.config]) await mkdir(d, { recursive: true });
     const password = randomBytes(24).toString("hex");
     const port = await freePort();
+    sweepSandboxFiles(this.cfg, processAlive);
+    this.sandbox ??= new SandboxFile(this.cfg);
+    try {
+      await this.sandbox.add([]);
+    } catch (e) {
+      throw new BackendUnavailable(`the sandbox config could not be written: ${e.message}`);
+    }
     const env = {
       ...opencodeEnv(process.env, this.cfg),
       ...privateServerEnv(this.cfg),
       OPENCODE_PASSWORD: password,
       OPENCODE_DISABLE_PROJECT_CONFIG: "1",
-      OPENCODE_CONFIG_PROJECT_DISABLE: "1"
+      OPENCODE_CONFIG_PROJECT_DISABLE: "1",
+      OPENCODE_SANDBOX_CONFIG_PATH: sandboxFilePath(this.cfg)
     };
-    const content = mergeConfigContent(process.env.OPENCODE_CONFIG_CONTENT, this.extraAgents, PRIVATE_SETTINGS);
+    delete env.OPENCODE_SANDBOX_CONFIG;
+    const content = mergeConfigContent(process.env.OPENCODE_CONFIG_CONTENT, this.extraAgents, PRIVATE_SETTINGS, [...PRIVATE_PLUGINS]);
     if (content !== void 0) env.OPENCODE_CONFIG_CONTENT = content;
     let child;
     try {
@@ -37957,197 +38266,6 @@ function mapEvent(type, d, tools) {
   }
 }
 
-// src/registry.ts
-import { closeSync, mkdirSync, openSync, readFileSync as readFileSync2, renameSync, statSync as statSync2, unlinkSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
-var DEFAULT_MAX_AGE_MS = 7 * 24 * 3600 * 1e3;
-var FINISHED = ["completed", "failed", "interrupted", "stopped"];
-var STATUSES = ["queued", "running", ...FINISHED];
-var COUNTERS = ["steps", "edits", "compactions", "nudges"];
-function processAlive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return e.code === "EPERM";
-  }
-}
-function validRecord(t) {
-  if (!t || typeof t !== "object") return false;
-  const r = t;
-  const c = r.counters;
-  return typeof r.id === "string" && typeof r.description === "string" && typeof r.agent === "string" && typeof r.cwd === "string" && (r.mode === "read" || r.mode === "edit") && STATUSES.includes(r.status) && typeof r.createdAt === "number" && !!c && typeof c === "object" && COUNTERS.every((k) => typeof c[k] === "number") && (r.worktree === void 0 || typeof r.worktree === "object" && r.worktree !== null && typeof r.worktree.path === "string" && typeof r.worktree.branch === "string");
-}
-var sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-var TaskRegistry = class _TaskRegistry {
-  #file;
-  #now;
-  #pid;
-  #isAlive;
-  #staleLockMs;
-  #tasks = /* @__PURE__ */ new Map();
-  constructor(file2, o) {
-    this.#file = file2;
-    this.#now = o.now ?? Date.now;
-    this.#pid = o.pid ?? process.pid;
-    this.#isAlive = o.isAlive ?? processAlive;
-    this.#staleLockMs = o.staleLockMs ?? 5e3;
-  }
-  /** A missing, unreadable or corrupt file loads as empty; it is left alone until the next write. */
-  static load(file2, o = {}) {
-    const reg = new _TaskRegistry(file2, typeof o === "function" ? { now: o } : o);
-    reg.#tasks = reg.#read();
-    return reg;
-  }
-  get pid() {
-    return this.#pid;
-  }
-  get(id) {
-    this.#refresh();
-    return this.#tasks.get(id);
-  }
-  list() {
-    this.#refresh();
-    return this.#sorted();
-  }
-  /** The owner of a record is another process that is still running (its runs can't be touched from here). */
-  ownedByOtherLive(rec) {
-    return rec.owner !== void 0 && rec.owner !== this.#pid && this.#isAlive(rec.owner);
-  }
-  /** Saves the record as this process's own. */
-  upsert(rec) {
-    this.#transact(() => {
-      rec.owner = this.#pid;
-      rec.updatedAt = Math.max(this.#now(), (rec.updatedAt ?? 0) + 1);
-      this.#tasks.set(rec.id, rec);
-    });
-  }
-  /**
-   * At startup: running or queued tasks whose owner process is gone (or never recorded, or this process's id from an
-   * earlier life) are marked interrupted. Returns their ids. Another live server's tasks are left alone.
-   */
-  markRunningInterrupted() {
-    const ids = [];
-    this.#transact(() => {
-      const now = this.#now();
-      for (const t of this.#tasks.values()) {
-        if (t.status !== "running" && t.status !== "queued") continue;
-        if (t.owner !== void 0 && t.owner !== this.#pid && this.#isAlive(t.owner)) continue;
-        this.#interrupt(t, now);
-        ids.push(t.id);
-      }
-      return ids.length > 0;
-    });
-    return ids;
-  }
-  /**
-   * While running: marks one running or queued task interrupted, as markRunningInterrupted does at startup, when
-   * another process owned it and has exited (or no owner was recorded). Returns whether it did.
-   */
-  markOrphanInterrupted(id) {
-    let done2 = false;
-    this.#transact(() => {
-      const t = this.#tasks.get(id);
-      if (!t || t.status !== "running" && t.status !== "queued") return false;
-      if (t.owner === this.#pid || t.owner !== void 0 && this.#isAlive(t.owner)) return false;
-      this.#interrupt(t, this.#now());
-      done2 = true;
-    });
-    return done2;
-  }
-  #interrupt(t, now) {
-    t.status = "interrupted";
-    t.finishedAt = now;
-    t.owner = this.#pid;
-    t.updatedAt = Math.max(now, (t.updatedAt ?? 0) + 1);
-  }
-  prune(maxAgeMs = DEFAULT_MAX_AGE_MS) {
-    let n = 0;
-    this.#transact(() => {
-      const cutoff = this.#now() - maxAgeMs;
-      for (const [id, t] of this.#tasks) {
-        if (FINISHED.includes(t.status) && (t.finishedAt ?? t.createdAt) < cutoff) {
-          this.#tasks.delete(id);
-          n++;
-        }
-      }
-      return n > 0;
-    });
-    return n;
-  }
-  #sorted() {
-    return [...this.#tasks.values()].sort((a, b) => b.createdAt - a.createdAt);
-  }
-  #read() {
-    const out = /* @__PURE__ */ new Map();
-    try {
-      const list = JSON.parse(readFileSync2(this.#file, "utf8"))?.tasks;
-      if (Array.isArray(list)) {
-        for (const t of list) if (validRecord(t)) out.set(t.id, t);
-      }
-    } catch {
-    }
-    return out;
-  }
-  /**
-   * The file's records, with this process's own in-memory records laid over them (the same objects, which the
-   * runner keeps changing) unless the file has a newer copy written by another process.
-   */
-  #merge() {
-    const disk = this.#read();
-    for (const [id, mine] of this.#tasks) {
-      if (mine.owner !== this.#pid) continue;
-      const d = disk.get(id);
-      if (!d || d.owner === this.#pid || (d.updatedAt ?? 0) <= (mine.updatedAt ?? 0)) disk.set(id, mine);
-    }
-    this.#tasks = disk;
-  }
-  #refresh() {
-    this.#merge();
-  }
-  /** Lock, merge with the file, apply `change`, write if it changed something (`false` = nothing), unlock. */
-  #transact(change) {
-    mkdirSync(dirname(this.#file), { recursive: true });
-    const release = this.#lock();
-    try {
-      this.#merge();
-      if (change() === false) return;
-      const tmp = `${this.#file}.tmp-${this.#pid}`;
-      writeFileSync(tmp, JSON.stringify({ tasks: this.#sorted() }, null, 2));
-      renameSync(tmp, this.#file);
-    } finally {
-      release();
-    }
-  }
-  /** An exclusive lock file next to the registry (O_EXCL); one older than staleLockMs is removed. */
-  #lock() {
-    const lock = `${this.#file}.lock`;
-    for (let delay = 2; ; delay = Math.min(delay * 2, 50)) {
-      try {
-        const fd = openSync(lock, "wx");
-        try {
-          writeFileSync(fd, String(this.#pid));
-        } finally {
-          closeSync(fd);
-        }
-        return () => {
-          try {
-            unlinkSync(lock);
-          } catch {
-          }
-        };
-      } catch (e) {
-        if (e.code !== "EEXIST") throw e;
-      }
-      try {
-        if (Date.now() - statSync2(lock).mtimeMs > this.#staleLockMs) unlinkSync(lock);
-      } catch {
-      }
-      sleepSync(delay);
-    }
-  }
-};
-
 // src/runner.ts
 import { existsSync as existsSync3 } from "node:fs";
 
@@ -38232,8 +38350,8 @@ var RunMonitor = class {
 
 // src/worktree.ts
 import { execFile } from "node:child_process";
-import { appendFileSync, existsSync as existsSync2, lstatSync, mkdirSync as mkdirSync2, readdirSync, readFileSync as readFileSync3, readlinkSync, realpathSync, rmSync, writeFileSync as writeFileSync2 } from "node:fs";
-import { basename, isAbsolute as isAbsolute2, join as join5, relative, resolve, sep } from "node:path";
+import { appendFileSync, existsSync as existsSync2, lstatSync, mkdirSync as mkdirSync3, readdirSync as readdirSync2, readFileSync as readFileSync4, readlinkSync, realpathSync, rmSync as rmSync2, writeFileSync as writeFileSync3 } from "node:fs";
+import { basename, isAbsolute as isAbsolute2, join as join6, relative, resolve, sep } from "node:path";
 var devNull = process.platform === "win32" ? "NUL" : "/dev/null";
 function git(dir, args, env) {
   return new Promise((resolve4, reject) => {
@@ -38257,18 +38375,18 @@ function isSubharnessWorktreePath(p) {
   return false;
 }
 function ensureExcluded(common) {
-  const file2 = join5(common, "info", "exclude");
-  const text3 = existsSync2(file2) ? readFileSync3(file2, "utf8") : "";
+  const file2 = join6(common, "info", "exclude");
+  const text3 = existsSync2(file2) ? readFileSync4(file2, "utf8") : "";
   if (text3.split(/\r?\n/).some((l) => /^\/?\.subharness\/?$/.test(l.trim()))) return;
-  mkdirSync2(join5(common, "info"), { recursive: true });
+  mkdirSync3(join6(common, "info"), { recursive: true });
   appendFileSync(file2, `${text3 && !text3.endsWith("\n") ? "\n" : ""}.subharness/
 `);
 }
 async function createWorktree(repoDir, taskId, o = {}) {
   const branch = `subharness/${taskId.slice(0, 12)}`;
   const top = realpathSync((await git(repoDir, ["rev-parse", "--show-toplevel"])).trim());
-  const base = join5(top, ".subharness", "worktrees");
-  const path = join5(base, taskId);
+  const base = join6(top, ".subharness", "worktrees");
+  const path = join6(base, taskId);
   let exists = true;
   try {
     await git(repoDir, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
@@ -38278,12 +38396,12 @@ async function createWorktree(repoDir, taskId, o = {}) {
   if (exists) throw new Error(`branch ${branch} already exists in ${repoDir}; not overwriting it`);
   const common = realpathSync(resolve(repoDir, (await git(repoDir, ["rev-parse", "--git-common-dir"])).trim()));
   ensureExcluded(common);
-  mkdirSync2(base, { recursive: true });
+  mkdirSync3(base, { recursive: true });
   await git(repoDir, ["worktree", "add", "-b", branch, path, "HEAD"]);
   try {
     const gitDir = (o.adminDir ?? adminDir)(common, path);
-    const dotGit = readFileSync3(join5(path, ".git")).toString("base64");
-    return { path, branch, gitDir, dotGit };
+    const dotGit = readFileSync4(join6(path, ".git")).toString("base64");
+    return { path, branch, gitDir, commonDir: common, dotGit };
   } catch (e) {
     await removeWorktree(repoDir, { path, branch }).catch(() => {
     });
@@ -38291,24 +38409,24 @@ async function createWorktree(repoDir, taskId, o = {}) {
   }
 }
 function restoreDotGit(wt) {
-  const file2 = join5(wt.path, ".git");
+  const file2 = join6(wt.path, ".git");
   const original = Buffer.from(wt.dotGit, "base64");
   try {
-    if (lstatSync(file2).isFile() && readFileSync3(file2).equals(original)) return false;
+    if (lstatSync(file2).isFile() && readFileSync4(file2).equals(original)) return false;
   } catch {
   }
-  rmSync(file2, { recursive: true, force: true });
-  writeFileSync2(file2, original, { flag: "wx" });
+  rmSync2(file2, { recursive: true, force: true });
+  writeFileSync3(file2, original, { flag: "wx" });
   return true;
 }
 function adminDir(common, path) {
-  const want = /* @__PURE__ */ new Set([join5(path, ".git"), join5(realpathSync(path), ".git")]);
-  const base = join5(common, "worktrees");
-  const names = readdirSync(base);
+  const want = /* @__PURE__ */ new Set([join6(path, ".git"), join6(realpathSync(path), ".git")]);
+  const base = join6(common, "worktrees");
+  const names = readdirSync2(base);
   const guess = basename(path);
   for (const name of [guess, ...names.filter((n) => n !== guess)]) {
     try {
-      if (want.has(readFileSync3(join5(base, name, "gitdir"), "utf8").trim())) return join5(base, name);
+      if (want.has(readFileSync4(join6(base, name, "gitdir"), "utf8").trim())) return join6(base, name);
     } catch {
     }
   }
@@ -38361,13 +38479,13 @@ async function projectOutwardSymlinks(dir) {
 }
 function linksLeaving(dir, lsFiles, excludeDotGit) {
   const root = realpathSync(dir);
-  const dotGit = join5(root, ".git");
+  const dotGit = join6(root, ".git");
   const bad = [];
   for (const entry of lsFiles.split("\0")) {
     const tab = entry.indexOf("	");
     if (tab < 0 || !entry.startsWith("120000 ")) continue;
     const rel = entry.slice(tab + 1);
-    const link = join5(root, rel);
+    const link = join6(root, rel);
     try {
       const target = readlinkSync(link);
       if (isAbsolute2(target) || target.split(/[\\/]+/).includes("..")) throw new Error("absolute or ..");
@@ -38686,13 +38804,13 @@ function shapeFromClientInfo(name) {
 import { randomBytes as randomBytes2 } from "node:crypto";
 import { realpathSync as realpathSync3, statSync as statSync4 } from "node:fs";
 import { homedir as homedir4 } from "node:os";
-import { basename as basename2, dirname as dirname3, join as join7, resolve as resolve3, sep as sep3 } from "node:path";
+import { basename as basename2, dirname as dirname4, join as join8, resolve as resolve3, sep as sep3 } from "node:path";
 
 // src/configop.ts
 import { execFile as execFile2 } from "node:child_process";
 import { existsSync as existsSync4 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
-import { dirname as dirname2, join as join6 } from "node:path";
+import { dirname as dirname3, join as join7 } from "node:path";
 var KNOWN_SETTINGS = /* @__PURE__ */ new Set([
   "SUBHARNESS_ALLOW_BROAD_DIR",
   "SUBHARNESS_CLIENT_TYPE",
@@ -38749,7 +38867,7 @@ async function configReport(deps, a) {
   if (!configDir && priv) {
     configDir = await debugConfigDir(deps, env);
     if (!configDir) {
-      configDir = env.XDG_CONFIG_HOME ? join6(env.XDG_CONFIG_HOME, "opencode") : join6(homedir3(), ".config", "opencode");
+      configDir = env.XDG_CONFIG_HOME ? join7(env.XDG_CONFIG_HOME, "opencode") : join7(homedir3(), ".config", "opencode");
       guess = true;
     }
   }
@@ -38808,15 +38926,15 @@ function legacyLines(cfg, platform = process.platform) {
   const old = cfg.legacyDir;
   if (!old || old === cfg.dirs.state) return [];
   const out = [];
-  const from = join6(old, "opencode", "data", "opencode", "auth.json");
+  const from = join7(old, "opencode", "data", "opencode", "auth.json");
   if (existsSync4(from)) {
-    const to = join6(cfg.dirs.server.XDG_DATA_HOME, "opencode", "auth.json");
-    const dir = dirname2(to);
+    const to = join7(cfg.dirs.server.XDG_DATA_HOME, "opencode", "auth.json");
+    const dir = dirname3(to);
     const q = (v) => `'${v.replace(/'/g, "'\\''")}'`;
     const cmd = platform === "win32" ? `(if not exist "${dir}" mkdir "${dir}") && copy "${from}" "${to}"` : `mkdir -p ${q(dir)} && cp ${q(from)} ${q(to)}`;
     out.push(`saved keys are still in the old folder ${old}; subharness no longer reads them. To keep them (overwrites any keys saved since): ${cmd}`);
   }
-  if (existsSync4(join6(old, "tasks.json"))) out.push(`an old task list (tasks.json) is in ${old}; its tasks are not shown. Delete it when you no longer need it`);
+  if (existsSync4(join7(old, "tasks.json"))) out.push(`an old task list (tasks.json) is in ${old}; its tasks are not shown. Delete it when you no longer need it`);
   return out;
 }
 
@@ -38983,10 +39101,10 @@ function pathForms(p) {
   const tail = [];
   for (; ; ) {
     try {
-      const real2 = join7(realpathSync3(head), ...tail);
+      const real2 = join8(realpathSync3(head), ...tail);
       return real2 === abs ? [abs] : [abs, real2];
     } catch {
-      const up = dirname3(head);
+      const up = dirname4(head);
       if (up === head) return [abs];
       tail.unshift(basename2(head));
       head = up;
@@ -39113,7 +39231,7 @@ ${statusLine(rec)}`, [rec], true));
   };
   const adopt = async (id, description) => {
     const dir = await backend.sessionDirectory(id);
-    const worktrees = pathForms(join7(cfg.stateDir, "worktrees"));
+    const worktrees = pathForms(join8(cfg.stateDir, "worktrees"));
     const dirs = pathForms(dir);
     if (dirs.some((d) => isSubharnessWorktreePath(d) || worktrees.some((w) => d === w || d.startsWith(w + sep3)))) {
       throw new ToolError(`task ${id}: this was an editing task whose record expired; start a new task (its session worked in ${dir})`);
@@ -40129,7 +40247,7 @@ function registerTools(server2, deps, shape = "generic") {
 function serverVersion() {
   if (true) return "0.4.0";
   const url2 = new URL("../../plugin.config.json", import.meta.url);
-  return JSON.parse(readFileSync4(url2, "utf8")).version;
+  return JSON.parse(readFileSync5(url2, "utf8")).version;
 }
 var chosen = /* @__PURE__ */ new WeakMap();
 function chosenShape(server2) {
@@ -40170,7 +40288,7 @@ function defaultBackend(cfg) {
 }
 function createServer2(deps = {}) {
   const cfg = deps.cfg ?? loadConfig(process.env);
-  const registry2 = deps.registry ?? TaskRegistry.load(join8(cfg.stateDir, "tasks.json"));
+  const registry2 = deps.registry ?? TaskRegistry.load(join9(cfg.stateDir, "tasks.json"));
   registry2.markRunningInterrupted();
   checkInterruptedWorktrees(registry2);
   registry2.prune();

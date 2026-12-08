@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, writeFileSync, mkdirSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, writeFileSync, mkdirSync, readFileSync } from "node:fs";
 import { getPriority, tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import type { SpawnOptions } from "node:child_process";
@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "../src/config.ts";
 import type { BackendEvent } from "../src/backend.ts";
+import { sandboxFilePath } from "../src/sandbox.ts";
 import { OpencodeBackend, BackendUnavailable, EVENT_TYPES, mergeConfigContent, parseModel, PRIVATE_SETTINGS } from "../src/opencode.ts";
 import { startFake, scriptedTurn } from "./fake-opencode.ts";
 import type { Fake } from "./fake-opencode.ts";
@@ -278,10 +279,10 @@ test("private mode: two backends get their own port and state dir; env, agents a
     }
     // ours win for our ids; the user's other content is kept
     assert.deepEqual(JSON.parse(env1.OPENCODE_CONFIG_CONTENT), {
-      providers: { p: {} }, formatter: false, lsp: false, agents: { mine: { mode: "subagent" }, ...agents },
+      providers: { p: {} }, formatter: false, lsp: false, plugins: ["opencode-sandbox"], agents: { mine: { mode: "subagent" }, ...agents },
     });
     // no agents to add: the user's content plus the private server's settings (no formatters, no LSP)
-    assert.deepEqual(JSON.parse(env2.OPENCODE_CONFIG_CONTENT), { ...JSON.parse(process.env.OPENCODE_CONFIG_CONTENT!), formatter: false, lsp: false });
+    assert.deepEqual(JSON.parse(env2.OPENCODE_CONFIG_CONTENT), { ...JSON.parse(process.env.OPENCODE_CONFIG_CONTENT!), formatter: false, lsp: false, plugins: ["opencode-sandbox"] });
     assert.equal(calls.length, 1);
     assert.deepEqual([calls[0].cmd, ...calls[0].args.slice(0, 4)], ["nice", "-n", "19", bin, "serve"]);
     assert.equal(calls[0].detached, true);
@@ -387,6 +388,60 @@ test("the private server's injected config turns formatters and LSP servers off 
   assert.deepEqual(out, { providers: { p: {} }, formatter: false, lsp: false, agents: { mine: {}, ours: { mode: "subagent" } } });
   assert.deepEqual(JSON.parse(mergeConfigContent(undefined, {}, PRIVATE_SETTINGS)!), { formatter: false, lsp: false, agents: {} });
   assert.equal(mergeConfigContent("x", {}), "x"); // nothing to add: left alone
+});
+
+test("private config lists plugin: opencode-sandbox is added once and a user's own plugins are kept", () => {
+  const out = JSON.parse(mergeConfigContent(JSON.stringify({ plugins: ["mine", "opencode-sandbox"] }), {}, PRIVATE_SETTINGS, ["opencode-sandbox"])!);
+  assert.deepEqual(out.plugins, ["mine", "opencode-sandbox"]);
+  assert.deepEqual(JSON.parse(mergeConfigContent(undefined, {}, {}, ["opencode-sandbox"])!).plugins, ["opencode-sandbox"]);
+  assert.equal(JSON.parse(mergeConfigContent(JSON.stringify({ plugins: ["x"] }), { a: {} })!).plugins[0], "x"); // no plugins to add: theirs untouched
+});
+
+test("private env sets sandbox path: OPENCODE_SANDBOX_CONFIG_PATH is this process's file; OPENCODE_SANDBOX_CONFIG never passes; stop() deletes the file", async () => {
+  const bin = fakeBin();
+  const old = process.env.OPENCODE_SANDBOX_CONFIG, oldPath = process.env.OPENCODE_SANDBOX_CONFIG_PATH;
+  process.env.OPENCODE_SANDBOX_CONFIG = '{"mode":"off"}';
+  process.env.OPENCODE_SANDBOX_CONFIG_PATH = "/elsewhere.json";
+  let env: NodeJS.ProcessEnv | undefined;
+  const spawnImpl = ((cmd: string, args: readonly string[], opts: SpawnOptions) => { env = opts.env; return spawn(cmd, args, opts); }) as typeof spawn;
+  const cfg = loadConfig({ SUBHARNESS_OPENCODE_BIN: bin, SUBHARNESS_STATE_DIR: tmp() });
+  // a stale file of a dead process is swept at start
+  const stale = sandboxFilePath(cfg, "999999999");
+  mkdirSync(join(cfg.dirs.state, "sandbox"), { recursive: true });
+  writeFileSync(stale, "{}");
+  const b = new OpencodeBackend(cfg, {}, spawnImpl);
+  try {
+    await b.start();
+    assert.equal(env?.OPENCODE_SANDBOX_CONFIG_PATH, sandboxFilePath(cfg));
+    assert.equal(env?.OPENCODE_SANDBOX_CONFIG, undefined);
+    assert.equal(JSON.parse(readFileSync(sandboxFilePath(cfg), "utf8")).mode, "permissive"); // valid from the start
+    assert.equal(existsSync(stale), false);
+    assert.ok(b.sandbox);
+  } finally {
+    if (old === undefined) delete process.env.OPENCODE_SANDBOX_CONFIG; else process.env.OPENCODE_SANDBOX_CONFIG = old;
+    if (oldPath === undefined) delete process.env.OPENCODE_SANDBOX_CONFIG_PATH; else process.env.OPENCODE_SANDBOX_CONFIG_PATH = oldPath;
+    await b.stop();
+  }
+  assert.equal(existsSync(sandboxFilePath(cfg)), false);
+});
+
+test("private mode: a broken sandbox.json override is a clear start failure", async () => {
+  const cfg = loadConfig({ SUBHARNESS_OPENCODE_BIN: fakeBin(), SUBHARNESS_STATE_DIR: tmp() });
+  mkdirSync(cfg.dirs.config, { recursive: true });
+  writeFileSync(join(cfg.dirs.config, "sandbox.json"), "{not json");
+  const b = new OpencodeBackend(cfg, {});
+  try {
+    await assert.rejects(b.start(), (e: unknown) => e instanceof BackendUnavailable && /sandbox\.json/.test((e as Error).message));
+  } finally { await b.stop(); }
+});
+
+test("shared server untouched: url mode gets no sandbox file", async () => {
+  const fake = await startFake({ password: "pw" });
+  const b = urlBackend(fake);
+  try {
+    await b.start();
+    assert.equal(b.sandbox, undefined);
+  } finally { await b.stop(); fake.stop(); }
 });
 
 test("every event type mapEvent handles is in the subscription list (a missing one never arrives)", () => {
