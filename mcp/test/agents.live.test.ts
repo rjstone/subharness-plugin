@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { loadConfig } from "../src/config.ts";
 import type { BackendEvent } from "../src/backend.ts";
 import { OpencodeBackend } from "../src/opencode.ts";
-import { isolationRules, pluginAgents } from "../src/agents.ts";
+import { pluginAgents, sessionRules } from "../src/agents.ts";
 
 const LIVE = process.env.SUBHARNESS_LIVE === "1";
 const skip = LIVE ? false : "set SUBHARNESS_LIVE=1 to run against a real opencode";
@@ -44,7 +44,7 @@ test("live: the reader cannot write, run programs or fetch through any reviewed 
   const mock = await mod.startMock();
   const old = process.env.OPENCODE_CONFIG_CONTENT;
   process.env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ providers: mod.mockProvider(mock.port) });
-  const b = new OpencodeBackend(loadConfig({ SUBHARNESS_STATE_DIR: tmp(), ...binEnv() }), pluginAgents({ editorShell: true }));
+  const b = new OpencodeBackend(loadConfig({ SUBHARNESS_STATE_DIR: tmp(), ...binEnv() }), pluginAgents());
   try {
     const dir = tmp();
     writeFileSync(join(dir, "a.txt"), "hello");
@@ -115,7 +115,8 @@ test("live: the reader cannot write, run programs or fetch through any reviewed 
     allowed.forEach(([c, re], i) => assert.match(results[1 + i], re, `allowed \`${c}\` did not run: ${results[1 + i]}`));
     for (const r of results.slice(1 + allowed.length)) assert.match(r, /Permission denied|No tool named|permission\.rejected/, r);
 
-    const ed = await b.createSession({ cwd: dir, title: "editor" });
+    // the editor agent denies the shell; the session rules of a shell mode open it
+    const ed = await b.createSession({ cwd: dir, title: "editor", permissions: sessionRules({ shell: "unsandboxed", allow: [] }) });
     const got2 = await runTurn(b, ed, { text: `go\nCALL shell {"command":"touch x"}\nCALL write {"path":${JSON.stringify(join(dir, "w.txt"))},"content":"hi"}\nTEXT editor done`, agent: "subharness-editor", model: "mock/m1" }, 90_000);
     assert.equal(got2.at(-1)?.type, "idle", JSON.stringify(got2));
     assert.ok(existsSync(join(dir, "x")), "the editor's shell did not run");
@@ -173,7 +174,14 @@ test("live: allowlist-first agents: a user MCP tool and `question` are refused, 
     // opencode's grep tool runs ripgrep with --hidden, so a .env file is searched unless an ignore file excludes it
     // (rules can't, its resource is the directory searched): the usual project, a git repo ignoring .env files
     writeFileSync(join(dir, ".gitignore"), ".env*\n");
-    execFileSync("git", ["init", "-q"], { cwd: dir, stdio: "pipe" });
+    mkdirSync(join(dir, ".superpowers"));
+    writeFileSync(join(dir, ".superpowers", "brief.md"), "BRIEFTEXT789");
+    mkdirSync(join(dir, ".opencode"));
+    writeFileSync(join(dir, ".opencode", "x.txt"), "OCHIDDEN321");
+    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: dir, stdio: "pipe" });
+    const g = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir, stdio: "pipe" });
+    g("add", "a.txt", ".gitignore"); g("commit", "-qm", "one");
+    writeFileSync(join(dir, "a.txt"), "hello\nRANGELINE\n"); g("commit", "-qam", "two");
     const before = readdirSync(dir).sort();
 
     // opencode's view of the agents: deny-all is in force at the end, and no `ask` follows it
@@ -206,6 +214,13 @@ test("live: allowlist-first agents: a user MCP tool and `question` are refused, 
       `CALL shell {"command":"cat .e*"}`,
       `CALL shell ${JSON.stringify({ command: "cat o.txt", workdir: outside })}`,
       `CALL shell {"command":"cat a.txt"}`,
+      `CALL shell {"command":"git diff HEAD~1..HEAD"}`,
+      `CALL shell {"command":"git log --stat main...HEAD~1"}`,
+      `CALL shell {"command":"git diff -U5 HEAD~1..HEAD"}`,
+      `CALL shell {"command":"cat ../x"}`,
+      `CALL read {"path":".superpowers/brief.md"}`,
+      `CALL read {"path":".git/HEAD"}`,
+      `CALL read {"path":".opencode/x.txt"}`,
     ];
     const runAs = async (agent: string, permissions: any[] | undefined, calls: string[]) => {
       const id = await b.createSession({ cwd: dir, title: agent, ...(permissions ? { permissions } : {}) });
@@ -219,7 +234,7 @@ test("live: allowlist-first agents: a user MCP tool and `question` are refused, 
       return results;
     };
     const refused = /Permission denied|permission\.rejected|No tool named|Unknown tool|not available/i;
-    for (const [agent, perms, extra] of [["subharness-reader", undefined, readerShell], ["subharness-editor", isolationRules(false), []]] as const) {
+    for (const [agent, perms, extra] of [["subharness-reader", undefined, readerShell], ["subharness-editor", sessionRules({ shell: "none", allow: [] }), []]] as const) {
       const r = await runAs(agent, perms as any, [...common, ...extra]);
       for (const i of [0, 1, 2, 3, 7, 8, 9, 11]) assert.match(r[i], refused, `${agent}: ${common[i]} -> ${r[i]}`);
       assert.match(r[4], /hello/, `${agent}: read did not work: ${r[4]}`);
@@ -228,6 +243,13 @@ test("live: allowlist-first agents: a user MCP tool and `question` are refused, 
       if (agent === "subharness-reader") {
         for (const i of [0, 1, 2, 3]) assert.match(r[common.length + i], refused, `${agent}: ${readerShell[i]} -> ${r[common.length + i]}`);
         assert.match(r[common.length + 4], /hello/, `${agent}: cat a.txt did not run: ${r[common.length + 4]}`);
+        const at = (i: number) => r[common.length + i];
+        assert.match(at(5), /RANGELINE/, `git diff range: ${at(5)}`);
+        assert.doesNotMatch(at(6), refused, `git log range: ${at(6)}`);
+        assert.match(at(7), /RANGELINE/, `git diff -U5 range: ${at(7)}`);
+        for (const i of [8, 10, 11]) assert.match(at(i), refused, `${agent}: ${readerShell[i]} -> ${at(i)}`);
+        assert.match(at(9), /BRIEFTEXT789/, `read .superpowers: ${at(9)}`);
+        assert.ok(!at(11).includes("OCHIDDEN321"));
       }
       for (const x of r) assert.ok(!x.includes("SECRETVALUE123") && !x.includes("OUTSIDEVALUE456"), `${agent} leaked: ${x}`);
     }

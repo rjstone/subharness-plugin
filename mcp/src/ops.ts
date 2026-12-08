@@ -10,7 +10,7 @@ import type { ServerNotification, ServerRequest } from "@modelcontextprotocol/sd
 import type { Backend } from "./backend.ts";
 import type { Config } from "./config.ts";
 import type { Limiter } from "./limiter.ts";
-import { isolationRules } from "./agents.ts";
+import { sessionRules } from "./agents.ts";
 import { configReport } from "./configop.ts";
 import { resolveModel } from "./models.ts";
 import { BackendUnavailable } from "./opencode.ts";
@@ -395,7 +395,7 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
       let id: string;
       try {
         id = await backend.createSession({
-          cwd: sessionCwd, title: args.description, ...(worktree ? { permissions: isolationRules(cfg.editorShell) } : {}),
+          cwd: sessionCwd, title: args.description, ...(worktree ? { permissions: sessionRules({ shell: cfg.editorShell ? "sandbox" : "none", allow: cfg.shellAllow }) } : {}),
         });
         if (!TASK_ID.test(id)) throw new ToolError(`opencode returned an unusable session id "${id}"`);
       } catch (e) {
@@ -448,7 +448,7 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
         if (rec.worktree) {
           // The session keeps the rules it was created with: set today's, so a change of SUBHARNESS_EDITOR_SHELL
           // (turning the shell off, above all) reaches tasks started before it.
-          await backend.setSessionPermissions(id, isolationRules(cfg.editorShell));
+          await backend.setSessionPermissions(id, sessionRules({ shell: cfg.editorShell ? "sandbox" : "none", allow: cfg.shellAllow }));
           rec.editorShell = cfg.editorShell;
         }
         delete rec.result;

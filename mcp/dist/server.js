@@ -36688,10 +36688,10 @@ var DENIED_CHARACTERS = [
   "{",
   "}",
   "[",
-  "~",
   "="
-  // quoting, expansion, substitution, brace/tilde expansion, option values
+  // quoting, expansion, substitution, brace expansion, option values
 ];
+var TILDE_WORD = ["~*", "* ~*"];
 var GIT_OPTION_PREFIXES = ["--o", "--e", "--no-i", "--n/", "--no/", "--no-/", "--t", "--p", "--sh", "-c", "-C", "-O", "/-", "-/", "--/"];
 var deny = (action, resource = "*") => ({ action, resource, effect: "deny" });
 var allow = (action, resource = "*") => ({ action, resource, effect: "allow" });
@@ -36708,9 +36708,10 @@ var SECRET_LOCATIONS = [
   ".claude/.credentials*",
   ".docker/config.json",
   ".kube",
-  // a repo's own config: a remote URL or credential helper setting can hold a token (the rest of .git stays readable)
-  ".git/config",
-  ".git/config.worktree"
+  // a repo's own git folder (its config can hold a token in a remote URL or credential helper) and opencode's
+  // project config; other dot folders (.github, .superpowers) stay readable
+  ".git",
+  ".opencode"
 ];
 function secretSpellings(loc) {
   let seen = 0;
@@ -36730,6 +36731,7 @@ var SHELL_PATH_DENY = ["* /*", "* .*", "*/.*", "*:.*"];
 var argument = (cmd, prefix) => [`${cmd} ${prefix}*`, `${cmd} * ${prefix}*`];
 var READER_SHELL_DENY = [
   ...DENIED_CHARACTERS.map((c) => `*${c}*`),
+  ...TILDE_WORD,
   ...SHELL_PATH_DENY,
   ...GIT_OPTION_PREFIXES.flatMap((p) => argument("git", p))
 ];
@@ -36752,13 +36754,20 @@ function caseVariants(s) {
 function gitNames() {
   return caseVariants("git").flatMap((g) => [`.${g}`, `${g}~1`, `.${g}.`]);
 }
-function editorRules(editorShell) {
+var EDITOR_GIT_DENY = ["push", "rebase", "reset", "checkout", "switch", "branch", "worktree", "tag", "update-ref"].flatMap((c) => [`git ${c} *`, `git * ${c} *`]);
+function shellAllows(o) {
+  if (o.shell === "none") return [];
+  if (o.shell === "allowlist") return o.allow.map((g) => allow("shell", g));
+  return [allow("shell")];
+}
+function editorRules(o) {
   return [
     deny("*"),
     ...READ_TOOLS.map((t) => allow(t)),
     allow("edit"),
     allow("write"),
-    ...editorShell ? [allow("shell")] : [],
+    ...shellAllows(o),
+    ...EDITOR_GIT_DENY.map((c) => deny("shell", c)),
     ...ENV_FILES,
     ...CONFINE_TO_DIRECTORY,
     ...EDITOR_DENIED_TOOLS,
@@ -36766,8 +36775,8 @@ function editorRules(editorShell) {
     ...PROTECT_OPENCODE
   ];
 }
-function isolationRules(editorShell) {
-  return editorRules(editorShell);
+function sessionRules(o) {
+  return editorRules(o);
 }
 var READER_SYSTEM = [
   "You are a read-only research subagent. You cannot change anything: editing and writing files are",
@@ -36775,23 +36784,23 @@ var READER_SYSTEM = [
   "Use plain words as arguments: quotes, backslashes, `$`, `=`, `~`, braces, brackets, redirects and",
   "command chaining are refused, and so are git options that write files or run programs.",
   "You can read only inside the project directory: shell arguments that are absolute paths or start with a dot",
-  "(`..`, `./x`, `.github`) are refused, and `.env` files are never readable; give paths relative to the project.",
+  "(`..`, `./x`, `.github`) are refused, and `.env` files and the `.git` folder are never readable; give paths relative",
+  "to the project. Commit ranges such as `git diff HEAD~1..HEAD` or `git log --stat main...HEAD` work.",
   "Use the read, glob and grep tools to find and read files. Read each relevant whole file once instead of in small pieces,",
   "and do not read the same file again. Answer as soon as you can answer the brief, concisely, citing",
   "file paths and line numbers."
 ].join("\n");
-function editorSystem(shell) {
-  return [
-    "You are an editing subagent. You work in an isolated worktree that is your working directory.",
-    "Change only what the brief asks: no unrelated refactors, renames or formatting changes.",
-    "Never commit, push, create branches or otherwise change git history; leave your changes uncommitted.",
-    "Never create, change or delete files outside your working directory.",
-    ...shell ? [] : ["You have no shell: use the read, glob, grep, edit and write tools. You cannot run builds or tests; say so in your summary if the brief asked for them."],
-    "When done, reply with a short summary of what you changed and anything you could not do."
-  ].join("\n");
-}
-function pluginAgents(o = {}) {
-  const shell = o.editorShell === true;
+var EDITOR_SYSTEM = [
+  "You are an editing subagent. You work in an isolated worktree that is your working directory.",
+  "Change only what the brief asks: no unrelated refactors, renames or formatting changes.",
+  "If you have a shell, you may commit your work with `git add` and `git commit`; if the brief says not to commit, don't.",
+  "Never push, rebase, reset, create or change branches.",
+  "Never create, change or delete files outside your working directory.",
+  "If you have no shell tool, you cannot run commands or commit: use the read, glob, grep, edit and write tools, and say in",
+  "your summary if the brief asked for builds or tests.",
+  "When done, reply with a short summary of what you changed and anything you could not do."
+].join("\n");
+function pluginAgents() {
   return {
     "subharness-reader": {
       description: "Read-only subagent: researches and answers questions, cannot change files",
@@ -36810,10 +36819,10 @@ function pluginAgents(o = {}) {
       ]
     },
     "subharness-editor": {
-      description: "Editing subagent: changes files in an isolated worktree, never commits",
+      description: "Editing subagent: changes files in an isolated worktree",
       mode: "subagent",
-      system: editorSystem(shell),
-      permissions: editorRules(shell)
+      system: EDITOR_SYSTEM,
+      permissions: editorRules({ shell: "none", allow: [] })
     }
   };
 }
@@ -39197,7 +39206,7 @@ ${statusLine(rec)}`, [rec], true));
         id = await backend.createSession({
           cwd: sessionCwd,
           title: args.description,
-          ...worktree ? { permissions: isolationRules(cfg.editorShell) } : {}
+          ...worktree ? { permissions: sessionRules({ shell: cfg.editorShell ? "sandbox" : "none", allow: cfg.shellAllow }) } : {}
         });
         if (!TASK_ID.test(id)) throw new ToolError(`opencode returned an unusable session id "${id}"`);
       } catch (e) {
@@ -39256,7 +39265,7 @@ ${statusLine(rec)}`, [rec], true));
         await backend.start();
         await checkAgentAvailable(rec.agent, rec.cwd);
         if (rec.worktree) {
-          await backend.setSessionPermissions(id, isolationRules(cfg.editorShell));
+          await backend.setSessionPermissions(id, sessionRules({ shell: cfg.editorShell ? "sandbox" : "none", allow: cfg.shellAllow }));
           rec.editorShell = cfg.editorShell;
         }
         delete rec.result;
@@ -40157,7 +40166,7 @@ function prepareLateTools(server2, fallback) {
   }
 }
 function defaultBackend(cfg) {
-  return new OpencodeBackend(cfg, cfg.server.kind === "private" ? pluginAgents({ editorShell: cfg.editorShell }) : {});
+  return new OpencodeBackend(cfg, cfg.server.kind === "private" ? pluginAgents() : {});
 }
 function createServer2(deps = {}) {
   const cfg = deps.cfg ?? loadConfig(process.env);

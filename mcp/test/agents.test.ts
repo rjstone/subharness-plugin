@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { READ_ONLY_COMMANDS, isolationRules, pluginAgents } from "../src/agents.ts";
+import { READ_ONLY_COMMANDS, editorRules, pluginAgents, sessionRules } from "../src/agents.ts";
 
 interface Rule { action: string; resource: string; effect: string }
 interface AgentCfg { description: string; mode: string; system: string; permissions: Rule[] }
@@ -59,10 +59,10 @@ test("reader: edit and write denied, and so are execute, subagent, webfetch and 
   for (const tool of ["edit", "write", "execute", "subagent", "webfetch", "websearch"]) assert.equal(evaluate(reader.permissions, tool, "any/file.txt"), "deny", tool);
 });
 
-const withShell = (pluginAgents({ editorShell: true }) as Record<string, AgentCfg>)["subharness-editor"];
+const withShell = ({ ...editor, permissions: sessionRules({ shell: "sandbox", allow: [] }) });
 const ALL_RULE_SETS: [string, Rule[]][] = [
   ["reader", reader.permissions], ["editor", editor.permissions], ["editor+shell", withShell.permissions],
-  ["isolation", isolationRules(false)], ["isolation+shell", isolationRules(true)],
+  ["isolation", sessionRules({ shell: "none", allow: [] })], ["isolation+shell", sessionRules({ shell: "sandbox", allow: [] })],
 ];
 
 test("allowlist first: every rule set starts by denying every tool", () => {
@@ -144,19 +144,20 @@ test("reader: well-known secret locations are denied to the read tool, and glob 
   }
 });
 
-test("reader: .git/config and .git/config.worktree are denied (a remote URL can hold a token); the rest of .git stays readable", () => {
+test("reader: the whole .git folder is denied (a remote URL in its config can hold a token); .gitignore stays readable", () => {
   const rules = effective(reader.permissions);
   for (const p of ["/w/.git/config", ".git/config", "/w/.GIT/CONFIG", "/w/.Git/Config", "/w/sub/.git/config", "/w/.git/config.worktree"]) {
     assert.equal(evaluate(rules, "read", p), "deny", `read ${p}`);
   }
   for (const pattern of [".git/config", "**/.git/config"]) assert.equal(evaluate(rules, "glob", pattern), "deny", `glob ${pattern}`);
-  for (const p of ["/w/.git/HEAD", "/w/.git/refs/heads/main", "/w/.gitignore", "/w/src/config.ts", "/w/config/app.json", "/w/.gitconfig.md"]) {
+  for (const p of ["/w/.git/HEAD", "/w/.git/refs/heads/main"]) assert.equal(evaluate(rules, "read", p), "deny", `read ${p}`);
+  for (const p of ["/w/.gitignore", "/w/src/config.ts", "/w/config/app.json", "/w/.gitconfig.md"]) {
     assert.equal(evaluate(rules, "read", p), "allow", `read ${p}`);
   }
 });
 
 test("the injected agent config stays well below the 128 KiB limit of one environment variable", () => {
-  assert.ok(JSON.stringify(pluginAgents({ editorShell: true })).length < 100_000);
+  assert.ok(JSON.stringify(pluginAgents()).length < 100_000);
 });
 
 test("reader: every READ_ONLY_COMMANDS entry is an allow rule", () => {
@@ -241,17 +242,16 @@ test("editor by default: edit and write allowed, no shell", () => {
   assert.match(editor.system, /no shell/i);
 });
 
-test("editor with editorShell: edit, write and shell allowed", () => {
-  const ed = (pluginAgents({ editorShell: true }) as Record<string, AgentCfg>)["subharness-editor"];
+test("editor session in sandbox mode: edit, write and shell allowed", () => {
+  const ed = ({ ...editor, permissions: sessionRules({ shell: "sandbox", allow: [] }) });
   for (const tool of ["edit", "write"]) assert.equal(evaluate(ed.permissions, tool, "src/a.ts"), "allow", tool);
   for (const cmd of ["npm test", "ls > f", "touch x"]) assert.equal(evaluate(ed.permissions, "shell", cmd), "allow", cmd);
   assert.equal(evaluate(ed.permissions, "external_directory", "/x/*"), "deny");
-  assert.doesNotMatch(ed.system, /no shell/i);
 });
 
 test("isolation and editor rules: no edit or write on opencode project config, any case spelling", () => {
   const ed = (pluginAgents() as Record<string, AgentCfg>)["subharness-editor"];
-  for (const rules of [isolationRules(false), isolationRules(true), ed.permissions]) {
+  for (const rules of [sessionRules({ shell: "none", allow: [] }), sessionRules({ shell: "sandbox", allow: [] }), ed.permissions]) {
     const base = [{ action: "edit", resource: "*", effect: "allow" }, { action: "write", resource: "*", effect: "allow" }, ...rules];
     for (const tool of ["edit", "write"]) {
       for (const p of [".opencode", ".opencode/plugin/x.js", "/w/.opencode/plugins/x.ts", "sub/.opencode/tool/t.ts",
@@ -269,8 +269,8 @@ test("isolation and editor rules: no edit or write on opencode project config, a
   }
 });
 
-test("isolation session rules: outside paths always denied, shell denied unless editorShell", () => {
-  const off = isolationRules(false), on = isolationRules(true);
+test("isolation session rules: outside paths always denied, shell denied in none mode", () => {
+  const off = sessionRules({ shell: "none", allow: [] }), on = sessionRules({ shell: "sandbox", allow: [] });
   for (const rules of [off, on]) {
     for (const tool of ["edit", "write"]) {
       for (const p of [".git", ".git/config", "/w/.git", "/w/.git/hooks/x", "sub/.git", "sub/.git/config",
@@ -289,7 +289,7 @@ test("isolation session rules: outside paths always denied, shell denied unless 
 });
 
 test("editor: paths outside its directory, execute and the web are denied, in both shell modes", () => {
-  const withShell = (pluginAgents({ editorShell: true }) as Record<string, AgentCfg>)["subharness-editor"];
+  const withShell = ({ ...editor, permissions: sessionRules({ shell: "sandbox", allow: [] }) });
   for (const ed of [editor, withShell]) {
     assert.equal(evaluate(ed.permissions, "external_directory", "/home/u/repo/*"), "deny");
     for (const tool of ["edit", "write"]) {
@@ -301,10 +301,10 @@ test("editor: paths outside its directory, execute and the web are denied, in bo
   }
 });
 
-test("editor prompt: isolated worktree, only the brief, never commits, stays in its directory", () => {
+test("editor prompt: isolated worktree, only the brief, never pushes, stays in its directory", () => {
   assert.match(editor.system, /isolated worktree/i);
   assert.match(editor.system, /only what the brief asks/i);
-  assert.match(editor.system, /never commit/i);
+  assert.match(editor.system, /never push/i);
   assert.match(editor.system, /outside (your|its) working directory/i);
 });
 
@@ -320,4 +320,67 @@ test("pluginAgents returns a fresh object each call", () => {
   const a = pluginAgents() as Record<string, AgentCfg>;
   a["subharness-reader"].permissions.push({ action: "shell", resource: "*", effect: "allow" });
   assert.equal(evaluate((pluginAgents() as Record<string, AgentCfg>)["subharness-reader"].permissions, "shell", "rm x"), "deny");
+});
+
+// ---- shell modes (task 2) ----
+const modeRules = (shell: "none" | "sandbox" | "allowlist" | "unsandboxed", allow: string[] = []) => sessionRules({ shell, allow });
+
+test("none denies shell", () => {
+  for (const rules of [modeRules("none"), editorRules({ shell: "none", allow: ["npm test"] })])
+    for (const cmd of ["npm test", "ls", "git commit -m x"]) assert.equal(evaluate(rules, "shell", cmd), "deny", cmd);
+});
+
+test("sandbox and unsandboxed allow shell *", () => {
+  for (const m of ["sandbox", "unsandboxed"] as const)
+    for (const cmd of ["npm test", "ls > f", "touch x"]) assert.equal(evaluate(modeRules(m), "shell", cmd), "allow", `${m} ${cmd}`);
+});
+
+test("allowlist allows only listed", () => {
+  const rules = modeRules("allowlist", ["npm test", "npm run *"]);
+  for (const cmd of ["npm test", "npm run build"]) assert.equal(evaluate(rules, "shell", cmd), "allow", cmd);
+  for (const cmd of ["rm -rf x", "npm install", "touch x"]) assert.equal(evaluate(rules, "shell", cmd), "deny", cmd);
+  assert.equal(evaluate(modeRules("allowlist", []), "shell", "npm test"), "deny");
+});
+
+test("editor allows git commit; still denies push, history changes, .git, .opencode and opencode.json edits", () => {
+  for (const m of ["sandbox", "unsandboxed"] as const) {
+    const rules = editorRules({ shell: m, allow: [] });
+    for (const cmd of ["git add -A", "git commit -m msg", "git status"]) assert.equal(evaluate(rules, "shell", cmd), "allow", `${m} ${cmd}`);
+    for (const cmd of ["git push", "git push origin main", "git rebase main", "git reset --hard HEAD~1", "git checkout other",
+      "git switch -c x", "git branch x"]) assert.equal(evaluate(rules, "shell", cmd), "deny", `${m} ${cmd}`);
+    for (const tool of ["edit", "write"]) for (const p of [".git/config", "/w/.git/hooks/x", ".opencode/plugin/x.js", "opencode.json", "opencode.jsonc"])
+      assert.equal(evaluate(rules, tool, p), "deny", `${m} ${tool} ${p}`);
+  }
+  assert.equal(evaluate(modeRules("allowlist", ["*"]), "shell", "git push"), "deny");
+});
+
+test("editor prompt allows commits", () => {
+  assert.doesNotMatch(editor.system, /never commit/i);
+  assert.match(editor.system, /git add/);
+  assert.match(editor.system, /git commit/);
+  assert.match(editor.system, /never push/i);
+  assert.match(editor.system, /brief says not to commit/i);
+  assert.match(editor.system, /cannot run commands or commit/i);
+});
+
+test("reader allows git diff range", () => {
+  for (const cmd of ["git diff HEAD~1..HEAD", "git log --stat main...HEAD", "git diff -U5 A..B", "git log HEAD~3..HEAD", "git diff --stat HEAD~2"])
+    assert.equal(evaluate(reader.permissions, "shell", cmd), "allow", cmd);
+});
+
+test("reader still refuses ../ args", () => {
+  for (const cmd of ["cat ../x", "git diff ../a b", "git diff HEAD~1..HEAD ../x", "cat ~/.ssh/id_rsa", "git diff ~/x", "ls ~", "cat a/../../x", "git log ..HEAD"])
+    assert.equal(evaluate(reader.permissions, "shell", cmd), "deny", cmd);
+});
+
+test("reader reads .superpowers", () => {
+  const rules = effective(reader.permissions);
+  for (const p of [".superpowers/x.md", "/w/.superpowers/sdd/x.md", ".github/x", "/w/.github/workflows/check.yml", "/w/.gitignore"])
+    assert.equal(evaluate(rules, "read", p), "allow", p);
+});
+
+test("reader denies .git and .env", () => {
+  const rules = effective(reader.permissions);
+  for (const p of [".git/config", "/w/.git/HEAD", "/w/.GIT/refs/heads/main", ".env.local", "/w/.env", ".opencode/plugin/x.js", "/w/.OpenCode/opencode.json"])
+    assert.equal(evaluate(rules, "read", p), "deny", p);
 });

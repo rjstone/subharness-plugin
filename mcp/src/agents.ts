@@ -3,6 +3,8 @@
 // `shell`, the literal command text), and the last matching rule wins. Read-only is enforced by these rules,
 // not by the prompt. Evidence: docs/research/2026-12-03-opencode-spikes.md (maintenance branch), Q3 and Q6.
 
+import type { ShellMode } from "./config.ts";
+
 interface Rule { action: string; resource: string; effect: "allow" | "deny" }
 
 /**
@@ -33,8 +35,14 @@ export const READ_ONLY_COMMANDS: readonly string[] = Object.freeze([
  */
 const DENIED_CHARACTERS = [
   ">", "<", ";", "&", "|", "\n", "\r", "\t", // redirect, chain; tab separates words too, so options hide behind it
-  "'", "\"", "$", "`", "{", "}", "[", "~", "=", // quoting, expansion, substitution, brace/tilde expansion, option values
+  "'", "\"", "$", "`", "{", "}", "[", "=", // quoting, expansion, substitution, brace expansion, option values
 ];
+
+/**
+ * Tilde expansion happens only at the start of a word (and after `=` or `:` in an assignment, which needs `=`, denied
+ * above), so a `~` inside a word stays (`git diff HEAD~1..HEAD`) and only a word starting with `~` is refused.
+ */
+const TILDE_WORD: readonly string[] = ["~*", "* ~*"];
 
 /**
  * git options that write files (--output), run programs (--ext-diff, --textconv, -c core.pager=..., --exec-path,
@@ -70,8 +78,9 @@ const ENV_FILES: Rule[] = [
  */
 const SECRET_LOCATIONS: readonly string[] = [
   ".ssh", ".aws", ".gnupg", ".netrc", ".config/gh", ".claude/.credentials*", ".docker/config.json", ".kube",
-  // a repo's own config: a remote URL or credential helper setting can hold a token (the rest of .git stays readable)
-  ".git/config", ".git/config.worktree",
+  // a repo's own git folder (its config can hold a token in a remote URL or credential helper) and opencode's
+  // project config; other dot folders (.github, .superpowers) stay readable
+  ".git", ".opencode",
 ];
 
 /**
@@ -124,6 +133,7 @@ const argument = (cmd: string, prefix: string) => [`${cmd} ${prefix}*`, `${cmd} 
 
 const READER_SHELL_DENY: readonly string[] = [
   ...DENIED_CHARACTERS.map((c) => `*${c}*`),
+  ...TILDE_WORD,
   ...SHELL_PATH_DENY,
   ...GIT_OPTION_PREFIXES.flatMap((p) => argument("git", p)),
 ];
@@ -185,29 +195,47 @@ function gitNames(): string[] {
 }
 
 /**
- * The editor's rules: every tool denied, then read tools, edit and write (and the shell only with `editorShell`:
- * external_directory does not cover paths inside a shell command's arguments or redirects, so `touch /elsewhere/f`
- * would run). The specific denies come after the allows (last match wins): .env reads, outside paths, `.git` and
- * opencode project config.
+ * git commands that publish or rewrite history or move off the session branch: denied to the editor's shell in every
+ * mode, after the shell allows (last match wins). The editor may `git add` and `git commit`.
  */
-function editorRules(editorShell: boolean): Rule[] {
+const EDITOR_GIT_DENY: readonly string[] = ["push", "rebase", "reset", "checkout", "switch", "branch", "worktree", "tag", "update-ref"]
+  .flatMap((c) => [`git ${c} *`, `git * ${c} *`]);
+
+/**
+ * The shell rules for a mode: `none` adds nothing (the deny of every tool stands), `sandbox` and `unsandboxed` allow
+ * every command (the sandbox plugin, not these rules, limits what a `sandbox` command can reach), `allowlist` allows
+ * only the given opencode shell globs.
+ */
+function shellAllows(o: { shell: ShellMode; allow: string[] }): Rule[] {
+  if (o.shell === "none") return [];
+  if (o.shell === "allowlist") return o.allow.map((g) => allow("shell", g));
+  return [allow("shell")];
+}
+
+/**
+ * The editor's rules: every tool denied, then read tools, edit and write, and the shell as the mode says
+ * (external_directory does not cover paths inside a shell command's arguments or redirects, so `touch /elsewhere/f`
+ * runs unless the sandbox stops it). The specific denies come after the allows (last match wins): git history
+ * commands, .env reads, outside paths, `.git` and opencode project config.
+ */
+export function editorRules(o: { shell: ShellMode; allow: string[] }): Rule[] {
   return [
     deny("*"),
     ...READ_TOOLS.map((t) => allow(t)),
     allow("edit"),
     allow("write"),
-    ...(editorShell ? [allow("shell")] : []),
+    ...shellAllows(o),
+    ...EDITOR_GIT_DENY.map((c) => deny("shell", c)),
     ...ENV_FILES, ...CONFINE_TO_DIRECTORY, ...EDITOR_DENIED_TOOLS, ...PROTECT_GIT, ...PROTECT_OPENCODE,
   ];
 }
 
 /**
- * Session rules for every isolated (worktree) session: the editor's own rules again, applied on top of the agent's
- * rules (only `subharness-editor` runs with isolation, so they change nothing for it; they are a second copy in case
- * the session outlives a change to the agent's definition).
+ * Session rules for every isolated (worktree) session, applied on top of the agent's rules: the editor's rules with
+ * the session's shell mode. The editor agent itself denies the shell; these rules open it.
  */
-export function isolationRules(editorShell: boolean): Rule[] {
-  return editorRules(editorShell);
+export function sessionRules(o: { shell: ShellMode; allow: string[] }): Rule[] {
+  return editorRules(o);
 }
 
 const READER_SYSTEM = [
@@ -216,29 +244,29 @@ const READER_SYSTEM = [
   "Use plain words as arguments: quotes, backslashes, `$`, `=`, `~`, braces, brackets, redirects and",
   "command chaining are refused, and so are git options that write files or run programs.",
   "You can read only inside the project directory: shell arguments that are absolute paths or start with a dot",
-  "(`..`, `./x`, `.github`) are refused, and `.env` files are never readable; give paths relative to the project.",
+  "(`..`, `./x`, `.github`) are refused, and `.env` files and the `.git` folder are never readable; give paths relative",
+  "to the project. Commit ranges such as `git diff HEAD~1..HEAD` or `git log --stat main...HEAD` work.",
   "Use the read, glob and grep tools to find and read files. Read each relevant whole file once instead of in small pieces,",
   "and do not read the same file again. Answer as soon as you can answer the brief, concisely, citing",
   "file paths and line numbers.",
 ].join("\n");
 
-function editorSystem(shell: boolean): string {
-  return [
-    "You are an editing subagent. You work in an isolated worktree that is your working directory.",
-    "Change only what the brief asks: no unrelated refactors, renames or formatting changes.",
-    "Never commit, push, create branches or otherwise change git history; leave your changes uncommitted.",
-    "Never create, change or delete files outside your working directory.",
-    ...(shell ? [] : ["You have no shell: use the read, glob, grep, edit and write tools. You cannot run builds or tests; say so in your summary if the brief asked for them."]),
-    "When done, reply with a short summary of what you changed and anything you could not do.",
-  ].join("\n");
-}
+const EDITOR_SYSTEM = [
+  "You are an editing subagent. You work in an isolated worktree that is your working directory.",
+  "Change only what the brief asks: no unrelated refactors, renames or formatting changes.",
+  "If you have a shell, you may commit your work with `git add` and `git commit`; if the brief says not to commit, don't.",
+  "Never push, rebase, reset, create or change branches.",
+  "Never create, change or delete files outside your working directory.",
+  "If you have no shell tool, you cannot run commands or commit: use the read, glob, grep, edit and write tools, and say in",
+  "your summary if the brief asked for builds or tests.",
+  "When done, reply with a short summary of what you changed and anything you could not do.",
+].join("\n");
 
 /**
- * The plugin's agents, keyed by agent id, for OpencodeBackend's extraAgents. A fresh object each call.
- * `editorShell` (SUBHARNESS_EDITOR_SHELL, default off) gives the editor a shell.
+ * The plugin's agents, keyed by agent id, for OpencodeBackend's extraAgents. A fresh object each call. The editor
+ * denies the shell; sessionRules opens it for an isolated session according to its shell mode.
  */
-export function pluginAgents(o: { editorShell?: boolean } = {}): Record<"subharness-reader" | "subharness-editor", unknown> {
-  const shell = o.editorShell === true;
+export function pluginAgents(): Record<"subharness-reader" | "subharness-editor", unknown> {
   return {
     "subharness-reader": {
       description: "Read-only subagent: researches and answers questions, cannot change files",
@@ -255,10 +283,10 @@ export function pluginAgents(o: { editorShell?: boolean } = {}): Record<"subharn
       ],
     },
     "subharness-editor": {
-      description: "Editing subagent: changes files in an isolated worktree, never commits",
+      description: "Editing subagent: changes files in an isolated worktree",
       mode: "subagent",
-      system: editorSystem(shell),
-      permissions: editorRules(shell),
+      system: EDITOR_SYSTEM,
+      permissions: editorRules({ shell: "none", allow: [] }),
     },
   };
 }

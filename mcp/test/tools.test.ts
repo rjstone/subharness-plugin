@@ -10,7 +10,7 @@ import { createServer } from "../src/server.ts";
 import { loadConfig } from "../src/config.ts";
 import { BackendUnavailable } from "../src/opencode.ts";
 import { FakeBackend } from "./fake-backend.ts";
-import { isolationRules } from "../src/agents.ts";
+import { sessionRules } from "../src/agents.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -886,7 +886,7 @@ test("isolated sessions are created with the rule that denies paths outside the 
     git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
     await t.call("agent", { prompt: "edit", description: "edit", isolation: "worktree", cwd: t.project });
     await t.call("agent", { prompt: "read", description: "read", cwd: t.project });
-    assert.deepEqual(t.backend.sessions[0].permissions, isolationRules(false));
+    assert.deepEqual(t.backend.sessions[0].permissions, sessionRules({ shell: "none", allow: [] }));
     assert.deepEqual(t.backend.sessions[0].permissions?.[0], { action: "*", resource: "*", effect: "deny" });
     assert.ok(!t.backend.sessions[0].permissions?.some((r) => r.action === "shell" && r.effect === "allow"));
     assert.ok(t.backend.sessions[0].permissions?.some((r) => r.action === "external_directory" && r.effect === "deny"));
@@ -940,7 +940,7 @@ test("send_message re-applies the current editor session rules, so turning SUBHA
       assert.equal(r.isError, false, r.text);
       const u = t.backend.permissionUpdates.find((x) => x.id === id);
       assert.ok(u, id);
-      assert.deepEqual(u.permissions, isolationRules(false));
+      assert.deepEqual(u.permissions, sessionRules({ shell: "none", allow: [] }));
       assert.ok(u.promptsBefore < t.backend.prompts.length && t.backend.prompts[u.promptsBefore].id === id, "rules before the prompt");
     }
     const saved = JSON.parse(readFileSync(join(t.stateDir, "tasks.json"), "utf8")).tasks.find((x: { id: string }) => x.id === "ses_shell");
@@ -960,7 +960,7 @@ test("SUBHARNESS_EDITOR_SHELL=true keeps the shell for isolated sessions", async
     git("add", ".");
     git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
     await t.call("agent", { prompt: "edit", description: "edit", isolation: "worktree", cwd: t.project });
-    assert.deepEqual(t.backend.sessions[0].permissions, isolationRules(true));
+    assert.deepEqual(t.backend.sessions[0].permissions, sessionRules({ shell: "sandbox", allow: [] }));
     assert.ok(t.backend.sessions[0].permissions?.some((r) => r.action === "shell" && r.resource === "*" && r.effect === "allow"));
     const saved = JSON.parse(readFileSync(join(t.stateDir, "tasks.json"), "utf8")).tasks[0];
     assert.equal(saved.editorShell, true);
