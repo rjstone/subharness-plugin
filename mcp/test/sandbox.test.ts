@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, mkdirSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../src/config.ts";
 import {
-  SandboxFile, buildSandboxConfig, sandboxFilePath, sandboxStatus, worktreeGitPaths,
+  SandboxFile, buildSandboxConfig, sandboxFilePath, sandboxStatus, sweepSandboxFiles, worktreeGitPaths,
 } from "../src/sandbox.ts";
 
 function cfg() {
@@ -15,7 +15,7 @@ function cfg() {
     SUBHARNESS_CONFIG_DIR: join(root, "config"),
   });
 }
-const read = (c: ReturnType<typeof cfg>) => JSON.parse(readFileSync(sandboxFilePath(c), "utf8"));
+const read = (c: ReturnType<typeof cfg>, id?: string) => JSON.parse(readFileSync(sandboxFilePath(c, id), "utf8"));
 
 test("allowWrite starts with dot", () => {
   const c = buildSandboxConfig(undefined, ["/a"]) as any;
@@ -47,7 +47,8 @@ test("worktree paths", () => {
 
 test("file path under state dir", () => {
   const c = cfg();
-  assert.equal(sandboxFilePath(c), join(c.dirs.state, "sandbox.json"));
+  assert.equal(sandboxFilePath(c, "7"), join(c.dirs.state, "sandbox", "7.json"));
+  assert.equal(sandboxFilePath(c), join(c.dirs.state, "sandbox", `${process.pid}.json`));
 });
 
 test("add then remove", async () => {
@@ -108,4 +109,49 @@ test("win32 unavailable", () => {
 test("shared is not-loaded", () => {
   assert.equal(sandboxStatus({ ...base, serverKind: "shared", platform: "linux", which: () => "/x" }).state, "not-loaded");
   assert.equal(sandboxStatus({ ...base, serverKind: "url", platform: "linux", which: () => "/x" }).state, "not-loaded");
+});
+
+test("two instances keep separate files", async () => {
+  const c = cfg();
+  await new SandboxFile(c, "1").add(["/a"]);
+  await new SandboxFile(c, "2").add(["/b"]);
+  assert.deepEqual(read(c, "1").filesystem.allowWrite, [".", "/a"]);
+  assert.deepEqual(read(c, "2").filesystem.allowWrite, [".", "/b"]);
+});
+
+test("dispose removes the file after pending writes", async () => {
+  const c = cfg();
+  const f = new SandboxFile(c, "1");
+  void f.add(["/a"]);
+  await f.dispose();
+  assert.equal(existsSync(sandboxFilePath(c, "1")), false);
+});
+
+test("sweep removes dead pid files only", async () => {
+  const c = cfg();
+  await new SandboxFile(c, "11").add(["/a"]);
+  await new SandboxFile(c, "22").add(["/a"]);
+  writeFileSync(join(c.dirs.state, "sandbox", "notes.json"), "{}");
+  sweepSandboxFiles(c, (pid) => pid === 22);
+  assert.deepEqual(readdirSync(join(c.dirs.state, "sandbox")).sort(), ["22.json", "notes.json"]);
+});
+
+test("failed write leaves no tmp and keeps in-memory set", async () => {
+  const c = cfg();
+  const f = new SandboxFile(c, "1");
+  await f.add(["/a"]);
+  mkdirSync(c.dirs.config, { recursive: true });
+  writeFileSync(join(c.dirs.config, "sandbox.json"), "{bad");
+  await assert.rejects(f.add(["/b"]), /sandbox\.json/);
+  writeFileSync(join(c.dirs.config, "sandbox.json"), "{}");
+  await f.add(["/c"]);
+  assert.deepEqual(read(c, "1").filesystem.allowWrite, [".", "/a", "/c"]);
+  assert.deepEqual(readdirSync(join(c.dirs.state, "sandbox")), ["1.json"]);
+});
+
+test("bad user filesystem throws; allowWrite deduped", () => {
+  assert.throws(() => buildSandboxConfig({ filesystem: "x" }, []), /sandbox\.json.*filesystem/);
+  assert.throws(() => buildSandboxConfig({ filesystem: { allowWrite: [1] } }, []), /allowWrite/);
+  assert.throws(() => buildSandboxConfig({ filesystem: { allowWrite: "x" } }, []), /allowWrite/);
+  assert.deepEqual((buildSandboxConfig({ filesystem: { allowWrite: ["/a", "."] } }, ["/a", "/b"]) as any).filesystem.allowWrite, [".", "/a", "/b"]);
 });

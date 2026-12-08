@@ -1,11 +1,27 @@
 // The opencode-sandbox plugin's config file (OPENCODE_SANDBOX_CONFIG_PATH), the extra
 // git paths a worktree needs, and a probe for whether the sandbox can work here.
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Config } from "./config.ts";
 
-export function sandboxFilePath(cfg: Config): string {
-  return join(cfg.dirs.state, "sandbox.json");
+/** One file per MCP process (each runs its own private server), so processes never erase each other's entries. */
+export function sandboxFilePath(cfg: Config, id: string = String(process.pid)): string {
+  return join(cfg.dirs.state, "sandbox", `${id}.json`);
+}
+
+/** Delete per-process files whose pid is dead; non-numeric names are left alone. */
+export function sweepSandboxFiles(cfg: Config, isAlive: (pid: number) => boolean): void {
+  const dir = dirname(sandboxFilePath(cfg, "0"));
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const n of names) {
+    const m = /^(\d+)\.json$/.exec(n);
+    if (m && !isAlive(Number(m[1]))) rmSync(join(dir, n), { force: true });
+  }
 }
 
 /** Git paths a subagent in a worktree must write: its worktree admin dir, objects, our branches, reflogs. */
@@ -28,12 +44,19 @@ const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !
  */
 export function buildSandboxConfig(user: Obj | undefined, extraWrite: string[]): Obj {
   const u = user ?? {};
-  const fs = isObj(u.filesystem) ? u.filesystem : {};
-  const userWrite = Array.isArray(fs.allowWrite) ? (fs.allowWrite as string[]) : [];
+  if (u.filesystem !== undefined && !isObj(u.filesystem)) {
+    throw new Error("sandbox.json (user override): \"filesystem\" must be an object");
+  }
+  const fs: Obj = (u.filesystem as Obj | undefined) ?? {};
+  const w = fs.allowWrite;
+  if (w !== undefined && !(Array.isArray(w) && w.every((x) => typeof x === "string"))) {
+    throw new Error("sandbox.json (user override): \"filesystem.allowWrite\" must be an array of strings");
+  }
+  const userWrite = (w as string[] | undefined) ?? [];
   return {
     mode: "permissive",
     ...u,
-    filesystem: { ...fs, allowWrite: [".", ...userWrite, ...extraWrite] },
+    filesystem: { ...fs, allowWrite: [...new Set([".", ...userWrite, ...extraWrite])] },
   };
 }
 
@@ -55,34 +78,47 @@ function readUser(cfg: Config): Obj | undefined {
   }
 }
 
-/** Owns <state>/sandbox.json: the set of extra write paths, rewritten atomically on each change. */
+/** Owns this process's sandbox file: the set of extra write paths, rewritten atomically on each change. */
 export class SandboxFile {
   private cfg: Config;
+  private id: string;
   private paths: string[] = [];
   private chain: Promise<void> = Promise.resolve();
-  constructor(cfg: Config) {
+  constructor(cfg: Config, id: string = String(process.pid)) {
     this.cfg = cfg;
+    this.id = id;
   }
   add(paths: string[]): Promise<void> {
-    return this.queue(() => { for (const p of paths) if (!this.paths.includes(p)) this.paths.push(p); });
+    return this.queue((cur) => [...cur, ...paths.filter((p) => !cur.includes(p))]);
   }
   remove(paths: string[]): Promise<void> {
-    return this.queue(() => { this.paths = this.paths.filter((p) => !paths.includes(p)); });
+    return this.queue((cur) => cur.filter((p) => !paths.includes(p)));
   }
-  private queue(change: () => void): Promise<void> {
+  /** Wait for pending writes, then delete the file. */
+  dispose(): Promise<void> {
+    const run = this.chain.then(() => rmSync(sandboxFilePath(this.cfg, this.id), { force: true }));
+    this.chain = run.catch(() => {});
+    return run;
+  }
+  private queue(change: (cur: string[]) => string[]): Promise<void> {
     const run = this.chain.then(() => {
-      change();
-      this.write();
+      const next = change(this.paths);
+      this.write(next);
+      this.paths = next; // only after the rename succeeded
     });
     this.chain = run.catch(() => {});
     return run;
   }
-  private write(): void {
-    const file = sandboxFilePath(this.cfg);
+  private write(paths: string[]): void {
+    const file = sandboxFilePath(this.cfg, this.id);
     mkdirSync(dirname(file), { recursive: true });
     const tmp = `${file}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(buildSandboxConfig(readUser(this.cfg), this.paths), null, 2) + "\n");
-    renameSync(tmp, file);
+    try {
+      writeFileSync(tmp, JSON.stringify(buildSandboxConfig(readUser(this.cfg), paths), null, 2) + "\n");
+      renameSync(tmp, file);
+    } finally {
+      rmSync(tmp, { force: true });
+    }
   }
 }
 
