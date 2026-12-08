@@ -74,6 +74,7 @@ async function callShape(shape: ShapeId, name: string, args: Record<string, unkn
   const server = new McpServer({ name: "subharness", version: "0.0.0" }, { capabilities: { tools: {} } });
   registerTools(server, {
     cfg, backend, registry: TaskRegistry.load(join(root, "tasks.json")), limiter: new Limiter(1), processCwd: project,
+    sandboxStatus: () => ({ state: "active" }), // host-independent: CI runners may lack socat or a working bwrap
   }, shape);
   const client = new Client({ name: "test", version: "0.0.0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
@@ -181,6 +182,7 @@ async function codexSession(env: Record<string, string> = {}, seed?: (stateDir: 
   const server = new McpServer({ name: "subharness", version: "0.0.0" }, { capabilities: { tools: {} } });
   registerTools(server, {
     cfg, backend, registry: TaskRegistry.load(join(stateDir, "tasks.json")), limiter: new Limiter(1), processCwd: project,
+    sandboxStatus: () => ({ state: "active" }), // host-independent: CI runners may lack socat or a working bwrap
   }, shape);
   const client = new Client({ name: "test", version: "0.0.0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
