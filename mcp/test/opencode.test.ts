@@ -50,7 +50,6 @@ test("url mode: session, prompt, events, lastReply and interrupt use the recorde
   try {
     await b.start();
     assert.equal(b.baseUrl, `http://127.0.0.1:${fake.port}`);
-    assert.equal(b.serverStateDir, undefined);
     const id = await b.createSession({ cwd: "/w", title: "t1" });
     const create = fake.requests.find((r) => r.method === "POST" && r.path === "/api/session");
     assert.deepEqual(create?.body, { title: "t1", location: { directory: "/w" } });
@@ -253,21 +252,24 @@ test("private mode: two backends get their own port and state dir; env, agents a
     calls.push({ cmd, args, detached: opts.detached });
     return spawn(cmd, args, opts);
   }) as typeof spawn;
-  const b1 = new OpencodeBackend(loadConfig({ SUBHARNESS_OPENCODE_BIN: bin, SUBHARNESS_STATE_DIR: s1 }), agents, spawnImpl);
-  const b2 = new OpencodeBackend(loadConfig({ SUBHARNESS_OPENCODE_BIN: bin, SUBHARNESS_STATE_DIR: s2, SUBHARNESS_LOW_PRIORITY: "false" }), {});
+  const c1 = loadConfig({ SUBHARNESS_OPENCODE_BIN: bin, SUBHARNESS_STATE_DIR: s1 });
+  const c2 = loadConfig({ SUBHARNESS_OPENCODE_BIN: bin, SUBHARNESS_STATE_DIR: s2, SUBHARNESS_LOW_PRIORITY: "false" });
+  const b1 = new OpencodeBackend(c1, agents, spawnImpl);
+  const b2 = new OpencodeBackend(c2, {});
+  const oldConfig = process.env.OPENCODE_CONFIG;
+  process.env.OPENCODE_CONFIG = "/user/own.json"; // ours replaces it for the private server
   try {
-    assert.equal(b1.serverStateDir, join(s1, "opencode"));
-    assert.equal(b2.serverStateDir, join(s2, "opencode"));
     await Promise.all([b1.start(), b1.start(), b2.start()]); // start is idempotent
     assert.ok(b1.baseUrl && b2.baseUrl);
     assert.notEqual(new URL(b1.baseUrl).port, new URL(b2.baseUrl).port);
 
     const env1 = await (await fetch(b1.baseUrl + "/fake/env")).json();
     const env2 = await (await fetch(b2.baseUrl + "/fake/env")).json();
-    for (const [env, dir] of [[env1, b1.serverStateDir], [env2, b2.serverStateDir]]) {
-      assert.equal(env.XDG_DATA_HOME, join(dir, "data"));
-      assert.equal(env.XDG_STATE_HOME, join(dir, "state"));
-      assert.equal(env.XDG_CACHE_HOME, join(dir, "cache"));
+    for (const [env, c] of [[env1, c1], [env2, c2]] as const) {
+      assert.equal(env.XDG_DATA_HOME, c.dirs.server.XDG_DATA_HOME);
+      assert.equal(env.XDG_STATE_HOME, c.dirs.server.XDG_STATE_HOME);
+      assert.equal(env.XDG_CACHE_HOME, c.dirs.server.XDG_CACHE_HOME);
+      assert.equal(env.OPENCODE_CONFIG, join(c.dirs.config, "opencode.json"));
       assert.equal(env.XDG_CONFIG_HOME, process.env.XDG_CONFIG_HOME);
       assert.equal(env.hasPassword, true);
       assert.equal(env.OPENCODE_DISABLE_PROJECT_CONFIG, "1"); // no project .opencode plugins or opencode.json
@@ -300,6 +302,7 @@ test("private mode: two backends get their own port and state dir; env, agents a
     assert.notEqual(env3.pid, env1.pid);
   } finally {
     if (oldContent === undefined) delete process.env.OPENCODE_CONFIG_CONTENT; else process.env.OPENCODE_CONFIG_CONTENT = oldContent;
+    if (oldConfig === undefined) delete process.env.OPENCODE_CONFIG; else process.env.OPENCODE_CONFIG = oldConfig;
     await b1.stop();
     await b2.stop();
   }
@@ -342,8 +345,6 @@ test("private mode: backends on the same stateDir share the state dir, get their
   const b = new OpencodeBackend(cfg, {});
   const c = new OpencodeBackend(cfg, {});
   try {
-    assert.equal(a.serverStateDir, join(state, "opencode"));
-    assert.equal(b.serverStateDir, a.serverStateDir);
     await Promise.all([a.start(), b.start()]);
     assert.notEqual(new URL(a.baseUrl!).port, new URL(b.baseUrl!).port);
     await b.stop();

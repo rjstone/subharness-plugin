@@ -4,7 +4,7 @@
       "type": "stdio",
       "command": "node",
       "args": ["{root}/mcp/dist/server.js"],
-      "env": { "SUBHARNESS_STATE_DIR": "{data}", "SUBHARNESS_CLIENT_TYPE": "{client}" },
+      "env": { "SUBHARNESS_LEGACY_DIR": "{data}", "SUBHARNESS_CLIENT_TYPE": "{client}" },
       "targets": {
         "antigravity": {
           "timeoutSeconds": 600,

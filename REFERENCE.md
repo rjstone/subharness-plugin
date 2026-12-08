@@ -58,8 +58,9 @@ Alternative without npm: clone this repo (`git clone https://github.com/rjstone/
 and run `node <repo>/mcp/dist/server.js` instead, with the full path (for example
 `cline mcp add subharness --yes -- node <repo>/mcp/dist/server.js`).
 
-Each server keeps its tasks in `$XDG_STATE_HOME/subharness` (else `~/.local/state/subharness`);
-set `SUBHARNESS_STATE_DIR` in the server's environment to change that.
+Every server, plugin or not, keeps its files in the same places ([Where subharness keeps
+things](#where-subharness-keeps-things)); set `SUBHARNESS_STATE_DIR` in the server's environment to
+put them all somewhere else.
 
 The npm package `subharness-mcp` is the same server the plugin bundles; the plugin itself keeps
 running its bundled copy. Releases are published staged, with provenance, after the maintainer's
@@ -137,8 +138,8 @@ days; worktrees are never deleted automatically.
   too, use `-s`). Searching uses opencode's glob and grep tools.
 
 - **Editing (`isolation: "worktree"`, type `subharness-editor`).** subharness creates a
-  git worktree from the project's HEAD on a new `subharness/...` branch, in the plugin's data
-  folder, and runs the agent there. The report lists the changed files; changes are left
+  git worktree from the project's HEAD on a new `subharness/...` branch, in
+  `.subharness/worktrees/<id>` at the root of the project's repo, and runs the agent there. The report lists the changed files; changes are left
   uncommitted for you to review and merge. The editor may read, search, edit and write only
   inside the worktree (its rules are also set on the session): no path outside it, no `.env`
   reads, no edit of `.git` or of opencode project config (`.opencode/`, `opencode.json(c)`) in any
@@ -177,13 +178,14 @@ days; worktrees are never deleted automatically.
 `SUBHARNESS_SERVER` chooses the opencode server:
 
 - `private` (default): subharness starts its own `opencode serve` on a free local port, at low
-  priority, and stops it when the MCP server exits. It keeps its own data, state and cache under
-  the plugin data folder, and uses your opencode config (providers, models, MCP servers) from
-  your global config folder. In this mode subharness injects its two agents, turns off opencode
+  priority, and stops it when the MCP server exits. It keeps its own data, state and cache in
+  folders named `subharness` ([Where subharness keeps things](#where-subharness-keeps-things)), and
+  uses your opencode config (providers, models, MCP servers) from your global config folder, with
+  `~/.config/subharness/opencode.json` laid over it. In this mode subharness injects its two agents, turns off opencode
   formatters and LSP servers, and ignores project config (`.opencode/` folders and
   `opencode.json` in the project), because a project plugin would run inside the server.
-  Several Claude Code windows each start their own MCP server and private opencode server on
-  the same plugin data folder. They share one opencode database and one task list: `list` and
+  Several harness windows (any mix of harnesses) each start their own MCP server and private
+  opencode server on the same folders. They share one opencode database and one task list: `list` and
   `wait` show every window's tasks, a restart marks interrupted only the tasks whose window is
   gone, and `send_message` and `stop` refuse a task that another open window is running.
 - `shared`: use opencode's shared background service.
@@ -193,6 +195,35 @@ In `shared` and URL modes subharness cannot add its agents or enforce the read-o
 `subharness-reader` and `subharness-editor` are refused there unless you define agents with those
 names in your own opencode config; they then run with your definitions and that server's config
 (formatters, LSP and project plugins included). The editor's session rules still apply.
+
+## Where subharness keeps things
+
+The same for every harness and the terminal (`XDG_*_HOME` respected when set):
+
+| Path | What |
+|---|---|
+| `~/.config/subharness/opencode.json` | the private server's own config, laid over `~/.config/opencode` |
+| `~/.local/share/subharness/opencode/` | the private server's data, including the keys saved with `auth` |
+| `~/.local/state/subharness/tasks.json` | the task list, shared by every harness |
+| `~/.local/state/subharness/opencode/`, `~/.cache/subharness/opencode/` | the private server's state and cache |
+| `<repo>/.subharness/worktrees/<id>` | editing tasks' worktrees (their git data stays in `.git/worktrees/`) |
+
+The extra `opencode` level is opencode's own: it adds that name to each folder it is given. On
+Windows the folders are `%LOCALAPPDATA%\subharness` (state, and the server's data, state and cache
+under `opencode\`) and `%APPDATA%\subharness` (config). `SUBHARNESS_STATE_DIR` moves all of them
+except worktrees.
+
+The first editing task in a repo adds `.subharness/` to `.git/info/exclude` (the repo's local
+ignore list, never committed; for a repo that is itself a linked worktree, the main repo's), so
+`git status` stays clean. `.gitignore` is never touched. The worktrees are meant to be seen:
+review or remove them like any worktree (`git worktree list`, `git worktree remove`).
+
+Versions before 0.5 kept keys, tasks and worktrees in the harness's plugin data folder. Nothing is
+moved: `config` says when keys or tasks are still there and prints a command to copy the keys.
+Old worktrees keep working where they are.
+
+Hosts that gate subagent tools by name (for example a PreToolUse hook) should match subharness's
+too: `mcp__plugin_subharness_.*__(agent|send_message)` in Claude Code.
 
 ## Keys and the environment
 
@@ -234,8 +265,8 @@ opencode's own models need no key.
    passed to the private server it becomes empty and the provider shows `no key to check`. Prefer
    `env: ["NAME"]` on a custom provider, which `config` can report.
 5. **How to add a provider or a key**: a snippet for a custom provider and the exact terminal
-   command for `auth` (with `SUBHARNESS_STATE_DIR` set when your install keeps its data outside
-   the default folder, as a plugin install does). For `shared` and URL servers it says to use
+   command for `auth` (with `SUBHARNESS_STATE_DIR` only if you set it). Keys or tasks still in an
+   older install's plugin data folder are pointed out, with a command to copy the keys. For `shared` and URL servers it says to use
    `opencode auth login` against that server instead, since `auth` only reaches the private one.
 
 If opencode cannot be reached, sections 1, 2 and 5 are still returned, with one line saying why
@@ -265,9 +296,8 @@ that only comes from an environment variable is not a saved credential. If a lis
 partway, the message names the ones already copied. Only opencode's "Imported N credentials" line
 is shown; the rest of its output is not. `auth export` is not offered because it prints
 secrets. With `SUBHARNESS_SERVER` set to `shared` or a URL, `auth` refuses and points to
-`opencode auth login`. Start the command with `SUBHARNESS_STATE_DIR=<the MCP server's state folder>`
-(and `SUBHARNESS_OPENCODE_BIN` if you set one), exactly as `config` prints it: a plugin install keeps
-its data in its own folder, and a terminal's default can differ. On Windows `config` prints a
+`opencode auth login`. If you set `SUBHARNESS_STATE_DIR` or
+`SUBHARNESS_OPENCODE_BIN` for the MCP server, set them for the command too, exactly as `config` prints it. On Windows `config` prints a
 cmd.exe and a PowerShell form. `login` was run by hand under a
 pseudo-terminal in a Linux sandbox for a key-entry provider (no automated test covers it); OAuth
 providers were not tested.
@@ -277,10 +307,11 @@ providers were not tested.
 | Layer | Where | Notes |
 |---|---|---|
 | Global config | `$XDG_CONFIG_HOME/opencode/` else `~/.config/opencode/` (`config` prints the real path, which also covers macOS and Windows) | `opencode.json` (or `.jsonc`); changes are picked up by a running server at once |
+| subharness config | `~/.config/subharness/opencode.json` (or `.jsonc`), given as `OPENCODE_CONFIG` | private mode; laid over the global config, its settings win. Only this one file is read from that folder |
 | Inline config | built by subharness | its two agents, formatter and LSP off, merged over any `OPENCODE_CONFIG_CONTENT` in the environment |
-| `OPENCODE_CONFIG`, `OPENCODE_CONFIG_DIR` | environment | extra layers, passed through the environment filter by their prefix; not tested |
+| `OPENCODE_CONFIG_DIR` | environment | replaces the global config folder (checked with 2.4.5); your own `OPENCODE_CONFIG` is replaced by subharness's file in private mode |
 | Project config | `.opencode/`, `opencode.json` in a project | ignored in private mode |
-| Saved keys | `<state folder>/opencode/data/` (the plugin data folder) | plaintext rows in opencode's database, mode 0600; `.env` files are not read by opencode |
+| Saved keys | `~/.local/share/subharness/opencode/` | plaintext rows in opencode's database, mode 0600; `.env` files are not read by opencode |
 
 The private server gets **only part of the MCP server's environment**, because opencode hands
 its environment to the shell tool, where a subagent could read it: the basics (`PATH`, `HOME`,
@@ -329,7 +360,8 @@ Set these in the MCP server's environment (for Claude Code, the shell you start 
 | `SUBHARNESS_PASS_ENV` | none | extra variables for the private opencode server (names, or prefixes ending in `*`; see "Keys and the environment") |
 | `SUBHARNESS_ALLOW_BROAD_DIR` | `false` | allow `/`, your home folder or a folder above it as the project directory |
 | `SUBHARNESS_CLIENT_TYPE` or `--client-type` | detected (environment markers, then the client's name; else `generic`) | tool shape: `generic`, `gemini`, `codex`, `copilot`, `cursor`, `augment`, `devin`, `antigravity`, `cline`, `grok`, or a harness name (`claude`, `claude-code`, `kiro`, `amp`, `vscode`, `vs-code`, `auggie`, `agy`); the command-line argument wins |
-| `SUBHARNESS_STATE_DIR` | set by the plugin to its data folder (`${CLAUDE_PLUGIN_DATA}` in Claude Code); unset: `$XDG_STATE_HOME/subharness`, `~/.local/state/subharness` or `%LOCALAPPDATA%\subharness` | registry, worktrees and the private server's state |
+| `SUBHARNESS_STATE_DIR` | unset: the folders in [Where subharness keeps things](#where-subharness-keeps-things) | set: the task list, `config/opencode.json` and the private server's `opencode/{data,state,cache}` all go under it |
+| `SUBHARNESS_LEGACY_DIR` | set by the plugin to its data folder (`${CLAUDE_PLUGIN_DATA}` in Claude Code) | where versions before 0.5 kept keys and tasks; only checked so `config` can point out what is left there |
 
 When an MCP server exits, its running tasks are marked `interrupted` when the next server starts;
 `send_message` resumes one.

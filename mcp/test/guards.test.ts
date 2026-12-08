@@ -9,7 +9,7 @@ function cfg(o: Partial<Config> = {}): Config {
     server: { kind: "private" }, opencodeBin: "opencode", foregroundSeconds: 45,
     idleTimeoutSeconds: 10, hardTimeoutSeconds: 100, loopCompactions: 2, stallSteps: 3, readSteps: 3,
     maxNudges: 2, maxTasks: 4, lowPriority: true, editorShell: false, maxOutputChars: 1000, httpTimeoutMs: 60000, allowBroadDir: false, preferredProviders: [], passEnv: [],
-    stateDir: "x", ...o,
+    stateDir: "x", stateDirSet: false, dirs: { state: "x", config: "x/config", server: { XDG_DATA_HOME: "x/d", XDG_STATE_HOME: "x/s", XDG_CACHE_HOME: "x/c" } }, ...o,
   };
 }
 const step: BackendEvent = { type: "step" };

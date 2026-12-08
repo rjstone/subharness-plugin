@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { loadConfig } from "../src/config.ts";
+import { loadConfig, subharnessDirs } from "../src/config.ts";
 
 test("defaults with empty env", () => {
   const c = loadConfig({}, "linux", "/home/u");
@@ -85,4 +85,31 @@ test("SUBHARNESS_PASS_ENV: names and prefix globs", () => {
 test("SUBHARNESS_CLIENT_TYPE: kept as given, unset by default", () => {
   assert.equal(loadConfig({}).clientType, undefined);
   assert.equal(loadConfig({ SUBHARNESS_CLIENT_TYPE: " Gemini " }).clientType, "Gemini");
+});
+
+test("subharnessDirs: well-known locations", () => {
+  assert.deepEqual(subharnessDirs({}, "linux", "/h"), {
+    state: "/h/.local/state/subharness",
+    config: "/h/.config/subharness",
+    server: { XDG_DATA_HOME: "/h/.local/share/subharness", XDG_STATE_HOME: "/h/.local/state/subharness", XDG_CACHE_HOME: "/h/.cache/subharness" },
+  });
+  assert.deepEqual(subharnessDirs({ XDG_CONFIG_HOME: "/c", XDG_DATA_HOME: "/d", XDG_STATE_HOME: "/s", XDG_CACHE_HOME: "/k" }, "linux", "/h"), {
+    state: "/s/subharness", config: "/c/subharness",
+    server: { XDG_DATA_HOME: "/d/subharness", XDG_STATE_HOME: "/s/subharness", XDG_CACHE_HOME: "/k/subharness" },
+  });
+  assert.deepEqual(subharnessDirs({ SUBHARNESS_STATE_DIR: "/x" }, "linux", "/h"), {
+    state: "/x", config: "/x/config",
+    server: { XDG_DATA_HOME: "/x/opencode/data", XDG_STATE_HOME: "/x/opencode/state", XDG_CACHE_HOME: "/x/opencode/cache" },
+  });
+  assert.deepEqual(subharnessDirs({ SUBHARNESS_STATE_DIR: "${CLAUDE_PLUGIN_DATA}" }, "linux", "/h"), subharnessDirs({}, "linux", "/h"));
+  const w = subharnessDirs({ LOCALAPPDATA: "C:\\L", APPDATA: "C:\\R" }, "win32", "C:\\u");
+  assert.equal(w.state, "C:\\L\\subharness");
+  assert.equal(w.config, "C:\\R\\subharness");
+  assert.deepEqual(w.server, { XDG_DATA_HOME: "C:\\L\\subharness\\opencode\\data", XDG_STATE_HOME: "C:\\L\\subharness\\opencode\\state", XDG_CACHE_HOME: "C:\\L\\subharness\\opencode\\cache" });
+  assert.deepEqual(loadConfig({}, "linux", "/h").dirs, subharnessDirs({}, "linux", "/h"));
+});
+
+test("legacyDir: from SUBHARNESS_LEGACY_DIR unless unexpanded", () => {
+  assert.equal(loadConfig({ SUBHARNESS_LEGACY_DIR: "/p" }, "linux", "/h").legacyDir, "/p");
+  assert.equal(loadConfig({ SUBHARNESS_LEGACY_DIR: "${CLAUDE_PLUGIN_DATA}" }, "linux", "/h").legacyDir, undefined);
 });

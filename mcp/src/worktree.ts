@@ -1,6 +1,7 @@
-// Git worktrees for editing subagents: each task works on its own branch in <stateDir>/worktrees/<taskId>.
+// Git worktrees for editing subagents: each task works on its own branch in <repo>/.subharness/worktrees/<taskId>,
+// where the user sees them; `.subharness/` goes in the repo's local exclude file (never .gitignore).
 import { execFile } from "node:child_process";
-import { lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 const devNull = process.platform === "win32" ? "NUL" : "/dev/null";
@@ -33,11 +34,29 @@ export interface Worktree {
   dotGit: string;
 }
 
+/** True for a `.subharness/worktrees/<id>` folder or anything below it. */
+export function isSubharnessWorktreePath(p: string): boolean {
+  const parts = resolve(p).split(/[\\/]+/);
+  for (let i = 0; i + 2 < parts.length; i++) if (parts[i] === ".subharness" && parts[i + 1] === "worktrees" && parts[i + 2]) return true;
+  return false;
+}
+
+/** Adds `.subharness/` to `<common>/info/exclude` unless a line there already names it. */
+export function ensureExcluded(common: string): void {
+  const file = join(common, "info", "exclude");
+  const text = existsSync(file) ? readFileSync(file, "utf8") : "";
+  if (text.split(/\r?\n/).some((l) => /^\/?\.subharness\/?$/.test(l.trim()))) return;
+  mkdirSync(join(common, "info"), { recursive: true });
+  appendFileSync(file, `${text && !text.endsWith("\n") ? "\n" : ""}.subharness/\n`);
+}
+
 export async function createWorktree(
-  repoDir: string, stateDir: string, taskId: string, o: { adminDir?: (common: string, path: string) => string } = {},
+  repoDir: string, taskId: string, o: { adminDir?: (common: string, path: string) => string } = {},
 ): Promise<Worktree> {
   const branch = `subharness/${taskId.slice(0, 12)}`;
-  const path = join(stateDir, "worktrees", taskId);
+  const top = realpathSync((await git(repoDir, ["rev-parse", "--show-toplevel"])).trim());
+  const base = join(top, ".subharness", "worktrees");
+  const path = join(base, taskId);
   let exists = true;
   try {
     await git(repoDir, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
@@ -45,8 +64,9 @@ export async function createWorktree(
     exists = false;
   }
   if (exists) throw new Error(`branch ${branch} already exists in ${repoDir}; not overwriting it`);
-  mkdirSync(join(stateDir, "worktrees"), { recursive: true });
   const common = realpathSync(resolve(repoDir, (await git(repoDir, ["rev-parse", "--git-common-dir"])).trim()));
+  ensureExcluded(common);
+  mkdirSync(base, { recursive: true });
   await git(repoDir, ["worktree", "add", "-b", branch, path, "HEAD"]);
   try {
     const gitDir = (o.adminDir ?? adminDir)(common, path);

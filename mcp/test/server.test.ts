@@ -60,8 +60,8 @@ test("startup: an interrupted edit task whose worktree .git was changed is resto
       execFileSync("git", a, { cwd: repo, stdio: "pipe" });
     }
     const state = join(dir, "state");
-    const wts = { tampered: await createWorktree(repo, state, "tampered"), intact: await createWorktree(repo, state, "intact"),
-      gone: await createWorktree(repo, state, "gone") };
+    const wts = { tampered: await createWorktree(repo, "tampered"), intact: await createWorktree(repo, "intact"),
+      gone: await createWorktree(repo, "gone") };
     const reg = TaskRegistry.load(join(state, "tasks.json"));
     for (const [id, wt] of Object.entries(wts)) {
       reg.upsert({ id, description: id, agent: "subharness-editor", cwd: repo, mode: "edit", worktree: wt, status: "running",

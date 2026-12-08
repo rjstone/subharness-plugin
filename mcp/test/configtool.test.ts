@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -56,6 +56,8 @@ test("config private mode: file to edit, private folders and the auth command wi
     const { text } = await t.call("config");
     assert.match(text, /file to edit to add or change a provider: .*opencode\.json \(does not exist yet; create it\)/);
     assert.ok(text.includes(join(t.stateDir, "opencode", "data")), "private data folder");
+    assert.ok(text.includes(join(t.stateDir, "config", "opencode.json")), "subharness's own config file");
+    assert.match(text, /laid over/);
     assert.match(text, /server: private/);
     assert.ok(text.includes(`SUBHARNESS_STATE_DIR='${t.stateDir}' `) && /auth login/.test(text), "auth command always names the state folder");
     assert.match(text, /auth import <name>/);
@@ -135,4 +137,20 @@ test("config: a raw @ in the server password is fully redacted; OPENCODE_CONFIG 
   try {
     assert.ok(!/OPENCODE_CONFIG is set/.test((await t.call("config")).text));
   } finally { await t.close(); }
+});
+
+test("config notes keys and tasks left in the old plugin data folder, with a copy command, never their contents", async () => {
+  const legacy = mkdtempSync(join(tmpdir(), "subharness-legacy-"));
+  mkdirSync(join(legacy, "opencode", "data", "opencode"), { recursive: true });
+  writeFileSync(join(legacy, "opencode", "data", "opencode", "auth.json"), '{"x":{"key":"SECRET-VALUE"}}');
+  writeFileSync(join(legacy, "tasks.json"), "{}");
+  const t = await setup({ SUBHARNESS_LEGACY_DIR: legacy });
+  try {
+    const { text } = await t.call("config");
+    assert.ok(text.includes(`mkdir -p '${join(t.stateDir, "opencode", "data", "opencode")}' && cp '${join(legacy, "opencode", "data", "opencode", "auth.json")}' '${join(t.stateDir, "opencode", "data", "opencode", "auth.json")}'`), text);
+    assert.match(text, /tasks\.json/);
+    assert.ok(!text.includes("SECRET-VALUE"));
+  } finally { await t.close(); }
+  const t2 = await setup({ SUBHARNESS_LEGACY_DIR: mkdtempSync(join(tmpdir(), "subharness-empty-")) });
+  try { assert.doesNotMatch((await t2.call("config")).text, /old folder/); } finally { await t2.close(); }
 });

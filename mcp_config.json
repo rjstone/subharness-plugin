@@ -6,7 +6,7 @@
         "${PLUGIN_ROOT}/mcp/dist/server.js"
       ],
       "env": {
-        "SUBHARNESS_STATE_DIR": "${PLUGIN_DATA}",
+        "SUBHARNESS_LEGACY_DIR": "${PLUGIN_DATA}",
         "SUBHARNESS_CLIENT_TYPE": "antigravity"
       },
       "timeoutSeconds": 600,

@@ -7257,7 +7257,7 @@ var require_dist = __commonJS({
 
 // src/server.ts
 import { readFileSync as readFileSync4, realpathSync as realpathSync4 } from "node:fs";
-import { join as join9 } from "node:path";
+import { join as join8 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // node_modules/zod/v3/helpers/util.js
@@ -36823,7 +36823,7 @@ import { spawn as spawn2 } from "node:child_process";
 
 // src/config.ts
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 function str(env, name) {
   const v = env[name];
   return v === void 0 || v.trim() === "" ? void 0 : v.trim();
@@ -36854,15 +36854,25 @@ function server(env) {
   if (/^https?:\/\/\S+$/i.test(v)) return { kind: "url", url: v };
   throw new Error(`SUBHARNESS_SERVER must be "private", "shared" or an http(s) URL, got "${v}"`);
 }
-function stateDir(env, platform, home) {
+function subharnessDirs(env, platform, home) {
   const v = str(env, "SUBHARNESS_STATE_DIR");
-  if (v !== void 0 && !v.includes("${")) return v;
-  if (platform === "win32") {
-    const base = str(env, "LOCALAPPDATA") ?? `${home}\\AppData\\Local`;
-    return `${base.replace(/[\\/]+$/, "")}\\subharness`;
+  const win = platform === "win32";
+  const j = win ? win32.join : join;
+  if (v !== void 0 && !v.includes("${")) {
+    return { state: v, config: j(v, "config"), server: { XDG_DATA_HOME: j(v, "opencode", "data"), XDG_STATE_HOME: j(v, "opencode", "state"), XDG_CACHE_HOME: j(v, "opencode", "cache") } };
   }
-  const xdg = str(env, "XDG_STATE_HOME");
-  return xdg ? join(xdg, "subharness") : join(home, ".local", "state", "subharness");
+  if (win) {
+    const local = j(str(env, "LOCALAPPDATA") ?? j(home, "AppData", "Local"), "subharness");
+    const roaming = j(str(env, "APPDATA") ?? j(home, "AppData", "Roaming"), "subharness");
+    return { state: local, config: roaming, server: { XDG_DATA_HOME: j(local, "opencode", "data"), XDG_STATE_HOME: j(local, "opencode", "state"), XDG_CACHE_HOME: j(local, "opencode", "cache") } };
+  }
+  const base = (name, ...dflt) => join(str(env, name) ?? join(home, ...dflt), "subharness");
+  const state = base("XDG_STATE_HOME", ".local", "state");
+  return {
+    state,
+    config: base("XDG_CONFIG_HOME", ".config"),
+    server: { XDG_DATA_HOME: base("XDG_DATA_HOME", ".local", "share"), XDG_STATE_HOME: state, XDG_CACHE_HOME: base("XDG_CACHE_HOME", ".cache") }
+  };
 }
 function passEnv(env) {
   const list = (str(env, "SUBHARNESS_PASS_ENV") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
@@ -36874,6 +36884,7 @@ function passEnv(env) {
   return list;
 }
 function loadConfig(env, platform = process.platform, home = homedir()) {
+  const dirs = subharnessDirs(env, platform, home);
   return {
     server: server(env),
     opencodeBin: str(env, "SUBHARNESS_OPENCODE_BIN") ?? "opencode",
@@ -36894,18 +36905,251 @@ function loadConfig(env, platform = process.platform, home = homedir()) {
     allowBroadDir: bool(env, "SUBHARNESS_ALLOW_BROAD_DIR", false),
     preferredProviders: (str(env, "SUBHARNESS_PREFERRED_PROVIDERS") ?? "").split(",").map((s) => s.trim()).filter(Boolean),
     passEnv: passEnv(env),
-    stateDir: stateDir(env, platform, home),
+    stateDir: dirs.state,
+    dirs,
+    stateDirSet: ((v) => v !== void 0 && !v.includes("${"))(str(env, "SUBHARNESS_STATE_DIR")),
+    legacyDir: ((v) => v && !v.includes("${") ? v : void 0)(str(env, "SUBHARNESS_LEGACY_DIR")),
     clientType: str(env, "SUBHARNESS_CLIENT_TYPE")
   };
 }
 
+// src/process.ts
+import { spawn } from "node:child_process";
+import { accessSync, constants, statSync } from "node:fs";
+import { delimiter, isAbsolute, join as join2 } from "node:path";
+var isWin = (p) => p === "win32";
+function spawnGroup(bin, args, o) {
+  const platform = o.platform ?? process.platform;
+  const sp = o.spawnImpl ?? spawn;
+  const opts = {
+    env: o.env,
+    cwd: o.cwd,
+    stdio: ["ignore", "pipe", "pipe"],
+    detached: !isWin(platform),
+    windowsHide: true
+  };
+  if (o.lowPriority && !isWin(platform)) return sp("nice", ["-n", "19", bin, ...args], opts);
+  return sp(bin, args, opts);
+}
+var hasExited = (c) => c.exitCode !== null || c.signalCode !== null;
+function exited(c) {
+  if (hasExited(c)) return Promise.resolve();
+  return new Promise((resolve4) => c.once("exit", () => resolve4()));
+}
+function signalGroup(c, sig, platform) {
+  if (c.pid === void 0) return;
+  try {
+    if (isWin(platform)) c.kill(sig);
+    else process.kill(-c.pid, sig);
+  } catch {
+    try {
+      c.kill(sig);
+    } catch {
+    }
+  }
+}
+async function killGroup(c, graceMs = 3e3, platform = process.platform) {
+  if (c.pid === void 0) return;
+  if (!hasExited(c)) {
+    signalGroup(c, "SIGTERM", platform);
+    let timer;
+    const forced = new Promise((r) => {
+      timer = setTimeout(() => {
+        signalGroup(c, "SIGKILL", platform);
+        r();
+      }, graceMs);
+    });
+    await Promise.race([exited(c), forced]);
+    clearTimeout(timer);
+    await exited(c);
+  }
+  if (!isWin(platform)) {
+    try {
+      process.kill(-c.pid, "SIGKILL");
+    } catch {
+    }
+  }
+}
+function killGroupNow(c, platform = process.platform) {
+  signalGroup(c, "SIGKILL", platform);
+}
+function findExecutable(bin, env = process.env, platform = process.platform) {
+  const ok = (p) => {
+    try {
+      if (!statSync(p).isFile()) return false;
+      if (!isWin(platform)) accessSync(p, constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (isAbsolute(bin) || bin.includes("/") || isWin(platform) && bin.includes("\\")) return ok(bin);
+  const exts = isWin(platform) ? ["", ...(env.PATHEXT ?? ".EXE;.CMD;.BAT").split(";")] : [""];
+  for (const dir of (env.PATH ?? env.Path ?? "").split(delimiter)) {
+    if (!dir) continue;
+    for (const e of exts) if (ok(join2(dir, bin + e))) return true;
+  }
+  return false;
+}
+
+// src/authcmd.ts
+var USAGE = [
+  "usage: subharness-mcp auth <command>",
+  "  login [provider]        add a key to the private server (opencode asks for it)",
+  "  logout [provider]       remove a saved key from the private server",
+  "  list                    show what the private server has saved",
+  "  import <name>... | --all  copy keys from your normal opencode store"
+].join("\n");
+function planAuth(argv, env) {
+  const cfg = loadConfig(env);
+  if (cfg.server.kind !== "private") {
+    return { kind: "refuse", message: "subharness is not running its own opencode server (SUBHARNESS_SERVER is set), so there is no private store to put keys in. Run `opencode auth login` for the server you use instead." };
+  }
+  const dirs = cfg.dirs.server;
+  const [sub, ...rest] = argv;
+  if (sub === "login" || sub === "logout" || sub === "list") return { kind: "run", args: ["auth", sub, "--standalone", ...rest], dirs };
+  if (sub === "import") {
+    if (rest.length === 1 && rest[0] === "--all") return { kind: "import", names: "all", dirs };
+    const names = rest.filter((r) => !r.startsWith("-"));
+    if (names.length === 0 || names.length !== rest.length) {
+      return { kind: "refuse", message: `name the integrations to copy (for example \`auth import openrouter\`), or pass --all to copy every one.
+${USAGE}` };
+    }
+    return { kind: "import", names, dirs };
+  }
+  return { kind: "refuse", message: sub === "export" ? `\`auth export\` is not offered: it prints secrets.
+${USAGE}` : USAGE };
+}
+function done(c) {
+  return new Promise((resolve4) => {
+    c.once("error", () => resolve4(1));
+    c.once("exit", (code) => resolve4(code ?? 1));
+  });
+}
+async function runAuth(argv, env) {
+  const plan = planAuth(argv, env);
+  if (plan.kind === "refuse") {
+    console.error(plan.message);
+    return 2;
+  }
+  const cfg = loadConfig(env);
+  const bin = cfg.opencodeBin;
+  if (!findExecutable(bin, env)) {
+    console.error(`opencode was not found: set SUBHARNESS_OPENCODE_BIN to the path of the opencode binary (now "${bin}")`);
+    return 127;
+  }
+  if (plan.kind === "run") {
+    const code = await done(spawn2(bin, plan.args, { stdio: "inherit", env: { ...env, ...plan.dirs } }));
+    if (code === 0 && plan.args[1] === "login") console.error("Saved. The running subharness server sees it at once; no restart is needed.");
+    return code;
+  }
+  const targets = plan.names === "all" ? [void 0] : plan.names;
+  const copied = [];
+  const copiedNote = () => copied.length ? ` Already copied before this: ${copied.join(", ")}.` : "";
+  for (const target of targets) {
+    const label = target ?? "the keys";
+    const exp = spawn2(bin, ["auth", "export", "--standalone", ...target ? [target] : []], { stdio: ["ignore", "pipe", "inherit"], env });
+    const imp = spawn2(bin, ["auth", "import", "--standalone"], { stdio: [exp.stdout, "pipe", "pipe"], env: { ...env, ...plan.dirs } });
+    exp.stdout.destroy();
+    let said = "";
+    for (const st of [imp.stdout, imp.stderr]) st.on("data", (d) => {
+      said += d;
+    });
+    const drained = Promise.all([imp.stdout, imp.stderr].map((st) => new Promise((r) => {
+      st.once("close", () => r());
+    })));
+    const [expCode, impCode] = await Promise.all([done(exp), done(imp), drained]).then(([a, b]) => [a, b]);
+    const line = said.split("\n").map((l) => l.trim()).find((l) => /^Imported \d+ credential/.test(l));
+    if (line) console.error(line);
+    if (expCode !== 0) {
+      console.error(`could not copy ${label}: opencode's export failed (exit ${expCode}); check the name with \`opencode auth list\`.${copiedNote()}`);
+      return expCode;
+    }
+    if (impCode !== 0) {
+      console.error(`could not copy ${label}: opencode's import failed (exit ${impCode}).${copiedNote()}`);
+      return impCode;
+    }
+    const count = line ? /^Imported (\d+) credential/.exec(line) : null;
+    if (!count) {
+      console.error(`could not confirm that ${label} was copied: opencode did not report how many credentials it imported. Check with \`auth list\`.${copiedNote()}`);
+      return 1;
+    }
+    const skipped = /skipped (\d+) already present/.exec(line ?? "");
+    if (Number(count[1]) === 0 && !(skipped && Number(skipped[1]) > 0)) {
+      console.error(`nothing was copied for ${label}: your opencode store has no saved credential${target ? ` for "${target}"` : ""} (a key that comes from an environment variable is not a saved credential; use \`auth login\` instead). Check the names with \`opencode auth list\`.${copiedNote()}`);
+      return 1;
+    }
+    copied.push(label);
+  }
+  console.error(`Copied ${plan.names === "all" ? "every integration" : plan.names.join(", ")} into the private store. The running subharness server sees it at once; no restart is needed.`);
+  return 0;
+}
+function authHint(o) {
+  const platform = o.platform ?? process.platform;
+  const win = platform === "win32";
+  const posixQuote = (v) => `'${v.replace(/'/g, "'\\''")}'`;
+  const pathArg = /^[\w@%+=:,./\\-]+$/.test(o.argv1) ? o.argv1 : win ? `"${o.argv1}"` : posixQuote(o.argv1);
+  const base = o.argv1.includes("/_npx/") || o.argv1.includes("\\_npx\\") || /node_modules[\\/]subharness-mcp/.test(o.argv1) ? "npx -y subharness-mcp" : `node ${pathArg}`;
+  const cmd = `${base} auth ${o.sub ?? "login"}`;
+  const vars = o.cfg.stateDirSet ? [["SUBHARNESS_STATE_DIR", o.cfg.stateDir]] : [];
+  if (o.cfg.opencodeBin !== "opencode") vars.push(["SUBHARNESS_OPENCODE_BIN", o.cfg.opencodeBin]);
+  if (vars.length === 0) return cmd;
+  if (!win) return `${vars.map(([k, v]) => `${k}=${posixQuote(v)}`).join(" ")} ${cmd}`;
+  const cmdExe = `${vars.map(([k, v]) => `set "${k}=${v}"`).join(" && ")} && ${cmd}`;
+  const ps = `${vars.map(([k, v]) => `$env:${k}='${v.replace(/'/g, "''")}'`).join("; ")}; ${cmd}`;
+  return `${cmdExe}   (cmd.exe)   or   ${ps}   (PowerShell)`;
+}
+
+// src/limiter.ts
+var Limiter = class {
+  #max;
+  #active = 0;
+  #waiting = [];
+  constructor(max) {
+    this.#max = max;
+  }
+  get active() {
+    return this.#active;
+  }
+  get queued() {
+    return this.#waiting.length;
+  }
+  /**
+   * Runs `fn` once a slot is free. `fn` gets `release`, which frees the slot early (for a run given up on that has
+   * not settled yet); the slot is freed once, by whichever of `release` and the end of `fn` comes first.
+   */
+  async run(fn, onQueued) {
+    if (this.#active >= this.#max) {
+      await new Promise((resolve4) => {
+        this.#waiting.push(resolve4);
+        onQueued?.();
+      });
+    } else {
+      this.#active++;
+    }
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      const next = this.#waiting.shift();
+      if (next) next();
+      else this.#active--;
+    };
+    try {
+      return await fn(release);
+    } finally {
+      release();
+    }
+  }
+};
+
 // src/opencode.ts
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { createServer } from "node:net";
 import { homedir as homedir2 } from "node:os";
-import { join as join3 } from "node:path";
+import { join as join4 } from "node:path";
 
 // src/env.ts
 var NAMES = /* @__PURE__ */ new Set([
@@ -37032,83 +37276,92 @@ function filteredKeyNames(parent, cfg, expected) {
   }).map(([name]) => name).sort();
 }
 
-// src/process.ts
-import { spawn } from "node:child_process";
-import { accessSync, constants, statSync } from "node:fs";
-import { delimiter, isAbsolute, join as join2 } from "node:path";
-var isWin = (p) => p === "win32";
-function spawnGroup(bin, args, o) {
-  const platform = o.platform ?? process.platform;
-  const sp = o.spawnImpl ?? spawn;
-  const opts = {
-    env: o.env,
-    cwd: o.cwd,
-    stdio: ["ignore", "pipe", "pipe"],
-    detached: !isWin(platform),
-    windowsHide: true
-  };
-  if (o.lowPriority && !isWin(platform)) return sp("nice", ["-n", "19", bin, ...args], opts);
-  return sp(bin, args, opts);
+// src/configreport.ts
+import { join as join3 } from "node:path";
+function providerStatus(p, i) {
+  const conn = i?.connections ?? [];
+  const env = conn.find((c) => c.type === "env");
+  if (env) return `connected via env ${env.name}`;
+  if (conn.some((c) => c.type === "credential")) return "connected via saved credential";
+  if (p.apiKeySet) return "key set in the config file";
+  const names = i?.envNames ?? [];
+  if (names.length) return `not connected: expects ${names.join(" or ")}`;
+  return "no key to check (may still work)";
 }
-var hasExited = (c) => c.exitCode !== null || c.signalCode !== null;
-function exited(c) {
-  if (hasExited(c)) return Promise.resolve();
-  return new Promise((resolve4) => c.once("exit", () => resolve4()));
+var CATALOGUE_CAP = 50;
+function catalogueLines(integrations, words, cap = CATALOGUE_CAP) {
+  const w = words.map((x) => x.toLowerCase());
+  const hit = integrations.filter((i) => {
+    const hay = `${i.id} ${i.name}`.toLowerCase();
+    return w.every((x) => hay.includes(x));
+  });
+  const lines = hit.slice(0, cap).map((i) => `- ${i.id} (${i.name}): env ${i.envNames.length ? i.envNames.join(", ") : "none"}${i.offersKey ? "; key login" : ""}`);
+  if (hit.length > cap) lines.push(`... ${hit.length - cap} more; add words to narrow the search`);
+  return lines;
 }
-function signalGroup(c, sig, platform) {
-  if (c.pid === void 0) return;
-  try {
-    if (isWin(platform)) c.kill(sig);
-    else process.kill(-c.pid, sig);
-  } catch {
-    try {
-      c.kill(sig);
-    } catch {
+function redactUrl(raw) {
+  return raw.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#\s]*@/i, "$1");
+}
+function configFilePath(configDir, existing) {
+  const json2 = join3(configDir, "opencode.json");
+  const jsonc = join3(configDir, "opencode.jsonc");
+  if (existing(json2)) return { path: json2 };
+  if (existing(jsonc)) return { path: jsonc, note: "this JSONC file exists; edit it rather than creating opencode.json" };
+  return { path: json2, note: "does not exist yet; create it" };
+}
+function parseDebugPaths(text3) {
+  const m = /^\s*config\s+(\S.*?)\s*$/m.exec(text3);
+  return m ? m[1] : void 0;
+}
+var SNIPPET = `{
+  "$schema": "https://opencode.ai/config.json",
+  "providers": {
+    "myprovider": {
+      "name": "My Provider",
+      "package": "aisdk:@ai-sdk/openai-compatible",
+      "env": ["MYPROVIDER_API_KEY"],
+      "settings": { "baseURL": "https://api.example.com/v1" },
+      "models": { "my-model": { "name": "My Model" } }
     }
   }
-}
-async function killGroup(c, graceMs = 3e3, platform = process.platform) {
-  if (c.pid === void 0) return;
-  if (!hasExited(c)) {
-    signalGroup(c, "SIGTERM", platform);
-    let timer;
-    const forced = new Promise((r) => {
-      timer = setTimeout(() => {
-        signalGroup(c, "SIGKILL", platform);
-        r();
-      }, graceMs);
-    });
-    await Promise.race([exited(c), forced]);
-    clearTimeout(timer);
-    await exited(c);
+}`;
+function formatReport(i) {
+  const out = [];
+  out.push("Settings in effect");
+  out.push(...i.settings.length ? i.settings.map((s) => `- ${s}`) : ["- all defaults (no SUBHARNESS_* variable set)"]);
+  out.push("", "Where things are");
+  out.push(`- opencode: ${i.binary}${i.version ? ` (version ${i.version})` : ""}; server: ${i.mode === "private" ? "private (subharness starts its own)" : i.mode === "shared" ? "the shared background service" : "a URL you set"}`);
+  if (i.configFile) out.push(`- file to edit to add or change a provider: ${i.configFile.path}${i.configFile.note ? ` (${i.configFile.note})` : ""}`);
+  if (i.configDir) out.push(`- global config folder: ${i.configDir}${i.configDirGuess ? " (a guess: opencode did not report it)" : ""}`);
+  else out.push(`- global config folder: unknown${i.mode === "private" ? "" : " (that server's paths are not known from here)"}`);
+  out.push(...i.layers.map((l) => `- ${l}`));
+  if (i.privateDirs) out.push(`- private server data: ${i.privateDirs.data} (keys saved with the auth command live here); state: ${i.privateDirs.state}`);
+  if (i.legacy?.length) out.push("", "Left in the old folder", ...i.legacy.map((l) => `- ${l}`));
+  if (i.filtered.length) {
+    out.push("", "Environment");
+    out.push(`- set here but not passed to opencode, although a provider expects it: ${i.filtered.join(", ")}. To pass one on, add its name to SUBHARNESS_PASS_ENV (names only, comma separated).`);
   }
-  if (!isWin(platform)) {
-    try {
-      process.kill(-c.pid, "SIGKILL");
-    } catch {
-    }
+  out.push("", "Providers in play");
+  if (i.unavailable) out.push(`- opencode's own view is not available: ${i.unavailable}`);
+  else {
+    out.push(...i.providers.length ? i.providers.map((p) => `- ${p.id}${p.name && p.name !== p.id ? ` (${p.name})` : ""}: ${p.models} model${p.models === 1 ? "" : "s"}; ${p.status}`) : ["- none"]);
+    if (i.others > 0) out.push(`${i.others} other known providers; ask with the provider argument (for example provider: "groq").`);
   }
-}
-function killGroupNow(c, platform = process.platform) {
-  signalGroup(c, "SIGKILL", platform);
-}
-function findExecutable(bin, env = process.env, platform = process.platform) {
-  const ok = (p) => {
-    try {
-      if (!statSync(p).isFile()) return false;
-      if (!isWin(platform)) accessSync(p, constants.X_OK);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  if (isAbsolute(bin) || bin.includes("/") || isWin(platform) && bin.includes("\\")) return ok(bin);
-  const exts = isWin(platform) ? ["", ...(env.PATHEXT ?? ".EXE;.CMD;.BAT").split(";")] : [""];
-  for (const dir of (env.PATH ?? env.Path ?? "").split(delimiter)) {
-    if (!dir) continue;
-    for (const e of exts) if (ok(join2(dir, bin + e))) return true;
+  if (i.catalogue) {
+    out.push("", i.catalogue.heading, ...i.catalogue.lines);
   }
-  return false;
+  out.push("", "How to add a provider or a key");
+  out.push("- A provider opencode already knows: set its environment variable (the name is in the lines above or in a provider search) in the environment of the program that runs this MCP server, and add the name to SUBHARNESS_PASS_ENV if it is listed as not passed.");
+  out.push(`- A custom OpenAI-compatible provider: add this to ${i.configFile?.path ?? "the config file above"} (merge it into an existing file). It is picked up at once; no restart:`);
+  out.push(...SNIPPET.split("\n").map((l) => `    ${l}`));
+  if (i.authLogin && i.authImport) {
+    out.push(`- A real key: do not put it in the config file or in chat. Run this in a terminal (opencode asks for the key there; add a provider id such as myprovider after "login" to skip the menu): ${i.authLogin}`);
+    out.push(`- To copy a key you already saved with opencode instead: ${i.authImport}`);
+  } else {
+    out.push("- A real key: not through this server. Add it to the opencode server you use (opencode auth login, run against that server) or set the provider's environment variable there.");
+  }
+  out.push('- Only where a proxy injects the credential, or the provider needs no key, a placeholder is enough: "settings": { "baseURL": "...", "apiKey": "placeholder" }.');
+  return out.join("\n");
 }
 
 // src/opencode.ts
@@ -37174,7 +37427,7 @@ function freePort() {
   });
 }
 function sharedServiceFile(env = process.env) {
-  return join3(env.XDG_STATE_HOME || join3(homedir2(), ".local", "state"), "opencode", "service.json");
+  return join4(env.XDG_STATE_HOME || join4(homedir2(), ".local", "state"), "opencode", "service.json");
 }
 var PRIVATE_SETTINGS = Object.freeze({ formatter: false, lsp: false });
 function mergeConfigContent(existing, agents, settings = {}) {
@@ -37190,11 +37443,10 @@ function mergeConfigContent(existing, agents, settings = {}) {
   const theirs = base.agents && typeof base.agents === "object" ? base.agents : {};
   return JSON.stringify({ ...base, ...settings, agents: { ...theirs, ...agents } });
 }
-function privateServerDirs(root) {
-  return { XDG_DATA_HOME: join3(root, "data"), XDG_STATE_HOME: join3(root, "state"), XDG_CACHE_HOME: join3(root, "cache") };
+function privateServerEnv(cfg) {
+  return { ...cfg.dirs.server, OPENCODE_CONFIG: configFilePath(cfg.dirs.config, existsSync).path };
 }
 var OpencodeBackend = class {
-  serverStateDir;
   /** Locations whose provider lists have settled (see configFacts); `settleMs` is the gap between reads. */
   settled = /* @__PURE__ */ new Set();
   settleMs = 500;
@@ -37213,7 +37465,6 @@ var OpencodeBackend = class {
     this.cfg = cfg;
     this.extraAgents = extraAgents;
     this.spawnImpl = spawnImpl;
-    if (cfg.server.kind === "private") this.serverStateDir = join3(cfg.stateDir, "opencode");
   }
   get baseUrl() {
     return this.url;
@@ -37292,14 +37543,13 @@ var OpencodeBackend = class {
     const bin = this.cfg.opencodeBin;
     const hint = `set SUBHARNESS_OPENCODE_BIN to the path of the opencode binary (now "${bin}")`;
     if (!this.spawnImpl && !findExecutable(bin)) throw new BackendUnavailable(`opencode was not found: ${hint}`);
-    const root = this.serverStateDir;
-    const dirs = privateServerDirs(root);
-    for (const d of Object.values(dirs)) await mkdir(d, { recursive: true });
+    const root = this.cfg.dirs.state;
+    for (const d of [...Object.values(this.cfg.dirs.server), this.cfg.dirs.config]) await mkdir(d, { recursive: true });
     const password = randomBytes(24).toString("hex");
     const port = await freePort();
     const env = {
       ...opencodeEnv(process.env, this.cfg),
-      ...dirs,
+      ...privateServerEnv(this.cfg),
       OPENCODE_PASSWORD: password,
       OPENCODE_DISABLE_PROJECT_CONFIG: "1",
       OPENCODE_CONFIG_PROJECT_DISABLE: "1"
@@ -37683,157 +37933,6 @@ function mapEvent(type, d, tools) {
   }
 }
 
-// src/authcmd.ts
-import { join as join4 } from "node:path";
-var USAGE = [
-  "usage: subharness-mcp auth <command>",
-  "  login [provider]        add a key to the private server (opencode asks for it)",
-  "  logout [provider]       remove a saved key from the private server",
-  "  list                    show what the private server has saved",
-  "  import <name>... | --all  copy keys from your normal opencode store"
-].join("\n");
-function planAuth(argv, env) {
-  const cfg = loadConfig(env);
-  if (cfg.server.kind !== "private") {
-    return { kind: "refuse", message: "subharness is not running its own opencode server (SUBHARNESS_SERVER is set), so there is no private store to put keys in. Run `opencode auth login` for the server you use instead." };
-  }
-  const dirs = privateServerDirs(join4(cfg.stateDir, "opencode"));
-  const [sub, ...rest] = argv;
-  if (sub === "login" || sub === "logout" || sub === "list") return { kind: "run", args: ["auth", sub, "--standalone", ...rest], dirs };
-  if (sub === "import") {
-    if (rest.length === 1 && rest[0] === "--all") return { kind: "import", names: "all", dirs };
-    const names = rest.filter((r) => !r.startsWith("-"));
-    if (names.length === 0 || names.length !== rest.length) {
-      return { kind: "refuse", message: `name the integrations to copy (for example \`auth import openrouter\`), or pass --all to copy every one.
-${USAGE}` };
-    }
-    return { kind: "import", names, dirs };
-  }
-  return { kind: "refuse", message: sub === "export" ? `\`auth export\` is not offered: it prints secrets.
-${USAGE}` : USAGE };
-}
-function done(c) {
-  return new Promise((resolve4) => {
-    c.once("error", () => resolve4(1));
-    c.once("exit", (code) => resolve4(code ?? 1));
-  });
-}
-async function runAuth(argv, env) {
-  const plan = planAuth(argv, env);
-  if (plan.kind === "refuse") {
-    console.error(plan.message);
-    return 2;
-  }
-  const cfg = loadConfig(env);
-  const bin = cfg.opencodeBin;
-  if (!findExecutable(bin, env)) {
-    console.error(`opencode was not found: set SUBHARNESS_OPENCODE_BIN to the path of the opencode binary (now "${bin}")`);
-    return 127;
-  }
-  if (plan.kind === "run") {
-    const code = await done(spawn2(bin, plan.args, { stdio: "inherit", env: { ...env, ...plan.dirs } }));
-    if (code === 0 && plan.args[1] === "login") console.error("Saved. The running subharness server sees it at once; no restart is needed.");
-    return code;
-  }
-  const targets = plan.names === "all" ? [void 0] : plan.names;
-  const copied = [];
-  const copiedNote = () => copied.length ? ` Already copied before this: ${copied.join(", ")}.` : "";
-  for (const target of targets) {
-    const label = target ?? "the keys";
-    const exp = spawn2(bin, ["auth", "export", "--standalone", ...target ? [target] : []], { stdio: ["ignore", "pipe", "inherit"], env });
-    const imp = spawn2(bin, ["auth", "import", "--standalone"], { stdio: [exp.stdout, "pipe", "pipe"], env: { ...env, ...plan.dirs } });
-    exp.stdout.destroy();
-    let said = "";
-    for (const st of [imp.stdout, imp.stderr]) st.on("data", (d) => {
-      said += d;
-    });
-    const drained = Promise.all([imp.stdout, imp.stderr].map((st) => new Promise((r) => {
-      st.once("close", () => r());
-    })));
-    const [expCode, impCode] = await Promise.all([done(exp), done(imp), drained]).then(([a, b]) => [a, b]);
-    const line = said.split("\n").map((l) => l.trim()).find((l) => /^Imported \d+ credential/.test(l));
-    if (line) console.error(line);
-    if (expCode !== 0) {
-      console.error(`could not copy ${label}: opencode's export failed (exit ${expCode}); check the name with \`opencode auth list\`.${copiedNote()}`);
-      return expCode;
-    }
-    if (impCode !== 0) {
-      console.error(`could not copy ${label}: opencode's import failed (exit ${impCode}).${copiedNote()}`);
-      return impCode;
-    }
-    const count = line ? /^Imported (\d+) credential/.exec(line) : null;
-    if (!count) {
-      console.error(`could not confirm that ${label} was copied: opencode did not report how many credentials it imported. Check with \`auth list\`.${copiedNote()}`);
-      return 1;
-    }
-    const skipped = /skipped (\d+) already present/.exec(line ?? "");
-    if (Number(count[1]) === 0 && !(skipped && Number(skipped[1]) > 0)) {
-      console.error(`nothing was copied for ${label}: your opencode store has no saved credential${target ? ` for "${target}"` : ""} (a key that comes from an environment variable is not a saved credential; use \`auth login\` instead). Check the names with \`opencode auth list\`.${copiedNote()}`);
-      return 1;
-    }
-    copied.push(label);
-  }
-  console.error(`Copied ${plan.names === "all" ? "every integration" : plan.names.join(", ")} into the private store. The running subharness server sees it at once; no restart is needed.`);
-  return 0;
-}
-function authHint(o) {
-  const platform = o.platform ?? process.platform;
-  const win = platform === "win32";
-  const posixQuote = (v) => `'${v.replace(/'/g, "'\\''")}'`;
-  const pathArg = /^[\w@%+=:,./\\-]+$/.test(o.argv1) ? o.argv1 : win ? `"${o.argv1}"` : posixQuote(o.argv1);
-  const base = o.argv1.includes("/_npx/") || o.argv1.includes("\\_npx\\") || /node_modules[\\/]subharness-mcp/.test(o.argv1) ? "npx -y subharness-mcp" : `node ${pathArg}`;
-  const cmd = `${base} auth ${o.sub ?? "login"}`;
-  const vars = [["SUBHARNESS_STATE_DIR", o.cfg.stateDir]];
-  if (o.cfg.opencodeBin !== "opencode") vars.push(["SUBHARNESS_OPENCODE_BIN", o.cfg.opencodeBin]);
-  if (!win) return `${vars.map(([k, v]) => `${k}=${posixQuote(v)}`).join(" ")} ${cmd}`;
-  const cmdExe = `${vars.map(([k, v]) => `set "${k}=${v}"`).join(" && ")} && ${cmd}`;
-  const ps = `${vars.map(([k, v]) => `$env:${k}='${v.replace(/'/g, "''")}'`).join("; ")}; ${cmd}`;
-  return `${cmdExe}   (cmd.exe)   or   ${ps}   (PowerShell)`;
-}
-
-// src/limiter.ts
-var Limiter = class {
-  #max;
-  #active = 0;
-  #waiting = [];
-  constructor(max) {
-    this.#max = max;
-  }
-  get active() {
-    return this.#active;
-  }
-  get queued() {
-    return this.#waiting.length;
-  }
-  /**
-   * Runs `fn` once a slot is free. `fn` gets `release`, which frees the slot early (for a run given up on that has
-   * not settled yet); the slot is freed once, by whichever of `release` and the end of `fn` comes first.
-   */
-  async run(fn, onQueued) {
-    if (this.#active >= this.#max) {
-      await new Promise((resolve4) => {
-        this.#waiting.push(resolve4);
-        onQueued?.();
-      });
-    } else {
-      this.#active++;
-    }
-    let released = false;
-    const release = () => {
-      if (released) return;
-      released = true;
-      const next = this.#waiting.shift();
-      if (next) next();
-      else this.#active--;
-    };
-    try {
-      return await fn(release);
-    } finally {
-      release();
-    }
-  }
-};
-
 // src/registry.ts
 import { closeSync, mkdirSync, openSync, readFileSync as readFileSync2, renameSync, statSync as statSync2, unlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -38026,7 +38125,7 @@ var TaskRegistry = class _TaskRegistry {
 };
 
 // src/runner.ts
-import { existsSync } from "node:fs";
+import { existsSync as existsSync3 } from "node:fs";
 
 // src/guards.ts
 var OK2 = { kind: "ok" };
@@ -38109,7 +38208,7 @@ var RunMonitor = class {
 
 // src/worktree.ts
 import { execFile } from "node:child_process";
-import { lstatSync, mkdirSync as mkdirSync2, readdirSync, readFileSync as readFileSync3, readlinkSync, realpathSync, rmSync, writeFileSync as writeFileSync2 } from "node:fs";
+import { appendFileSync, existsSync as existsSync2, lstatSync, mkdirSync as mkdirSync2, readdirSync, readFileSync as readFileSync3, readlinkSync, realpathSync, rmSync, writeFileSync as writeFileSync2 } from "node:fs";
 import { basename, isAbsolute as isAbsolute2, join as join5, relative, resolve, sep } from "node:path";
 var devNull = process.platform === "win32" ? "NUL" : "/dev/null";
 function git(dir, args, env) {
@@ -38128,9 +38227,24 @@ async function isGitWorkTree(dir) {
     return false;
   }
 }
-async function createWorktree(repoDir, stateDir2, taskId, o = {}) {
+function isSubharnessWorktreePath(p) {
+  const parts = resolve(p).split(/[\\/]+/);
+  for (let i = 0; i + 2 < parts.length; i++) if (parts[i] === ".subharness" && parts[i + 1] === "worktrees" && parts[i + 2]) return true;
+  return false;
+}
+function ensureExcluded(common) {
+  const file2 = join5(common, "info", "exclude");
+  const text3 = existsSync2(file2) ? readFileSync3(file2, "utf8") : "";
+  if (text3.split(/\r?\n/).some((l) => /^\/?\.subharness\/?$/.test(l.trim()))) return;
+  mkdirSync2(join5(common, "info"), { recursive: true });
+  appendFileSync(file2, `${text3 && !text3.endsWith("\n") ? "\n" : ""}.subharness/
+`);
+}
+async function createWorktree(repoDir, taskId, o = {}) {
   const branch = `subharness/${taskId.slice(0, 12)}`;
-  const path = join5(stateDir2, "worktrees", taskId);
+  const top = realpathSync((await git(repoDir, ["rev-parse", "--show-toplevel"])).trim());
+  const base = join5(top, ".subharness", "worktrees");
+  const path = join5(base, taskId);
   let exists = true;
   try {
     await git(repoDir, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
@@ -38138,8 +38252,9 @@ async function createWorktree(repoDir, stateDir2, taskId, o = {}) {
     exists = false;
   }
   if (exists) throw new Error(`branch ${branch} already exists in ${repoDir}; not overwriting it`);
-  mkdirSync2(join5(stateDir2, "worktrees"), { recursive: true });
   const common = realpathSync(resolve(repoDir, (await git(repoDir, ["rev-parse", "--git-common-dir"])).trim()));
+  ensureExcluded(common);
+  mkdirSync2(base, { recursive: true });
   await git(repoDir, ["worktree", "add", "-b", branch, path, "HEAD"]);
   try {
     const gitDir = (o.adminDir ?? adminDir)(common, path);
@@ -38264,7 +38379,7 @@ function checkInterruptedWorktrees(registry2, now = Date.now) {
   const failed2 = [];
   for (const rec of registry2.list()) {
     const wt = rec.worktree;
-    if (rec.status !== "interrupted" || rec.mode !== "edit" || !wt?.dotGit || !existsSync(wt.path)) continue;
+    if (rec.status !== "interrupted" || rec.mode !== "edit" || !wt?.dotGit || !existsSync3(wt.path)) continue;
     if (registry2.ownedByOtherLive(rec)) continue;
     let error62;
     try {
@@ -38547,102 +38662,13 @@ function shapeFromClientInfo(name) {
 import { randomBytes as randomBytes2 } from "node:crypto";
 import { realpathSync as realpathSync3, statSync as statSync4 } from "node:fs";
 import { homedir as homedir4 } from "node:os";
-import { basename as basename2, dirname as dirname2, join as join8, resolve as resolve3, sep as sep3 } from "node:path";
+import { basename as basename2, dirname as dirname3, join as join7, resolve as resolve3, sep as sep3 } from "node:path";
 
 // src/configop.ts
 import { execFile as execFile2 } from "node:child_process";
-import { existsSync as existsSync2 } from "node:fs";
+import { existsSync as existsSync4 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
-import { join as join7 } from "node:path";
-
-// src/configreport.ts
-import { join as join6 } from "node:path";
-function providerStatus(p, i) {
-  const conn = i?.connections ?? [];
-  const env = conn.find((c) => c.type === "env");
-  if (env) return `connected via env ${env.name}`;
-  if (conn.some((c) => c.type === "credential")) return "connected via saved credential";
-  if (p.apiKeySet) return "key set in the config file";
-  const names = i?.envNames ?? [];
-  if (names.length) return `not connected: expects ${names.join(" or ")}`;
-  return "no key to check (may still work)";
-}
-var CATALOGUE_CAP = 50;
-function catalogueLines(integrations, words, cap = CATALOGUE_CAP) {
-  const w = words.map((x) => x.toLowerCase());
-  const hit = integrations.filter((i) => {
-    const hay = `${i.id} ${i.name}`.toLowerCase();
-    return w.every((x) => hay.includes(x));
-  });
-  const lines = hit.slice(0, cap).map((i) => `- ${i.id} (${i.name}): env ${i.envNames.length ? i.envNames.join(", ") : "none"}${i.offersKey ? "; key login" : ""}`);
-  if (hit.length > cap) lines.push(`... ${hit.length - cap} more; add words to narrow the search`);
-  return lines;
-}
-function redactUrl(raw) {
-  return raw.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#\s]*@/i, "$1");
-}
-function configFilePath(configDir, existing) {
-  const json2 = join6(configDir, "opencode.json");
-  const jsonc = join6(configDir, "opencode.jsonc");
-  if (existing(json2)) return { path: json2 };
-  if (existing(jsonc)) return { path: jsonc, note: "this JSONC file exists; edit it rather than creating opencode.json" };
-  return { path: json2, note: "does not exist yet; create it" };
-}
-function parseDebugPaths(text3) {
-  const m = /^\s*config\s+(\S.*?)\s*$/m.exec(text3);
-  return m ? m[1] : void 0;
-}
-var SNIPPET = `{
-  "$schema": "https://opencode.ai/config.json",
-  "providers": {
-    "myprovider": {
-      "name": "My Provider",
-      "package": "aisdk:@ai-sdk/openai-compatible",
-      "env": ["MYPROVIDER_API_KEY"],
-      "settings": { "baseURL": "https://api.example.com/v1" },
-      "models": { "my-model": { "name": "My Model" } }
-    }
-  }
-}`;
-function formatReport(i) {
-  const out = [];
-  out.push("Settings in effect");
-  out.push(...i.settings.length ? i.settings.map((s) => `- ${s}`) : ["- all defaults (no SUBHARNESS_* variable set)"]);
-  out.push("", "Where things are");
-  out.push(`- opencode: ${i.binary}${i.version ? ` (version ${i.version})` : ""}; server: ${i.mode === "private" ? "private (subharness starts its own)" : i.mode === "shared" ? "the shared background service" : "a URL you set"}`);
-  if (i.configFile) out.push(`- file to edit to add or change a provider: ${i.configFile.path}${i.configFile.note ? ` (${i.configFile.note})` : ""}`);
-  if (i.configDir) out.push(`- global config folder: ${i.configDir}${i.configDirGuess ? " (a guess: opencode did not report it)" : ""}`);
-  else out.push(`- global config folder: unknown${i.mode === "private" ? "" : " (that server's paths are not known from here)"}`);
-  out.push(...i.layers.map((l) => `- ${l}`));
-  if (i.privateDirs) out.push(`- private server data: ${i.privateDirs.data} (keys saved with the auth command live here); state: ${i.privateDirs.state}`);
-  if (i.filtered.length) {
-    out.push("", "Environment");
-    out.push(`- set here but not passed to opencode, although a provider expects it: ${i.filtered.join(", ")}. To pass one on, add its name to SUBHARNESS_PASS_ENV (names only, comma separated).`);
-  }
-  out.push("", "Providers in play");
-  if (i.unavailable) out.push(`- opencode's own view is not available: ${i.unavailable}`);
-  else {
-    out.push(...i.providers.length ? i.providers.map((p) => `- ${p.id}${p.name && p.name !== p.id ? ` (${p.name})` : ""}: ${p.models} model${p.models === 1 ? "" : "s"}; ${p.status}`) : ["- none"]);
-    if (i.others > 0) out.push(`${i.others} other known providers; ask with the provider argument (for example provider: "groq").`);
-  }
-  if (i.catalogue) {
-    out.push("", i.catalogue.heading, ...i.catalogue.lines);
-  }
-  out.push("", "How to add a provider or a key");
-  out.push("- A provider opencode already knows: set its environment variable (the name is in the lines above or in a provider search) in the environment of the program that runs this MCP server, and add the name to SUBHARNESS_PASS_ENV if it is listed as not passed.");
-  out.push(`- A custom OpenAI-compatible provider: add this to ${i.configFile?.path ?? "the config file above"} (merge it into an existing file). It is picked up at once; no restart:`);
-  out.push(...SNIPPET.split("\n").map((l) => `    ${l}`));
-  if (i.authLogin && i.authImport) {
-    out.push(`- A real key: do not put it in the config file or in chat. Run this in a terminal (opencode asks for the key there; add a provider id such as myprovider after "login" to skip the menu): ${i.authLogin}`);
-    out.push(`- To copy a key you already saved with opencode instead: ${i.authImport}`);
-  } else {
-    out.push("- A real key: not through this server. Add it to the opencode server you use (opencode auth login, run against that server) or set the provider's environment variable there.");
-  }
-  out.push('- Only where a proxy injects the credential, or the provider needs no key, a placeholder is enough: "settings": { "baseURL": "...", "apiKey": "placeholder" }.');
-  return out.join("\n");
-}
-
-// src/configop.ts
+import { dirname as dirname2, join as join6 } from "node:path";
 var KNOWN_SETTINGS = /* @__PURE__ */ new Set([
   "SUBHARNESS_ALLOW_BROAD_DIR",
   "SUBHARNESS_CLIENT_TYPE",
@@ -38650,6 +38676,7 @@ var KNOWN_SETTINGS = /* @__PURE__ */ new Set([
   "SUBHARNESS_FOREGROUND_SECONDS",
   "SUBHARNESS_HTTP_TIMEOUT_MS",
   "SUBHARNESS_IDLE_TIMEOUT",
+  "SUBHARNESS_LEGACY_DIR",
   "SUBHARNESS_LOOP_COMPACTIONS",
   "SUBHARNESS_LOW_PRIORITY",
   "SUBHARNESS_MAX_NUDGES",
@@ -38669,7 +38696,7 @@ var KNOWN_SETTINGS = /* @__PURE__ */ new Set([
 function debugConfigDir(deps, env) {
   const { cfg } = deps;
   if (!findExecutable(cfg.opencodeBin, env)) return Promise.resolve(void 0);
-  const childEnv = { ...opencodeEnv(env, cfg), ...privateServerDirs(join7(cfg.stateDir, "opencode")) };
+  const childEnv = { ...opencodeEnv(env, cfg), ...privateServerEnv(cfg) };
   return new Promise((resolve4) => {
     execFile2(cfg.opencodeBin, ["debug", "paths"], { env: childEnv, timeout: 1e4, encoding: "utf8" }, (err, stdout) => {
       resolve4(err ? void 0 : parseDebugPaths(stdout));
@@ -38696,19 +38723,19 @@ async function configReport(deps, a) {
   if (!configDir && priv) {
     configDir = await debugConfigDir(deps, env);
     if (!configDir) {
-      configDir = env.XDG_CONFIG_HOME ? join7(env.XDG_CONFIG_HOME, "opencode") : join7(homedir3(), ".config", "opencode");
+      configDir = env.XDG_CONFIG_HOME ? join6(env.XDG_CONFIG_HOME, "opencode") : join6(homedir3(), ".config", "opencode");
       guess = true;
     }
   }
-  const configFile = configDir ? configFilePath(configDir, (p) => (facts?.configFiles.includes(p) ?? false) || priv && existsSync2(p)) : void 0;
+  const configFile = priv ? configFilePath(cfg.dirs.config, existsSync4) : configDir ? configFilePath(configDir, (p) => facts?.configFiles.includes(p) ?? false) : void 0;
   const layers = [];
   if (priv) {
+    layers.push(`subharness's own file (above) is laid over the global config folder; its settings win. Keys and providers set up for your normal opencode are seen too`);
     layers.push("inline config: subharness's two agents (subharness-reader, subharness-editor) plus formatter and LSP off, merged over any OPENCODE_CONFIG_CONTENT in the environment");
     layers.push("project config (opencode.json or .opencode/ in a project folder) is ignored on purpose: a project plugin would run code inside this server");
   }
-  if (priv) {
-    for (const n of ["OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR"]) if (env[n]) layers.push(`${n} is set in the environment; opencode reads it as another layer`);
-  }
+  if (priv && env.OPENCODE_CONFIG) layers.push("OPENCODE_CONFIG is set in the environment; the private server uses subharness's own file in its place");
+  if (priv && env.OPENCODE_CONFIG_DIR) layers.push("OPENCODE_CONFIG_DIR is set in the environment; opencode reads that folder instead of the global config folder");
   const byId = new Map((facts?.integrations ?? []).map((i) => [i.id, i]));
   const perProvider = /* @__PURE__ */ new Map();
   for (const m of models) perProvider.set(m.provider, (perProvider.get(m.provider) ?? 0) + 1);
@@ -38740,7 +38767,8 @@ async function configReport(deps, a) {
     configDirGuess: guess,
     configFile,
     layers,
-    privateDirs: priv ? (({ XDG_DATA_HOME, XDG_STATE_HOME }) => ({ data: XDG_DATA_HOME, state: XDG_STATE_HOME }))(privateServerDirs(join7(cfg.stateDir, "opencode"))) : void 0,
+    privateDirs: priv ? { data: cfg.dirs.server.XDG_DATA_HOME, state: cfg.dirs.server.XDG_STATE_HOME } : void 0,
+    legacy: legacyLines(cfg),
     filtered,
     unavailable,
     providers,
@@ -38749,6 +38777,21 @@ async function configReport(deps, a) {
     authLogin: priv ? authHint({ cfg, argv1: deps.argv1 ?? process.argv[1] ?? "" }) : void 0,
     authImport: priv ? authHint({ cfg, argv1: deps.argv1 ?? process.argv[1] ?? "", sub: "import <name>" }) : void 0
   });
+}
+function legacyLines(cfg, platform = process.platform) {
+  const old = cfg.legacyDir;
+  if (!old || old === cfg.dirs.state) return [];
+  const out = [];
+  const from = join6(old, "opencode", "data", "opencode", "auth.json");
+  if (existsSync4(from)) {
+    const to = join6(cfg.dirs.server.XDG_DATA_HOME, "opencode", "auth.json");
+    const dir = dirname2(to);
+    const q = (v) => `'${v.replace(/'/g, "'\\''")}'`;
+    const cmd = platform === "win32" ? `(if not exist "${dir}" mkdir "${dir}") && copy "${from}" "${to}"` : `mkdir -p ${q(dir)} && cp ${q(from)} ${q(to)}`;
+    out.push(`saved keys are still in the old folder ${old}; subharness no longer reads them. To keep them (overwrites any keys saved since): ${cmd}`);
+  }
+  if (existsSync4(join6(old, "tasks.json"))) out.push(`an old task list (tasks.json) is in ${old}; its tasks are not shown. Delete it when you no longer need it`);
+  return out;
 }
 
 // src/models.ts
@@ -38914,10 +38957,10 @@ function pathForms(p) {
   const tail = [];
   for (; ; ) {
     try {
-      const real2 = join8(realpathSync3(head), ...tail);
+      const real2 = join7(realpathSync3(head), ...tail);
       return real2 === abs ? [abs] : [abs, real2];
     } catch {
-      const up = dirname2(head);
+      const up = dirname3(head);
       if (up === head) return [abs];
       tail.unshift(basename2(head));
       head = up;
@@ -39044,9 +39087,9 @@ ${statusLine(rec)}`, [rec], true));
   };
   const adopt = async (id, description) => {
     const dir = await backend.sessionDirectory(id);
-    const worktrees = pathForms(join8(cfg.stateDir, "worktrees"));
+    const worktrees = pathForms(join7(cfg.stateDir, "worktrees"));
     const dirs = pathForms(dir);
-    if (dirs.some((d) => worktrees.some((w) => d === w || d.startsWith(w + sep3)))) {
+    if (dirs.some((d) => isSubharnessWorktreePath(d) || worktrees.some((w) => d === w || d.startsWith(w + sep3)))) {
       throw new ToolError(`task ${id}: this was an editing task whose record expired; start a new task (its session worked in ${dir})`);
     }
     try {
@@ -39112,7 +39155,7 @@ ${statusLine(rec)}`, [rec], true));
       }
       let worktree;
       if (args.isolation) {
-        worktree = await createWorktree(dir, cfg.stateDir, `w${randomBytes2(6).toString("hex")}`);
+        worktree = await createWorktree(dir, `w${randomBytes2(6).toString("hex")}`);
         let links;
         try {
           links = await outwardSymlinks(worktree);
@@ -40101,7 +40144,7 @@ function defaultBackend(cfg) {
 }
 function createServer2(deps = {}) {
   const cfg = deps.cfg ?? loadConfig(process.env);
-  const registry2 = deps.registry ?? TaskRegistry.load(join9(cfg.stateDir, "tasks.json"));
+  const registry2 = deps.registry ?? TaskRegistry.load(join8(cfg.stateDir, "tasks.json"));
   registry2.markRunningInterrupted();
   checkInterruptedWorktrees(registry2);
   registry2.prune();

@@ -1,7 +1,7 @@
 // Backend on opencode v2 (2.4.4) over its HTTP API, plain fetch. Routes, fields and events are the
 // ones recorded in docs/research/2026-12-03-opencode-spikes.md (maintenance branch).
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
@@ -9,6 +9,7 @@ import { join } from "node:path";
 import type { ChildProcess } from "node:child_process";
 import type { Config } from "./config.ts";
 import { opencodeEnv } from "./env.ts";
+import { configFilePath } from "./configreport.ts";
 import type { Backend, BackendEvent, Connection, ConfigFacts, IntegrationInfo, ModelInfo, PermissionRule, ProviderInfo } from "./backend.ts";
 import { exited, findExecutable, hasExited, killGroup, killGroupNow, spawnGroup } from "./process.ts";
 import type { SpawnFn } from "./process.ts";
@@ -117,13 +118,16 @@ export function mergeConfigContent(existing: string | undefined, agents: Record<
   return JSON.stringify({ ...base, ...settings, agents: { ...theirs, ...agents } });
 }
 
-/** The folders the private server keeps its data in (its own credential store among them), under `<stateDir>/opencode`. */
-export function privateServerDirs(root: string): { XDG_DATA_HOME: string; XDG_STATE_HOME: string; XDG_CACHE_HOME: string } {
-  return { XDG_DATA_HOME: join(root, "data"), XDG_STATE_HOME: join(root, "state"), XDG_CACHE_HOME: join(root, "cache") };
+/**
+ * Environment that places the private server: its XDG folders (its own credential store among them) and
+ * OPENCODE_CONFIG, subharness's own opencode.json(c), which opencode lays over the user's global config
+ * (OPENCODE_CONFIG_DIR would replace it instead; checked with 2.4.5).
+ */
+export function privateServerEnv(cfg: Config): Record<string, string> {
+  return { ...cfg.dirs.server, OPENCODE_CONFIG: configFilePath(cfg.dirs.config, existsSync).path };
 }
 
 export class OpencodeBackend implements Backend {
-  readonly serverStateDir?: string;
   /** Locations whose provider lists have settled (see configFacts); `settleMs` is the gap between reads. */
   private settled = new Set<string>();
   settleMs = 500;
@@ -144,7 +148,6 @@ export class OpencodeBackend implements Backend {
     this.extraAgents = extraAgents;
     this.spawnImpl = spawnImpl;
     // Stable across restarts, so a new server sees earlier sessions (resume); two servers may share it.
-    if (cfg.server.kind === "private") this.serverStateDir = join(cfg.stateDir, "opencode");
   }
 
   get baseUrl(): string | undefined { return this.url; }
@@ -222,9 +225,8 @@ export class OpencodeBackend implements Backend {
     const bin = this.cfg.opencodeBin;
     const hint = `set SUBHARNESS_OPENCODE_BIN to the path of the opencode binary (now "${bin}")`;
     if (!this.spawnImpl && !findExecutable(bin)) throw new BackendUnavailable(`opencode was not found: ${hint}`);
-    const root = this.serverStateDir!;
-    const dirs = privateServerDirs(root);
-    for (const d of Object.values(dirs)) await mkdir(d, { recursive: true });
+    const root = this.cfg.dirs.state;
+    for (const d of [...Object.values(this.cfg.dirs.server), this.cfg.dirs.config]) await mkdir(d, { recursive: true });
     const password = randomBytes(24).toString("hex");
     const port = await freePort();
     // OPENCODE_DISABLE_PROJECT_CONFIG: opencode would otherwise load a worktree's `.opencode/` plugins and
@@ -233,7 +235,7 @@ export class OpencodeBackend implements Backend {
     // opencode reads OPENCODE_CONFIG_PROJECT_DISABLE first, so a user's value of it must not override ours.
     // Only an allowlist of our own environment is passed (env.ts): opencode hands it to the shell tool.
     const env: NodeJS.ProcessEnv = {
-      ...opencodeEnv(process.env, this.cfg), ...dirs, OPENCODE_PASSWORD: password, OPENCODE_DISABLE_PROJECT_CONFIG: "1", OPENCODE_CONFIG_PROJECT_DISABLE: "1",
+      ...opencodeEnv(process.env, this.cfg), ...privateServerEnv(this.cfg), OPENCODE_PASSWORD: password, OPENCODE_DISABLE_PROJECT_CONFIG: "1", OPENCODE_CONFIG_PROJECT_DISABLE: "1",
     };
     const content = mergeConfigContent(process.env.OPENCODE_CONFIG_CONTENT, this.extraAgents, PRIVATE_SETTINGS);
     if (content !== undefined) env.OPENCODE_CONFIG_CONTENT = content;

@@ -70,6 +70,8 @@ export interface ReportInput {
   layers: string[];
   /** The private server's data and state folders (private mode only). */
   privateDirs?: { data: string; state: string };
+  /** Notes about an old state folder still holding keys or tasks. */
+  legacy?: string[];
   /** Names of variables set here but not passed to opencode, that some provider expects. */
   filtered: string[];
   /** Why opencode's own view is missing (backend unreachable), if it is. */
@@ -108,6 +110,7 @@ export function formatReport(i: ReportInput): string {
   else out.push(`- global config folder: unknown${i.mode === "private" ? "" : " (that server's paths are not known from here)"}`);
   out.push(...i.layers.map((l) => `- ${l}`));
   if (i.privateDirs) out.push(`- private server data: ${i.privateDirs.data} (keys saved with the auth command live here); state: ${i.privateDirs.state}`);
+  if (i.legacy?.length) out.push("", "Left in the old folder", ...i.legacy.map((l) => `- ${l}`));
 
   if (i.filtered.length) {
     out.push("", "Environment");
