@@ -3,6 +3,9 @@ import { join, win32 } from "node:path";
 
 export type ServerMode = { kind: "private" } | { kind: "shared" } | { kind: "url"; url: string };
 
+export type ShellMode = "none" | "sandbox" | "allowlist" | "unsandboxed";
+export const SHELL_MODES: readonly ShellMode[] = ["none", "sandbox", "allowlist", "unsandboxed"];
+
 export interface Config {
   server: ServerMode;
   opencodeBin: string;
@@ -19,6 +22,12 @@ export interface Config {
   lowPriority: boolean;
   /** Give editing agents (run with isolation) a shell. Off: opencode can't keep shell commands in the worktree. */
   editorShell: boolean;
+  /** Shell modes an agent may ask for (SUBHARNESS_SHELL_MODES). */
+  shellModes: ShellMode[];
+  /** Command patterns the `allowlist` mode adds (SUBHARNESS_SHELL_ALLOW). */
+  shellAllow: string[];
+  /** SUBHARNESS_EDITOR_SHELL is set (the older setting, to be reported as legacy). */
+  legacyEditorShell: boolean;
   maxOutputChars: number;
   /** Limit for each request to opencode's HTTP API (not the event stream), in ms. */
   httpTimeoutMs: number;
@@ -115,6 +124,18 @@ function passEnv(env: Env): string[] {
   return list;
 }
 
+function shellModes(env: Env): ShellMode[] {
+  const v = str(env, "SUBHARNESS_SHELL_MODES");
+  if (v === undefined) return ["none", "sandbox", "allowlist"];
+  const list = v.split(",").map((s) => s.trim()).filter(Boolean);
+  for (const m of list) {
+    if (!(SHELL_MODES as readonly string[]).includes(m)) {
+      throw new Error(`SUBHARNESS_SHELL_MODES must list modes from ${SHELL_MODES.join(", ")}, got "${m}"`);
+    }
+  }
+  return list as ShellMode[];
+}
+
 export function loadConfig(
   env: Env,
   platform: NodeJS.Platform = process.platform,
@@ -136,6 +157,9 @@ export function loadConfig(
     maxTasks: int(env, "SUBHARNESS_MAX_TASKS", 4),
     lowPriority: bool(env, "SUBHARNESS_LOW_PRIORITY", true),
     editorShell: bool(env, "SUBHARNESS_EDITOR_SHELL", false),
+    shellModes: shellModes(env),
+    shellAllow: (str(env, "SUBHARNESS_SHELL_ALLOW") ?? "").split(",").map((s) => s.trim()).filter(Boolean),
+    legacyEditorShell: str(env, "SUBHARNESS_EDITOR_SHELL") !== undefined,
     maxOutputChars: int(env, "SUBHARNESS_MAX_OUTPUT", 40000),
     httpTimeoutMs: positive(env, "SUBHARNESS_HTTP_TIMEOUT_MS", 60_000),
     allowBroadDir: bool(env, "SUBHARNESS_ALLOW_BROAD_DIR", false),

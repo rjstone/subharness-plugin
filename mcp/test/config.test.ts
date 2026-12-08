@@ -113,3 +113,26 @@ test("legacyDir: from SUBHARNESS_LEGACY_DIR unless unexpanded", () => {
   assert.equal(loadConfig({ SUBHARNESS_LEGACY_DIR: "/p" }, "linux", "/h").legacyDir, "/p");
   assert.equal(loadConfig({ SUBHARNESS_LEGACY_DIR: "${CLAUDE_PLUGIN_DATA}" }, "linux", "/h").legacyDir, undefined);
 });
+
+test("shell modes default", () => {
+  assert.deepEqual(loadConfig({}).shellModes, ["none", "sandbox", "allowlist"]);
+  assert.deepEqual(loadConfig({}).shellAllow, []);
+});
+
+test("shell modes parse", () => {
+  assert.deepEqual(loadConfig({ SUBHARNESS_SHELL_MODES: "none, unsandboxed" }).shellModes, ["none", "unsandboxed"]);
+});
+
+test("unknown shell mode throws", () => {
+  assert.throws(() => loadConfig({ SUBHARNESS_SHELL_MODES: "none,bogus" }), (e: Error) =>
+    e.message.includes("SUBHARNESS_SHELL_MODES") && e.message.includes("bogus"));
+});
+
+test("shell allow splits and trims", () => {
+  assert.deepEqual(loadConfig({ SUBHARNESS_SHELL_ALLOW: "npm test, git commit *" }).shellAllow, ["npm test", "git commit *"]);
+});
+
+test("legacy editor shell flagged", () => {
+  assert.equal(loadConfig({}).legacyEditorShell, false);
+  assert.equal(loadConfig({ SUBHARNESS_EDITOR_SHELL: "false" }).legacyEditorShell, true);
+});

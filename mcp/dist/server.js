@@ -36824,6 +36824,7 @@ import { spawn as spawn2 } from "node:child_process";
 // src/config.ts
 import { homedir } from "node:os";
 import { join, win32 } from "node:path";
+var SHELL_MODES = ["none", "sandbox", "allowlist", "unsandboxed"];
 function str(env, name) {
   const v = env[name];
   return v === void 0 || v.trim() === "" ? void 0 : v.trim();
@@ -36883,6 +36884,17 @@ function passEnv(env) {
   }
   return list;
 }
+function shellModes(env) {
+  const v = str(env, "SUBHARNESS_SHELL_MODES");
+  if (v === void 0) return ["none", "sandbox", "allowlist"];
+  const list = v.split(",").map((s) => s.trim()).filter(Boolean);
+  for (const m of list) {
+    if (!SHELL_MODES.includes(m)) {
+      throw new Error(`SUBHARNESS_SHELL_MODES must list modes from ${SHELL_MODES.join(", ")}, got "${m}"`);
+    }
+  }
+  return list;
+}
 function loadConfig(env, platform = process.platform, home = homedir()) {
   const dirs = subharnessDirs(env, platform, home);
   return {
@@ -36900,6 +36912,9 @@ function loadConfig(env, platform = process.platform, home = homedir()) {
     maxTasks: int2(env, "SUBHARNESS_MAX_TASKS", 4),
     lowPriority: bool(env, "SUBHARNESS_LOW_PRIORITY", true),
     editorShell: bool(env, "SUBHARNESS_EDITOR_SHELL", false),
+    shellModes: shellModes(env),
+    shellAllow: (str(env, "SUBHARNESS_SHELL_ALLOW") ?? "").split(",").map((s) => s.trim()).filter(Boolean),
+    legacyEditorShell: str(env, "SUBHARNESS_EDITOR_SHELL") !== void 0,
     maxOutputChars: int2(env, "SUBHARNESS_MAX_OUTPUT", 4e4),
     httpTimeoutMs: positive(env, "SUBHARNESS_HTTP_TIMEOUT_MS", 6e4),
     allowBroadDir: bool(env, "SUBHARNESS_ALLOW_BROAD_DIR", false),
@@ -38689,6 +38704,8 @@ var KNOWN_SETTINGS = /* @__PURE__ */ new Set([
   "SUBHARNESS_READ_MODEL",
   "SUBHARNESS_READ_STEPS",
   "SUBHARNESS_SERVER",
+  "SUBHARNESS_SHELL_ALLOW",
+  "SUBHARNESS_SHELL_MODES",
   "SUBHARNESS_STALL_STEPS",
   "SUBHARNESS_STATE_DIR",
   "SUBHARNESS_TIMEOUT"
