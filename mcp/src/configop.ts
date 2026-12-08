@@ -14,7 +14,7 @@ import type { ProviderRow } from "./configreport.ts";
 import { filteredKeyNames, opencodeEnv } from "./env.ts";
 import { privateServerEnv } from "./opencode.ts";
 import { findExecutable } from "./process.ts";
-import { hostSandboxStatus } from "./sandbox.ts";
+import { applyPluginState, hostSandboxStatus } from "./sandbox.ts";
 
 /** The settings subharness reads (config.ts, client.ts); any other SUBHARNESS_* variable is listed by name only. */
 const KNOWN_SETTINGS = new Set([
@@ -111,10 +111,14 @@ export async function configReport(deps: ToolDeps, a: ConfigArgs): Promise<strin
     }
   }
 
+  // The host probe says the sandbox can work; opencode's plugin list says whether the plugin that applies it loaded.
+  let sandbox = (deps.sandboxStatus ?? (() => hostSandboxStatus(cfg.server.kind)))();
+  if (priv && facts) sandbox = applyPluginState(sandbox, await backend.sandboxPlugin?.(process.cwd()).catch(() => undefined));
+
   return formatReport({
     shell: {
       modes: cfg.shellModes, allow: cfg.shellAllow, platform: process.platform, legacyEditorShell: cfg.legacyEditorShell,
-      sandbox: (deps.sandboxStatus ?? (() => hostSandboxStatus(cfg.server.kind)))(),
+      sandbox,
     },
     settings,
     binary: cfg.opencodeBin,

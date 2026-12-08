@@ -126,6 +126,9 @@ function shellModes(env: Env): ShellMode[] {
   const v = str(env, "SUBHARNESS_SHELL_MODES");
   if (v === undefined) return ["none", "sandbox", "allowlist"];
   const list = v.split(",").map((s) => s.trim()).filter(Boolean);
+  if (!list.length) {
+    throw new Error(`SUBHARNESS_SHELL_MODES lists no mode ("${v}"): list at least one of ${SHELL_MODES.join(", ")}, or unset it for the default`);
+  }
   for (const m of list) {
     if (!(SHELL_MODES as readonly string[]).includes(m)) {
       throw new Error(`SUBHARNESS_SHELL_MODES must list modes from ${SHELL_MODES.join(", ")}, got "${m}"`);

@@ -163,6 +163,8 @@ test("live: the private server's shell is sandboxed: an editor in a worktree com
     // the editor's permissions allow this shell command; only the sandbox stops the write (proves it ran)
     await run(`go\nCALL shell ${JSON.stringify({ command: `touch ${join(wt.commonDir, "hooks", "sbx-probe")}` })}\nTEXT tried`);
     assert.equal(existsSync(join(wt.commonDir, "hooks", "sbx-probe")), false, "the shell wrote into .git/hooks: no sandbox");
+    // opencode's plugin list shows the sandbox plugin active once a shell call has used it
+    assert.deepEqual(await b.sandboxPlugin(wt.path), { state: "loaded" });
   } finally {
     await b.stop();
     if (old === undefined) delete process.env.OPENCODE_CONFIG_CONTENT; else process.env.OPENCODE_CONFIG_CONTENT = old;

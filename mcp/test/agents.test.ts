@@ -301,8 +301,10 @@ test("editor: paths outside its directory, execute and the web are denied, in bo
   }
 });
 
-test("editor prompt: isolated worktree, only the brief, never pushes, stays in its directory", () => {
-  assert.match(editor.system, /isolated worktree/i);
+test("editor prompt: names both working directories (it runs with worktree true or false), only the brief, never pushes, stays in its directory", () => {
+  assert.doesNotMatch(editor.system, /isolated worktree/i, "it also runs in cwd, so it must not claim a worktree");
+  assert.match(editor.system, /separate git worktree/i);
+  assert.match(editor.system, /project directory itself/i);
   assert.match(editor.system, /only what the brief asks/i);
   assert.match(editor.system, /never push/i);
   assert.match(editor.system, /outside (your|its) working directory/i);

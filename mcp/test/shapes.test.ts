@@ -93,7 +93,9 @@ test("mapAgentType maps reader-like names, the editor and passes unknown names t
   for (const n of [undefined, "explore", "subagent_explore", "research", "codebase_investigator", "generalist", "general-purpose", "subagent_general", "subharness-reader"]) {
     assert.deepEqual(mapAgentType(n, false), { subagent_type: "subharness-reader" }, String(n));
     assert.deepEqual(mapAgentType(n, true), { subagent_type: "subharness-editor", worktree: true }, String(n));
-    assert.deepEqual(mapAgentType(n, false, true), { subagent_type: "subharness-editor", worktree: true }, String(n));
+    if (n === undefined) assert.deepEqual(mapAgentType(n, false, true), { subagent_type: "subharness-editor", worktree: true });
+    else assert.throws(() => mapAgentType(n, false, true), /worktree: true is not valid for the read-only agent type.*subharness-editor/, String(n));
+    assert.deepEqual(mapAgentType(n, true, true), { subagent_type: "subharness-editor", worktree: true }, `${n} isolation worktree still lifts`);
     assert.deepEqual(mapAgentType(n, false, false), { subagent_type: "subharness-reader" }, `${n} bare worktree false stays a reader`);
   }
   assert.deepEqual(mapAgentType("subharness-editor", false), { subagent_type: "subharness-editor", worktree: true });
@@ -1427,4 +1429,53 @@ test("resume refuses new worktree or shell", async () => {
     }
     assert.equal(t.backend.prompts.length, n);
   } finally { await t.close(); }
+});
+
+test("worktree true on a reader-type name is refused end to end, naming the editor type", async () => {
+  const t = await codexSession({}, undefined, true);
+  try {
+    const r = await t.call("spawn_agent", { message: "look", agent_type: "explore", worktree: true });
+    assert.equal(r.isError, true);
+    assert.match(r.text, /subharness-editor/);
+    assert.equal(t.backend.sessions.length, 0, "nothing was started");
+    const ok = await t.call("spawn_agent", { message: "edit", agent_type: "explore", isolation: "worktree" });
+    assert.equal(ok.isError, false, ok.text);
+    assert.equal(storedOf(t)[0].agent, "subharness-editor");
+  } finally { await t.close(); }
+});
+
+test("never widen: on a typeless shape (grok, cline) fields that ask for no isolation never produce an editor; only generic edits in cwd", async () => {
+  const cases: [ShapeId, string, Record<string, unknown>][] = [
+    ["grok", "spawn_subagent", { prompt: "p", description: "d" }],
+    ["grok", "spawn_subagent", { prompt: "p", description: "d", isolation: "none", worktree: false }],
+    ["grok", "spawn_subagent", { prompt: "p", description: "d", isolation: null, worktree: null, shell: "none" }],
+    ["cline", "spawn_agent", { systemPrompt: "s", task: "t" }],
+    ["cline", "spawn_agent", { systemPrompt: "s", task: "t", worktree: false }],
+    ["cline", "spawn_agent", { systemPrompt: "s", task: "t", worktree: false, shell: "none" }],
+  ];
+  for (const [shape, tool, args] of cases) {
+    const t = await codexSession({}, undefined, true, shape);
+    try {
+      const r = await t.call(tool, { ...args, ...(shape === "grok" ? { background: false } : {}) });
+      assert.equal(r.isError, false, `${shape} ${JSON.stringify(args)}: ${r.text}`);
+      assert.equal(storedOf(t).length, 1);
+      assert.equal(storedOf(t)[0].agent, "subharness-reader", `${shape} ${JSON.stringify(args)}`);
+    } finally { await t.close(); }
+  }
+  // isolation worktree together with worktree false is refused, not resolved either way
+  for (const [shape, tool, base] of [["grok", "spawn_subagent", { prompt: "p", description: "d" }], ["cline", "spawn_agent", { systemPrompt: "s", task: "t" }]] as const) {
+    const t = await codexSession({}, undefined, true, shape);
+    try {
+      const r = await t.call(tool, { ...base, isolation: "worktree", worktree: false });
+      assert.equal(r.isError, true, r.text);
+      assert.equal(t.backend.sessions.length, 0);
+    } finally { await t.close(); }
+  }
+  // the editor in cwd comes only from the generic shape, with an explicit role and worktree false
+  const g = await codexSession({}, undefined, true, "generic");
+  try {
+    const r = await g.call("agent", { prompt: "edit", description: "edit", role: "editor", worktree: false });
+    assert.equal(r.isError, false, r.text);
+    assert.equal(storedOf(g)[0].agent, "subharness-editor");
+  } finally { await g.close(); }
 });

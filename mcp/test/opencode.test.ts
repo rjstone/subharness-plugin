@@ -399,7 +399,9 @@ test("private config lists plugin: opencode-sandbox is added once and a user's o
 
 test("private env sets sandbox path: OPENCODE_SANDBOX_CONFIG_PATH is this process's file; OPENCODE_SANDBOX_CONFIG never passes; stop() deletes the file", async () => {
   const bin = fakeBin();
-  const planted: Record<string, string> = { OPENCODE_SANDBOX_CONFIG: '{"mode":"off"}', OPENCODE_SANDBOX_CONFIG_PATH: "/elsewhere", OPENCODE_DISABLE_SANDBOX: "1", OPENCODE_SANDBOX_FOO: "x" };
+  const planted: Record<string, string> = { OPENCODE_SANDBOX_CONFIG: '{"mode":"off"}', OPENCODE_SANDBOX_CONFIG_PATH: "/elsewhere", OPENCODE_DISABLE_SANDBOX: "1", OPENCODE_SANDBOX_FOO: "x",
+    // lowercase and mixed case spellings (case-insensitive environments such as Windows read them the same)
+    opencode_disable_sandbox: "1", Opencode_Sandbox_Config: '{"mode":"off"}', opencode_sandbox_config_path: "/elsewhere" };
   const saved = Object.fromEntries(Object.keys(planted).map((k) => [k, process.env[k]]));
   Object.assign(process.env, planted);
   let env: NodeJS.ProcessEnv | undefined;
@@ -413,7 +415,10 @@ test("private env sets sandbox path: OPENCODE_SANDBOX_CONFIG_PATH is this proces
   try {
     await b.start();
     assert.equal(env?.OPENCODE_SANDBOX_CONFIG_PATH, sandboxFilePath(cfg));
-    for (const k of ["OPENCODE_SANDBOX_CONFIG", "OPENCODE_DISABLE_SANDBOX", "OPENCODE_SANDBOX_FOO"]) assert.equal(env?.[k], undefined, k);
+    for (const k of ["OPENCODE_SANDBOX_CONFIG", "OPENCODE_DISABLE_SANDBOX", "OPENCODE_SANDBOX_FOO", "opencode_disable_sandbox", "Opencode_Sandbox_Config", "opencode_sandbox_config_path"]) {
+      assert.equal(env?.[k], undefined, k);
+    }
+    assert.deepEqual(Object.keys(env ?? {}).filter((k) => /^opencode_(disable_sandbox|sandbox)/i.test(k)), ["OPENCODE_SANDBOX_CONFIG_PATH"]);
     assert.equal(JSON.parse(readFileSync(sandboxFilePath(cfg), "utf8")).mode, "permissive"); // valid from the start
     assert.equal(existsSync(stale), false);
     assert.ok(b.sandbox);

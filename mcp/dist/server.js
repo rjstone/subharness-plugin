@@ -36791,7 +36791,8 @@ var READER_SYSTEM = [
   "file paths and line numbers."
 ].join("\n");
 var EDITOR_SYSTEM = [
-  "You are an editing subagent. You work in an isolated worktree that is your working directory.",
+  "You are an editing subagent. Your working directory is either a separate git worktree on its own branch (the usual case)",
+  "or, when the caller asked for it, the project directory itself; either way, work only inside it.",
   "Change only what the brief asks: no unrelated refactors, renames or formatting changes.",
   "If you have a shell, you may commit your work with `git add` and `git commit`; if the brief says not to commit, don't.",
   "Never push, rebase, reset, create or change branches.",
@@ -36819,7 +36820,7 @@ function pluginAgents() {
       ]
     },
     "subharness-editor": {
-      description: "Editing subagent: changes files in an isolated worktree",
+      description: "Editing subagent: changes files in a git worktree or in the project directory",
       mode: "subagent",
       system: EDITOR_SYSTEM,
       permissions: editorRules({ shell: "none", allow: [] })
@@ -36897,6 +36898,9 @@ function shellModes(env) {
   const v = str(env, "SUBHARNESS_SHELL_MODES");
   if (v === void 0) return ["none", "sandbox", "allowlist"];
   const list = v.split(",").map((s) => s.trim()).filter(Boolean);
+  if (!list.length) {
+    throw new Error(`SUBHARNESS_SHELL_MODES lists no mode ("${v}"): list at least one of ${SHELL_MODES.join(", ")}, or unset it for the default`);
+  }
   for (const m of list) {
     if (!SHELL_MODES.includes(m)) {
       throw new Error(`SUBHARNESS_SHELL_MODES must list modes from ${SHELL_MODES.join(", ")}, got "${m}"`);
@@ -37645,6 +37649,45 @@ function hostSandboxStatus(serverKind) {
   }
   return s;
 }
+var SANDBOX_PLUGIN = "opencode-sandbox";
+function pluginLoadState(entries, installed) {
+  const mine = entries.filter((e) => {
+    if (!isObj(e)) return false;
+    const src = isObj(e.source) ? e.source : {};
+    return e.id === SANDBOX_PLUGIN || src.target === SANDBOX_PLUGIN;
+  });
+  const status = (e) => isObj(e.state) ? e.state : {};
+  if (mine.some((e) => status(e).status === "active")) return { state: "loaded" };
+  const failed2 = mine.find((e) => status(e).status === "failed");
+  const note = installed ? "" : `; the package is not installed (is npm reachable?)`;
+  if (failed2) {
+    const err = typeof status(failed2).error === "string" ? String(status(failed2).error) : "load error";
+    return { state: "failed", why: `opencode could not load the ${SANDBOX_PLUGIN} plugin (${err})${note}` };
+  }
+  if (!installed) return { state: "failed", why: `the ${SANDBOX_PLUGIN} plugin is not installed (is npm reachable?)` };
+  return { state: "pending" };
+}
+function applyPluginState(host, plugin) {
+  if (host.state === "active" && plugin?.state === "failed") return { state: "not-loaded", why: plugin.why, unconfined: true };
+  return host;
+}
+function sandboxPluginInstalled(cacheHome) {
+  const dir = join3(cacheHome, "opencode", "npm", `${SANDBOX_PLUGIN}@latest`);
+  let subs;
+  try {
+    subs = readdirSync(dir);
+  } catch {
+    return false;
+  }
+  return subs.some((s) => {
+    try {
+      accessSync2(join3(dir, s, "node_modules", SANDBOX_PLUGIN, "package.json"), constants2.R_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
 
 // src/configreport.ts
 import { join as join4 } from "node:path";
@@ -37694,8 +37737,10 @@ function shellLines(sh) {
   out.push(`- allow list (SUBHARNESS_SHELL_ALLOW): ${sh.allow.length ? sh.allow.join(", ") : "empty"}`);
   const st = sh.sandbox;
   if (st.state === "active") out.push("- sandbox: active");
-  else if (st.state === "not-loaded") out.push(`- sandbox: not loaded: ${st.why}`);
-  else {
+  else if (st.state === "not-loaded") {
+    out.push(`- sandbox: not loaded: ${st.why}`);
+    if (st.unconfined) out.push("- the shell runs without OS sandboxing until the plugin loads; check that npm is reachable from this machine and restart the MCP server. The subharness-setup skill walks through it.");
+  } else {
     out.push(`- sandbox: unavailable: ${st.why}`);
     out.push(`- the shell runs without OS sandboxing in permissive mode until this is fixed: ${sandboxFix(sh.platform)}. The subharness-setup skill walks through it.`);
   }
@@ -38235,6 +38280,17 @@ var OpencodeBackend = class {
    * provider and integration responses are read: `/api/provider` entries carry `settings`, which can hold a real
    * `apiKey` (only whether one is set is kept), and `/api/credential` is never requested.
    */
+  /** Whether the sandbox plugin loaded for `cwd`; a server that can't answer leaves it pending (nothing known to be wrong). */
+  async sandboxPlugin(cwd) {
+    await this.ensureLocation(cwd);
+    let entries = [];
+    try {
+      entries = (await this.api("GET", `/api/plugin?${this.loc(cwd)}`)).data ?? [];
+    } catch (e) {
+      if (e instanceof BackendUnavailable) throw e;
+    }
+    return pluginLoadState(entries, sandboxPluginInstalled(this.cfg.dirs.server.XDG_CACHE_HOME));
+  }
   async configFacts(cwd = process.cwd()) {
     await this.ensureLocation(cwd);
     const read = async () => {
@@ -38982,13 +39038,15 @@ async function configReport(deps, a) {
       catalogue = { heading: `All ${facts.integrations.length} known providers`, lines: catalogueLines(facts.integrations, [], Infinity) };
     }
   }
+  let sandbox = (deps.sandboxStatus ?? (() => hostSandboxStatus(cfg.server.kind)))();
+  if (priv && facts) sandbox = applyPluginState(sandbox, await backend.sandboxPlugin?.(process.cwd()).catch(() => void 0));
   return formatReport({
     shell: {
       modes: cfg.shellModes,
       allow: cfg.shellAllow,
       platform: process.platform,
       legacyEditorShell: cfg.legacyEditorShell,
-      sandbox: (deps.sandboxStatus ?? (() => hostSandboxStatus(cfg.server.kind)))()
+      sandbox
     },
     settings,
     binary: cfg.opencodeBin,
@@ -39383,10 +39441,13 @@ ${statusLine(rec)}`, [rec], true));
       );
     }
   };
-  const sandboxLine = (mode) => {
+  const sandboxLine = async (mode, dir) => {
     if (cfg.server.kind !== "private" || mode !== "sandbox" && mode !== "allowlist") return void 0;
-    const st = (deps.sandboxStatus ?? (() => hostSandboxStatus(cfg.server.kind)))();
-    return st.state === "unavailable" ? `Warning: the shell runs without OS sandboxing: ${st.why} (the sandbox is in permissive mode).` : void 0;
+    const host = (deps.sandboxStatus ?? (() => hostSandboxStatus(cfg.server.kind)))();
+    if (host.state === "unavailable") return `Warning: the shell runs without OS sandboxing: ${host.why} (the sandbox is in permissive mode).`;
+    const plugin = await backend.sandboxPlugin?.(dir).catch(() => void 0);
+    const st = applyPluginState(host, plugin);
+    return st.state === "not-loaded" && st.unconfined ? `Warning: the shell runs without OS sandboxing: ${st.why}.` : void 0;
   };
   return {
     async agent(args, extra) {
@@ -39496,7 +39557,7 @@ ${statusLine(rec)}`, [rec], true));
       if (worktree) rec.worktree = worktree;
       if (shell) rec.shell = shell.mode;
       if (args.max_turns !== void 0) rec.maxTurns = args.max_turns;
-      const notes = [mode === "read" ? await symlinkWarning(dir) : void 0, shell?.note, shell ? sandboxLine(shell.mode) : void 0];
+      const notes = [mode === "read" ? await symlinkWarning(dir) : void 0, shell?.note, shell ? await sandboxLine(shell.mode, sessionCwd) : void 0];
       const warning = notes.filter(Boolean).join("\n") || void 0;
       const promise2 = startRun(rec, args.prompt);
       return foreground(rec, promise2, args.run_in_background, extra, warning);
@@ -39532,7 +39593,7 @@ ${statusLine(rec)}`, [rec], true));
           rec.shell = shell.mode;
         }
         delete rec.result;
-        warning = shell ? sandboxLine(shell.mode) : await symlinkWarning(rec.cwd);
+        warning = shell ? await sandboxLine(shell.mode, rec.cwd) : await symlinkWarning(rec.cwd);
         promise2 = startRun(rec, args.message);
       } finally {
         reserved.delete(id);
@@ -39695,6 +39756,9 @@ var READER_TYPES = /* @__PURE__ */ new Set([
 function mapAgentType(name, editing, worktree) {
   if (editing && worktree === false) throw new ToolError('isolation: "worktree" and worktree: false disagree; set one');
   const wt = editing || worktree === true ? true : worktree;
+  if (name !== void 0 && READER_TYPES.has(name) && !editing && worktree === true) {
+    throw new ToolError(`worktree: true is not valid for the read-only agent type "${name}": ask for the editor with the agent type ${EDITOR} (or the harness's own isolation: "worktree"), or leave worktree out to stay read-only`);
+  }
   if (name === EDITOR) return { subagent_type: EDITOR, worktree: wt ?? true };
   if (name === void 0 || READER_TYPES.has(name)) return wt === true ? { subagent_type: EDITOR, worktree: true } : { subagent_type: READER };
   return { subagent_type: name };
@@ -40370,7 +40434,7 @@ function register10(server2, ops, cfg) {
       return started4(await ops.sendMessage({ task_id: a.resume_from, message: a.prompt, run_in_background: background }, extra), background, true);
     }
     return started4(await ops.agent({
-      ...mapAgentType(void 0, worktree),
+      ...mapAgentType(void 0, a.isolation === "worktree", a.worktree ?? void 0),
       shell: a.shell ?? void 0,
       prompt: a.prompt,
       description: a.description,

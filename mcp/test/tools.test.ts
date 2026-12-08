@@ -1137,6 +1137,37 @@ test("default shell on the private server is sandbox", async () => {
   }
 });
 
+test("sandbox plugin that failed to load: the agent result carries the unconfined warning", async () => {
+  for (const shell of ["sandbox", "allowlist"] as const) {
+    const t = await setup({ SUBHARNESS_SHELL_MODES: "none,sandbox,allowlist", SUBHARNESS_SHELL_ALLOW: "git *" });
+    try {
+      t.backend.pluginLoad = { state: "failed", why: "opencode could not load the opencode-sandbox plugin (Plugin failed to load)" };
+      const r = await t.call("agent", { ...EDIT, worktree: false, shell, cwd: t.project });
+      assert.equal(r.isError, false, r.text);
+      assert.match(r.text, /Warning: the shell runs without OS sandboxing: opencode could not load the opencode-sandbox plugin/);
+      assert.equal(r.text.split("\n").filter((l) => /without OS sandboxing/.test(l)).length, 1);
+    } finally {
+      await t.close();
+    }
+  }
+});
+
+test("sandbox plugin pending or loaded: no warning; shell none: no check", async () => {
+  const t = await setup();
+  try {
+    for (const p of [{ state: "pending" }, { state: "loaded" }] as const) {
+      t.backend.pluginLoad = p;
+      const r = await t.call("agent", { ...EDIT, worktree: false, cwd: t.project });
+      assert.doesNotMatch(r.text, /without OS sandboxing/);
+    }
+    t.backend.pluginLoad = { state: "failed", why: "x" };
+    const none = await t.call("agent", { ...EDIT, worktree: false, shell: "none", cwd: t.project });
+    assert.doesNotMatch(none.text, /without OS sandboxing/);
+  } finally {
+    await t.close();
+  }
+});
+
 test("default shell on a shared server is none, with a note saying why", async () => {
   const t = await setup({ SUBHARNESS_SERVER: "shared" });
   try {

@@ -155,3 +155,53 @@ test("bad user filesystem throws; allowWrite deduped", () => {
   assert.throws(() => buildSandboxConfig({ filesystem: { allowWrite: "x" } }, []), /allowWrite/);
   assert.deepEqual((buildSandboxConfig({ filesystem: { allowWrite: ["/a", "."] } }, ["/a", "/b"]) as any).filesystem.allowWrite, [".", "/a", "/b"]);
 });
+
+// --- the plugin load check: does the opencode-sandbox plugin actually wrap the shell? ---
+import { applyPluginState, pluginLoadState, sandboxPluginInstalled } from "../src/sandbox.ts";
+
+const act = { id: "opencode-sandbox", source: { type: "package", target: "opencode-sandbox", version: "0.7.1" }, state: { status: "active" } };
+const bad = { source: { type: "package", target: "opencode-sandbox" }, state: { status: "failed", error: "Plugin failed to load", ref: "err_1" } };
+const builtin = { id: "opencode.tool.shell", source: { type: "builtin" }, state: { status: "active" } };
+
+test("plugin state: an active entry is loaded", () => {
+  assert.deepEqual(pluginLoadState([builtin, act], true), { state: "loaded" });
+});
+test("plugin state: a failed entry is failed, with opencode's error and the install state", () => {
+  const s = pluginLoadState([builtin, bad], false);
+  assert.equal(s.state, "failed");
+  assert.match((s as any).why, /opencode-sandbox/);
+  assert.match((s as any).why, /Plugin failed to load/);
+  assert.match((s as any).why, /not installed/);
+  assert.doesNotMatch((pluginLoadState([bad], true) as any).why, /not installed/);
+});
+test("plugin state: no entry yet means pending when installed (it loads on first shell use), failed when not installed", () => {
+  assert.deepEqual(pluginLoadState([builtin], true), { state: "pending" });
+  assert.equal(pluginLoadState([], false).state, "failed");
+  assert.match((pluginLoadState([], false) as any).why, /not installed.*npm/);
+});
+test("plugin state: other plugins' failures are ignored; the sandbox's own failure wins over a stale active one only when no active entry exists", () => {
+  const other = { source: { type: "package", target: "some-other-plugin" }, state: { status: "failed" } };
+  assert.deepEqual(pluginLoadState([other], true), { state: "pending" });
+  assert.deepEqual(pluginLoadState([bad, act], true), { state: "loaded" });
+});
+test("applyPluginState turns an active host into not-loaded when the plugin failed; leaves other states alone", () => {
+  const f = { state: "failed" as const, why: "opencode could not load the opencode-sandbox plugin" };
+  const r = applyPluginState({ state: "active" }, f);
+  assert.equal(r.state, "not-loaded");
+  assert.equal((r as any).unconfined, true);
+  assert.match((r as any).why, /opencode-sandbox/);
+  assert.deepEqual(applyPluginState({ state: "active" }, { state: "pending" }), { state: "active" });
+  assert.deepEqual(applyPluginState({ state: "active" }, { state: "loaded" }), { state: "active" });
+  assert.deepEqual(applyPluginState({ state: "active" }, undefined), { state: "active" });
+  const un = { state: "unavailable" as const, why: "no bwrap" };
+  assert.deepEqual(applyPluginState(un, f), un);
+});
+test("sandboxPluginInstalled looks for the package inside the install cache", () => {
+  const cache = mkdtempSync(join(tmpdir(), "sbx-cache-"));
+  assert.equal(sandboxPluginInstalled(cache), false);
+  mkdirSync(join(cache, "opencode", "npm", "opencode-sandbox@latest"), { recursive: true });
+  assert.equal(sandboxPluginInstalled(cache), false, "an empty folder is what a failed install leaves");
+  mkdirSync(join(cache, "opencode", "npm", "opencode-sandbox@latest", "123", "node_modules", "opencode-sandbox"), { recursive: true });
+  writeFileSync(join(cache, "opencode", "npm", "opencode-sandbox@latest", "123", "node_modules", "opencode-sandbox", "package.json"), "{}");
+  assert.equal(sandboxPluginInstalled(cache), true);
+});

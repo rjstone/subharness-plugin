@@ -62,7 +62,7 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
       return started(await ops.sendMessage({ task_id: a.resume_from, message: a.prompt, run_in_background: background }, extra), background, true);
     }
     return started(await ops.agent({
-      ...mapAgentType(undefined, worktree), shell: a.shell ?? undefined,
+      ...mapAgentType(undefined, a.isolation === "worktree", a.worktree ?? undefined), shell: a.shell ?? undefined,
       prompt: a.prompt, description: a.description, model: a.model ?? undefined, run_in_background: background, cwd: a.cwd ?? undefined,
     }, extra), background);
   }));

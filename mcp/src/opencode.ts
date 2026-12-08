@@ -10,7 +10,8 @@ import type { ChildProcess } from "node:child_process";
 import type { Config } from "./config.ts";
 import { opencodeEnv } from "./env.ts";
 import { processAlive } from "./registry.ts";
-import { SandboxFile, sandboxFilePath, sweepSandboxFiles } from "./sandbox.ts";
+import { SandboxFile, pluginLoadState, sandboxFilePath, sandboxPluginInstalled, sweepSandboxFiles } from "./sandbox.ts";
+import type { PluginLoad } from "./sandbox.ts";
 import { configFilePath } from "./configreport.ts";
 import type { Backend, BackendEvent, Connection, ConfigFacts, IntegrationInfo, ModelInfo, PermissionRule, ProviderInfo } from "./backend.ts";
 import { exited, findExecutable, hasExited, killGroup, killGroupNow, spawnGroup } from "./process.ts";
@@ -529,6 +530,19 @@ export class OpencodeBackend implements Backend {
    * provider and integration responses are read: `/api/provider` entries carry `settings`, which can hold a real
    * `apiKey` (only whether one is set is kept), and `/api/credential` is never requested.
    */
+  /** Whether the sandbox plugin loaded for `cwd`; a server that can't answer leaves it pending (nothing known to be wrong). */
+  async sandboxPlugin(cwd: string): Promise<PluginLoad> {
+    await this.ensureLocation(cwd);
+    let entries: unknown[] = [];
+    try {
+      entries = (await this.api<{ data?: unknown[] }>("GET", `/api/plugin?${this.loc(cwd)}`)).data ?? [];
+    } catch (e) {
+      if (e instanceof BackendUnavailable) throw e;
+      // an opencode without this endpoint: fall back to the install cache alone
+    }
+    return pluginLoadState(entries, sandboxPluginInstalled(this.cfg.dirs.server.XDG_CACHE_HOME));
+  }
+
   async configFacts(cwd: string = process.cwd()): Promise<ConfigFacts> {
     await this.ensureLocation(cwd);
     const read = async () => {

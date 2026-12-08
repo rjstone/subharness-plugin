@@ -13,7 +13,7 @@ import type { Limiter } from "./limiter.ts";
 import { sessionRules } from "./agents.ts";
 import { configReport } from "./configop.ts";
 import { resolveModel } from "./models.ts";
-import { hostSandboxStatus, worktreeGitPaths } from "./sandbox.ts";
+import { applyPluginState, hostSandboxStatus, worktreeGitPaths } from "./sandbox.ts";
 import type { SandboxStatus } from "./sandbox.ts";
 import { BackendUnavailable } from "./opencode.ts";
 import { broadDirProblem, resolveProjectDir } from "./project.ts";
@@ -391,11 +391,17 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
     }
   };
 
-  /** One line when a sandboxed shell mode will run without the OS sandbox (permissive mode). */
-  const sandboxLine = (mode: ShellMode): string | undefined => {
+  /**
+   * One line when a sandboxed shell mode will run without the OS sandbox: the host can't sandbox, or opencode failed
+   * to install or load the sandbox plugin (checked for `dir`, which opencode has loaded by now).
+   */
+  const sandboxLine = async (mode: ShellMode, dir: string): Promise<string | undefined> => {
     if (cfg.server.kind !== "private" || (mode !== "sandbox" && mode !== "allowlist")) return undefined;
-    const st = (deps.sandboxStatus ?? (() => hostSandboxStatus(cfg.server.kind)))();
-    return st.state === "unavailable" ? `Warning: the shell runs without OS sandboxing: ${st.why} (the sandbox is in permissive mode).` : undefined;
+    const host = (deps.sandboxStatus ?? (() => hostSandboxStatus(cfg.server.kind)))();
+    if (host.state === "unavailable") return `Warning: the shell runs without OS sandboxing: ${host.why} (the sandbox is in permissive mode).`;
+    const plugin = await backend.sandboxPlugin?.(dir).catch(() => undefined);
+    const st = applyPluginState(host, plugin);
+    return st.state === "not-loaded" && st.unconfined ? `Warning: the shell runs without OS sandboxing: ${st.why}.` : undefined;
   };
 
   return {
@@ -496,7 +502,7 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
       if (worktree) rec.worktree = worktree;
       if (shell) rec.shell = shell.mode;
       if (args.max_turns !== undefined) rec.maxTurns = args.max_turns;
-      const notes = [mode === "read" ? await symlinkWarning(dir) : undefined, shell?.note, shell ? sandboxLine(shell.mode) : undefined];
+      const notes = [mode === "read" ? await symlinkWarning(dir) : undefined, shell?.note, shell ? await sandboxLine(shell.mode, sessionCwd) : undefined];
       const warning = notes.filter(Boolean).join("\n") || undefined;
       const promise = startRun(rec, args.prompt);
       return foreground(rec, promise, args.run_in_background, extra, warning);
@@ -537,7 +543,7 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
           rec.shell = shell.mode;
         }
         delete rec.result;
-        warning = (shell ? sandboxLine(shell.mode) : await symlinkWarning(rec.cwd));
+        warning = (shell ? await sandboxLine(shell.mode, rec.cwd) : await symlinkWarning(rec.cwd));
         promise = startRun(rec, args.message);
       } finally {
         reserved.delete(id);

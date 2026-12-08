@@ -120,6 +120,11 @@ test("shell modes parse", () => {
 });
 
 test("unknown shell mode throws", () => {
+  for (const v of [",", " , ,", ",,"]) {
+    assert.throws(() => loadConfig({ SUBHARNESS_SHELL_MODES: v }), (e: Error) => /SUBHARNESS_SHELL_MODES lists no mode/.test(e.message), `"${v}"`);
+  }
+  // a blank value is unset, like every other setting
+  assert.deepEqual(loadConfig({ SUBHARNESS_SHELL_MODES: "  " }).shellModes, ["none", "sandbox", "allowlist"]);
   assert.throws(() => loadConfig({ SUBHARNESS_SHELL_MODES: "none,bogus" }), (e: Error) =>
     e.message.includes("SUBHARNESS_SHELL_MODES") && e.message.includes("bogus"));
 });

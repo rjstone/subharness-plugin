@@ -120,6 +120,8 @@ shapes also take `worktree` and `shell` themselves. Rules:
 
 - `role: editor` without `worktree` is an error naming both values. `worktree` and `shell` are ignored
   for readers.
+- A reader-like type name with a bare `worktree: true` (`agent_type: "explore", worktree: true`) is an **error** telling you to
+  name `subharness-editor` or use the harness's own isolation field: a request is never silently widened.
 - A harness's "no isolation" (Grok's `isolation: "none"`, a bare `worktree: false` on a reader-like
   type name such as `explore`) stays a **reader**: it is never widened to an editor in the project
   directory.
@@ -195,9 +197,10 @@ shapes also take `worktree` and `shell` themselves. Rules:
 | `allowlist` | only commands matching `SUBHARNESS_SHELL_ALLOW`, still inside the sandbox | only those commands, on the server as you configured it |
 | `unsandboxed` | refused: the private server is always sandboxed | the shell is allowed, as the server is configured |
 
-- Default when `shell` is left out: `sandbox` on the private server, `none` on a shared or URL server (the
-  result then carries one line saying why).
-- `SUBHARNESS_SHELL_MODES` (comma list, default `none,sandbox,allowlist`) is the modes a call may ask for. It is
+- Default when `shell` is left out: `sandbox` on the private server (`none` if `sandbox` is not in
+  `SUBHARNESS_SHELL_MODES`), `none` on a shared or URL server (the result then carries one line saying why).
+- `SUBHARNESS_SHELL_MODES` (comma list, default `none,sandbox,allowlist`; a list with no mode in it, such as `,`, is an error
+  at start, and a blank value counts as unset) is the modes a call may ask for. It is
   yours, not the calling agent's: a mode outside it is an error naming the setting. `unsandboxed` has to be
   added to it explicitly.
 - `allowlist` with an empty `SUBHARNESS_SHELL_ALLOW` is an error. The list is comma-separated opencode shell
@@ -228,14 +231,23 @@ run, commands run unsandboxed instead of failing.
   arrays replaced. `filesystem.allowWrite` there is **appended to** subharness's list: the `"."` entry and the
   worktree git paths are always kept. This is the way to open up the private server; it is never unsandboxed.
 - A worktree that is removed by hand keeps its write grant until the subharness process exits.
+- The write list is **per subharness process, not per session**: every sandboxed shell started by that process can write the
+  granted paths of every live worktree it runs, and the project directory (`"."`) of every editor working in cwd.
 - Commit signing with a key in `~/.ssh` or `~/.gnupg` fails inside the sandbox (those folders are hidden). Sign
   outside it or turn signing off for agent commits.
 
 **Status.** The `config` tool's Shell section reports `active` (macOS with `sandbox-exec`, or Linux with `bwrap`
 passing `bwrap --ro-bind / / --dev /dev --proc /proc -- true` and `socat` on `PATH`), `unavailable` with the reason (no
-`bwrap` or `socat`, AppArmor's user-namespace restriction, Windows), or `not loaded` (shared or URL server). When
+`bwrap` or `socat`, AppArmor's user-namespace restriction, Windows), or `not loaded` (shared or URL server, or the plugin did not load: see below). When
 it is unavailable, a task that asked for `sandbox` or `allowlist` runs unconfined, and its `agent` result carries one
 line saying so. The `subharness-setup` skill walks through fixing it.
+
+**Plugin load check.** A working host is not enough: opencode installs the plugin from npm, and an offline or broken install
+leaves the shell unwrapped. subharness therefore asks opencode's plugin list (`GET /api/plugin`) and the install cache. The
+plugin is listed `active` only after its first shell call, so before that a present install counts as pending and gives no
+warning. If opencode lists it as failed, or it is not in the cache, `config` reports `sandbox: not loaded: <reason>` plus a
+line saying the shell runs without OS sandboxing, and an `agent` or `send_message` result for a `sandbox` or `allowlist`
+task carries the same one-line warning. Fix the cause (usually npm not reachable) and restart the MCP server.
 
 **Plugin cache.** The first start installs the plugin into the private server's cache, in the
 `opencode/npm/opencode-sandbox@latest` folder of the server's cache root:
@@ -257,7 +269,8 @@ What the shell modes do not promise:
   of the disk it can see (credential folders such as `~/.ssh` and `~/.gnupg` are hidden by the plugin).
 - **The shell sees the provider keys** the private server was given (the variables in "Keys and the environment").
   An editor can print them and a network allowlist is the only thing that keeps them from leaving.
-- **Windows is unsandboxed.** Permissive mode runs commands unconfined there; prefer `shell: none` or `allowlist`.
+- **Windows is unsandboxed.** Permissive mode runs commands unconfined there. `allowlist` limits which commands run, but does
+  not confine them: an allowed command is not sandboxed. Prefer `shell: none` there.
 - **Permissive fallback.** If the sandbox is unavailable, `sandbox` runs unconfined; the only notice is the one line
   in the task result and the `config` report.
 - **Git command rules are advisory** under `sandbox` and `unsandboxed` (see "Shell modes").

@@ -154,3 +154,24 @@ test("config notes keys and tasks left in the old plugin data folder, with a cop
   const t2 = await setup({ SUBHARNESS_LEGACY_DIR: mkdtempSync(join(tmpdir(), "subharness-empty-")) });
   try { assert.doesNotMatch((await t2.call("config")).text, /old folder/); } finally { await t2.close(); }
 });
+
+test("config reports the sandbox as not loaded when the plugin failed to load, and active otherwise", async () => {
+  for (const [load, want] of [
+    [{ state: "failed", why: "opencode could not load the opencode-sandbox plugin (Plugin failed to load)" }, /sandbox: not loaded: opencode could not load the opencode-sandbox plugin/],
+    [{ state: "pending" }, /sandbox: active/],
+    [{ state: "loaded" }, /sandbox: active/],
+  ] as const) {
+    const backend = new FakeBackend();
+    backend.pluginLoad = load;
+    const root = mkdtempSync(join(tmpdir(), "subharness-config-"));
+    const full = { SUBHARNESS_STATE_DIR: join(root, "state"), PATH: process.env.PATH ?? "" };
+    const server = createServer({ cfg: loadConfig(full), backend, processCwd: root, env: full, sandboxStatus: () => ({ state: "active" }) });
+    const client = new Client({ name: "test", version: "0.0.0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    try {
+      const r = (await client.callTool({ name: "config", arguments: {} })) as { content: { text: string }[] };
+      assert.match(r.content.map((c) => c.text).join("\n"), want);
+    } finally { await client.close(); await server.close(); rmSync(root, { recursive: true, force: true }); }
+  }
+});

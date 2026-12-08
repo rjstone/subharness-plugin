@@ -78,7 +78,10 @@ function shellLines(sh: ShellFacts): string[] {
   out.push(`- allow list (SUBHARNESS_SHELL_ALLOW): ${sh.allow.length ? sh.allow.join(", ") : "empty"}`);
   const st = sh.sandbox;
   if (st.state === "active") out.push("- sandbox: active");
-  else if (st.state === "not-loaded") out.push(`- sandbox: not loaded: ${st.why}`);
+  else if (st.state === "not-loaded") {
+    out.push(`- sandbox: not loaded: ${st.why}`);
+    if (st.unconfined) out.push("- the shell runs without OS sandboxing until the plugin loads; check that npm is reachable from this machine and restart the MCP server. The subharness-setup skill walks through it.");
+  }
   else {
     out.push(`- sandbox: unavailable: ${st.why}`);
     out.push(`- the shell runs without OS sandboxing in permissive mode until this is fixed: ${sandboxFix(sh.platform)}. The subharness-setup skill walks through it.`);

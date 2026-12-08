@@ -14,12 +14,17 @@ const READER_TYPES = new Set([
 /**
  * Maps a harness's agent-type name to subharness's. Reader-like names (and none) give the reader; the editor name
  * gives the editor (worktree unless `worktree` is false: the editor in cwd). `editing` (the harness's own isolation:
- * "worktree") or `worktree: true` lifts a reader-like name to the editor in a worktree. A bare `worktree: false` on a
- * reader-like name stays a reader (never widened). Any other name passes through unchanged so `ops.agent` refuses it.
+ * "worktree") lifts a reader-like name to the editor in a worktree; with no name (a shape without agent types) `worktree: true`
+ * does too. An explicit reader-like name with a bare `worktree: true` is an error, and a bare `worktree: false` on one
+ * stays a reader (a request is never silently widened). Any other name passes through unchanged so `ops.agent` refuses it.
  */
 export function mapAgentType(name: string | undefined, editing: boolean, worktree?: boolean): { subagent_type: string; worktree?: boolean } {
   if (editing && worktree === false) throw new ToolError('isolation: "worktree" and worktree: false disagree; set one');
   const wt = editing || worktree === true ? true : worktree;
+  // A reader-like name with a bare `worktree: true` asks for two things at once: refuse it rather than pick one.
+  if (name !== undefined && READER_TYPES.has(name) && !editing && worktree === true) {
+    throw new ToolError(`worktree: true is not valid for the read-only agent type "${name}": ask for the editor with the agent type ${EDITOR} (or the harness's own isolation: "worktree"), or leave worktree out to stay read-only`);
+  }
   if (name === EDITOR) return { subagent_type: EDITOR, worktree: wt ?? true };
   if (name === undefined || READER_TYPES.has(name)) return wt === true ? { subagent_type: EDITOR, worktree: true } : { subagent_type: READER };
   return { subagent_type: name };

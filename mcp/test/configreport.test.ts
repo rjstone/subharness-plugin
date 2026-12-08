@@ -105,6 +105,10 @@ test("report shows sandbox status", () => {
     formatReport({ ...shellBase, shell: { modes: ["sandbox"], allow: [], sandbox, platform, legacyEditorShell: false } });
   assert.match(s({ state: "active" }), /sandbox: active/);
   assert.match(s({ state: "not-loaded", why: "only the private server" }), /sandbox: not loaded: only the private server/);
+  assert.doesNotMatch(s({ state: "not-loaded", why: "only the private server" }), /without OS sandboxing/);
+  const failed = s({ state: "not-loaded", why: "opencode could not load the opencode-sandbox plugin", unconfined: true });
+  assert.match(failed, /sandbox: not loaded: opencode could not load the opencode-sandbox plugin/);
+  assert.match(failed, /without OS sandboxing/);
   const lin = s({ state: "unavailable", why: "bwrap missing" });
   assert.match(lin, /sandbox: unavailable: bwrap missing/);
   assert.match(lin, /without OS sandboxing in permissive mode/);

@@ -1,4 +1,5 @@
 // The interface the MCP tools use to run subagents, independent of the engine behind it.
+import type { PluginLoad } from "./sandbox.ts";
 
 export type BackendEvent =
   | { type: "turn_started" }
@@ -43,6 +44,11 @@ export interface SandboxPaths {
 }
 
 export interface Backend {
+  /**
+   * The private server's sandbox plugin: whether opencode loaded it for `cwd` (call after a session or `agents()` loaded
+   * the location). Absent where subharness adds no sandbox.
+   */
+  sandboxPlugin?(cwd: string): Promise<PluginLoad>;
   /** The private server's sandbox config; undefined where subharness adds no sandbox (shared and URL servers). */
   sandbox?: SandboxPaths;
   /** Idempotent. In private mode spawns the server; rejects with BackendUnavailable. */

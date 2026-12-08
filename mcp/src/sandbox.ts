@@ -126,7 +126,7 @@ export class SandboxFile {
 export type SandboxStatus =
   | { state: "active" }
   | { state: "unavailable"; why: string }
-  | { state: "not-loaded"; why: string };
+  | { state: "not-loaded"; why: string; /** The shell runs unconfined (the plugin was expected but failed to load). */ unconfined?: boolean };
 
 export function sandboxStatus(o: {
   platform: NodeJS.Platform;
@@ -180,4 +180,48 @@ export function hostSandboxStatus(serverKind: "private" | "shared" | "url"): San
     statusCache.set(serverKind, s);
   }
   return s;
+}
+
+/** What opencode's plugin list says about the sandbox plugin. `pending`: installed, not yet used (it loads on the first shell call). */
+export type PluginLoad = { state: "loaded" } | { state: "pending" } | { state: "failed"; why: string };
+
+const SANDBOX_PLUGIN = "opencode-sandbox";
+
+/**
+ * Decides from the entries of opencode's `GET /api/plugin` (checked with 2.4.5: a loaded plugin is listed with its
+ * `id` and `source.target`, status `active`, only after its first use; a plugin that failed to install or load is
+ * listed with status `failed` as soon as the location loads) and from whether the package is in the install cache.
+ */
+export function pluginLoadState(entries: unknown[], installed: boolean): PluginLoad {
+  const mine = entries.filter((e): e is Obj => {
+    if (!isObj(e)) return false;
+    const src = isObj(e.source) ? e.source : {};
+    return e.id === SANDBOX_PLUGIN || src.target === SANDBOX_PLUGIN;
+  });
+  const status = (e: Obj) => (isObj(e.state) ? e.state : {});
+  if (mine.some((e) => status(e).status === "active")) return { state: "loaded" };
+  const failed = mine.find((e) => status(e).status === "failed");
+  const note = installed ? "" : `; the package is not installed (is npm reachable?)`;
+  if (failed) {
+    const err = typeof status(failed).error === "string" ? String(status(failed).error) : "load error";
+    return { state: "failed", why: `opencode could not load the ${SANDBOX_PLUGIN} plugin (${err})${note}` };
+  }
+  if (!installed) return { state: "failed", why: `the ${SANDBOX_PLUGIN} plugin is not installed (is npm reachable?)` };
+  return { state: "pending" };
+}
+
+/** The sandbox status with the plugin check applied: an active host whose plugin failed to load is not sandboxed. */
+export function applyPluginState(host: SandboxStatus, plugin: PluginLoad | undefined): SandboxStatus {
+  if (host.state === "active" && plugin?.state === "failed") return { state: "not-loaded", why: plugin.why, unconfined: true };
+  return host;
+}
+
+/** Whether the plugin's package is in opencode's npm cache under `cacheHome` (a failed install leaves only an empty folder). */
+export function sandboxPluginInstalled(cacheHome: string): boolean {
+  const dir = join(cacheHome, "opencode", "npm", `${SANDBOX_PLUGIN}@latest`);
+  let subs: string[];
+  try { subs = readdirSync(dir); } catch { return false; }
+  return subs.some((s) => {
+    try { accessSync(join(dir, s, "node_modules", SANDBOX_PLUGIN, "package.json"), constants.R_OK); return true; } catch { return false; }
+  });
 }

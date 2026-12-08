@@ -252,7 +252,8 @@ const READER_SYSTEM = [
 ].join("\n");
 
 const EDITOR_SYSTEM = [
-  "You are an editing subagent. You work in an isolated worktree that is your working directory.",
+  "You are an editing subagent. Your working directory is either a separate git worktree on its own branch (the usual case)",
+  "or, when the caller asked for it, the project directory itself; either way, work only inside it.",
   "Change only what the brief asks: no unrelated refactors, renames or formatting changes.",
   "If you have a shell, you may commit your work with `git add` and `git commit`; if the brief says not to commit, don't.",
   "Never push, rebase, reset, create or change branches.",
@@ -283,7 +284,7 @@ export function pluginAgents(): Record<"subharness-reader" | "subharness-editor"
       ],
     },
     "subharness-editor": {
-      description: "Editing subagent: changes files in an isolated worktree",
+      description: "Editing subagent: changes files in a git worktree or in the project directory",
       mode: "subagent",
       system: EDITOR_SYSTEM,
       permissions: editorRules({ shell: "none", allow: [] }),
