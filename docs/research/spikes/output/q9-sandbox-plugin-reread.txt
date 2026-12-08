@@ -1,0 +1,12 @@
+flags: OPENCODE_DISABLE_PROJECT_CONFIG=1 OPENCODE_CONFIG_PROJECT_DISABLE=1; config via _PATH
+t1: commit (file: t1)      status=completed  | effect: true     | [{"type":"text","text":"7f33b79 edit\n"}]
+t2: commit (file: t1+t2)   status=completed  | effect: true     | [{"type":"text","text":"cb2a5ec edit\n"}]
+t1: commit again           status=completed  | effect: true     | [{"type":"text","text":"e32cacb edit\n"}]
+t2: write outside          status=completed  | effect: false    | [{"type":"text","text":"touch: cannot touch '/root/q9-5MBtyy/outside/r1': Read-only file system\n"},{"type":"text","text
+
+plugin loaded ('loading plugin' lines): 4
+
+plugin log lines: timestamp=2026-12-08T07:41:37.249Z level=INFO run=4e44b0aa msg="loading plugin" id=opencode-sandbox entrypoint=file:///tmp/spike-LgS4rr/cache/opencode/npm/opencode-sandbox@latest/1796715697247/node_modules/opencode-sandbox/dist/v2.js http.span=6721 role=server
+timestamp=2026-12-08T07:41:37.736Z level=INFO run=4e44b0aa msg="loading plugin" id=opencode-sandbox entrypoint=file:///tmp/spike-LgS4rr/cache/opencode/npm/opencode-sandbox@latest/1796715697247/node_modules/opencode-sandbox/dist/v2.js http.span=7208 role=server
+timestamp=2026-12-08T07:41:38.307Z level=INFO run=4e44b0aa msg="loading plugin" id=opencode-sandbox entrypoint=file:///tmp/spike-LgS4rr/cache/opencode/npm/opencode-sandbox@latest/1796715697247/node_modules/opencode-sandbox/dist/v2.js http.span=37 role=server
+timestamp=2026-12-08T07:41:39.252Z level=INFO run=4e44b0aa msg="loading plugin" id=opencode-sandbox entrypoint=file:///tmp/spike-LgS4rr/cache/opencode/npm/opencode-sandbox@latest/1796715697247/node_modules/opencode-sandbox/dist/v2.js http.span=982 role=server

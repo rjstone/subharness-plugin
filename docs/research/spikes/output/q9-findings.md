@@ -18,3 +18,10 @@ Raw runs: `q9-sandbox-plugin-{env,path,gitdirs}.txt` (script `../q9-sandbox-plug
    directory, and a bad file fails closed. Network policy is per process (README: restart to change).
    So per-worktree `allowWrite` needs the `_PATH` file, rewritten before a new worktree's first session
    (not yet tested live).
+7. Project config disabled + per-directory re-read (mode `reread`, raw: `q9-sandbox-plugin-reread.txt`): with
+   `OPENCODE_DISABLE_PROJECT_CONFIG=1`, `OPENCODE_CONFIG_PROJECT_DISABLE=1` and the plugin injected via
+   `OPENCODE_CONFIG_CONTENT`, the plugin still loads ("loading plugin id=opencode-sandbox" logged per opened
+   directory, not at server start). Config via `OPENCODE_SANDBOX_CONFIG_PATH`: file listing t1 paths, t1 commit
+   works; `git worktree add` t2, rewrite the file to list t1+t2, session in t2 commits without a server restart;
+   a further t1 commit still works; writes outside stay blocked (read-only). Confirms the file is re-read per
+   newly opened directory, so one rewrite before a new worktree's first session suffices.
