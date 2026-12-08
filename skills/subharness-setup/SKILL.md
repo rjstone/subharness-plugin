@@ -5,7 +5,7 @@ license: MIT
 metadata:
   author: rjstone
   source: https://github.com/rjstone/subharness-plugin
-  version: "0.1.0"
+  version: "0.1.1"
 ---
 
 # subharness-setup
@@ -65,14 +65,19 @@ if not, why. Then work through the items below.
 ## After the first start
 
 10. **Plugin cache.** opencode installs `opencode-sandbox` into the private server's cache on first
-    start. Check: `ls ~/.cache/subharness/opencode/npm/` should list `opencode-sandbox`. If it is
-    missing, the npm registry was not reachable (item 3).
+    start. Check that `opencode/npm/opencode-sandbox@latest` exists under the cache root:
+    - Linux and macOS: `ls "${XDG_CACHE_HOME:-$HOME/.cache}/subharness/opencode/npm/"`
+    - Windows (PowerShell): `dir "$env:LOCALAPPDATA\subharness\opencode\cache\opencode\npm"`
+    - with `SUBHARNESS_STATE_DIR=<dir>`: `<dir>/opencode/cache/opencode/npm/`
+
+    It should list `opencode-sandbox@latest`. If it is missing, the npm registry was not reachable
+    (item 3). REFERENCE.md "The sandbox" has the full paths.
 
 ## Things to tell the user
 
 - Commit signing that needs a key under `~/.ssh` or `~/.gnupg` fails inside the sandbox, because
   those folders are hidden. Sign outside the sandbox, or turn signing off for agent commits.
-- Reads are not confined; the sandbox confines writes and network policy. See REFERENCE.md "best
-  effort" for the limits.
+- Reads are not confined; the sandbox confines writes and network policy. See the "Best effort"
+  section of REFERENCE.md (https://github.com/rjstone/subharness-plugin/blob/main/REFERENCE.md#best-effort) for the limits.
 - After fixing anything, call the `config` tool again and confirm its Shell section says the
   sandbox is active.

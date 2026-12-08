@@ -5,7 +5,7 @@ license: MIT
 metadata:
   author: rjstone
   source: https://github.com/rjstone/subharness-plugin
-  version: "0.3.0"
+  version: "0.4.0"
 ---
 
 # subharness
@@ -48,11 +48,23 @@ Ask for a concise answer; you pay for long reports in your own context.
   file tools follow symlinks, so a link in the project that points elsewhere lets it read there;
   the result warns about tracked links like that. `/`, the home folder and folders above it are
   refused as project directory.
-- Editing: ask for worktree isolation or the type `subharness-editor` (in most shapes
-  `isolation: "worktree"`; Antigravity `Workspace: "branch"`). The subagent works in a
-  new git worktree on its own branch; your working tree is never touched. By default it has no
-  shell, so it cannot run builds or tests. The project must be a git repository, and repos that
-  track symlinks pointing outside the repo are refused.
+- Editing: set `role: "editor"` (or the type `subharness-editor`; in most shapes a harness's
+  `isolation: "worktree"` or Antigravity's `Workspace: "branch"` means an editor in a worktree) and
+  **always say `worktree`**: `true` works in a new git worktree on its own branch (your tree is
+  untouched; the project must be a git repository, and repos that track symlinks pointing outside
+  the repo are refused), `false` edits the project directory itself. A harness's "no isolation" stays
+  read-only. In a shape without a type field (Grok, Cline) only `worktree: true` can get an editor;
+  elsewhere name `subharness-editor` with `worktree: false`.
+- An editor's shell is `shell`: `sandbox` (default on subharness's own server: OS-sandboxed, so it can run
+  builds, tests and `git add`/`git commit`), `none` (no shell, so no commits), `allowlist` (only the
+  commands the user listed) or `unsandboxed` (only if the user allowed it). The user's
+  `SUBHARNESS_SHELL_MODES` caps what you may ask for; a refusal names the setting, so tell the user
+  rather than retrying another mode. The sandbox confines writes, not reads, and git denies
+  (push, rebase, reset, checkout, branch, ...) are best effort. If the `config` tool says the sandbox is
+  unavailable, a `sandbox` shell is unconfined: suggest the `subharness-setup` skill.
+- Using it for subagent-driven development: the implementer is an editor with `worktree: false`
+  and `shell: sandbox` (it commits in the branch you are on) and needs a `model`; the reviewer is a reader
+  that reads `git diff BASE..HEAD` and files under `.superpowers/`.
 - Only these two types exist in this version: opencode's own agents (`build`, `general`, ...) are
   refused. Both have only opencode's file tools (and the shell as above): tools from your opencode
   MCP servers or plugins are not available to them.
@@ -81,7 +93,7 @@ task or start again. Without a model, the server's configured default is used, i
 ## Review and merge a worktree
 
 The report of an editing run ends with the worktree path, the branch and the changed files.
-The changes are left uncommitted. Review the whole diff before anything else, new files
+The changes are uncommitted, or already committed on the branch when the editor had a shell and committed. Review the whole diff before anything else, new files
 included, and before you commit, build, lint or test in the worktree:
 
 ```sh

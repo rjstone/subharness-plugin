@@ -12,8 +12,9 @@ a cheaper or different model, using tools shaped like its own subagent tools.
 
 - **Any model opencode knows:** pick one per task by its `provider/model` id or by loose words
   (`"kimi k3"`), or set a default.
-- **Read-only by default.** Editing happens in a separate git worktree; you review the changes
-  and merge them yourself.
+- **Read-only by default.** An editor (`role: editor`) must say `worktree: true` (a separate git
+  worktree to review and merge) or `false` (edits your directory); its shell (`shell`) is OS-sandboxed
+  by default.
 - **Background runs:** start several tasks, wait for them, stop them, or continue a finished one
   with its history. Several windows share one task list.
 - **Feels native:** in each harness the tools mirror its own subagent tools (see "Tools in each
@@ -91,7 +92,7 @@ what's available.
 
 The server presents its tools in the shape of the host's own subagent tools, so the model uses
 them the way it uses its native subagents. Every shape can do the same things: choose a model, run
-read-only or in a worktree, run in the background, wait, stop, list tasks and list models.
+read-only or as an editor (in a worktree or the project directory), run in the background, wait, stop, list tasks and list models.
 
 | Shape | Harnesses | Tools |
 |---|---|---|
@@ -115,12 +116,18 @@ be overridden the same way. Parameters and detection: [REFERENCE.md](REFERENCE.m
   commands (`ls`, `cat`, `git log`, `git diff`, ...). The read tool refuses key files and folders
   (`.env`, `.ssh`, `.aws`, `.git/config` and others), though grep has known gaps. No web access, no
   other MCP tools.
-- **Editing (worktree):** subharness creates a git worktree on a new `subharness/...` branch, in
-  `.subharness/worktrees/<id>` at the repo's root (git ignores it locally), and the agent edits only there. Changes are left uncommitted for you to review and merge. Check
-  the diff before you take it, especially files that run code (git hooks, `package.json` scripts,
-  CI files).
-- **No shell for editors** unless you set `SUBHARNESS_EDITOR_SHELL=true`, and that shell is not
-  sandboxed: use it only with models and prompts you trust.
+- **Editing (`role: editor`):** the call must say `worktree`. `worktree: true` makes a git worktree on a
+  new `subharness/...` branch, in `.subharness/worktrees/<id>` at the repo's root (git ignores it
+  locally); `worktree: false` edits the project directory itself. Editors may `git add` and `git commit`
+  (no push, rebase, reset or branch changes). Check the diff before you take it, especially files that
+  run code (git hooks, `package.json` scripts, CI files).
+- **The editor's shell (`shell`):** `sandbox` (the default on subharness's own server) runs commands
+  inside an OS sandbox that confines writes and network; `none` gives no shell (so no commits);
+  `allowlist` runs only the commands you list in `SUBHARNESS_SHELL_ALLOW`; `unsandboxed` is for servers
+  you run yourself and must be allowed in `SUBHARNESS_SHELL_MODES`. The sandbox needs `bwrap` and `socat`
+  on Linux and works on macOS; Windows has none. Ask your agent to run the `subharness-setup` skill to
+  check the machine. Limits and details: [REFERENCE.md](REFERENCE.md#shell-modes) and
+  [best effort](REFERENCE.md#best-effort).
 
 These rules are enforced by opencode's permissions, not by the prompt. The exact rules and the
 known gaps are in [REFERENCE.md](REFERENCE.md#read-only-and-editing-agents).
@@ -218,7 +225,8 @@ useful ones:
 | `SUBHARNESS_READ_MODEL` | none | default model for read-only runs |
 | `SUBHARNESS_PREFERRED_PROVIDERS` | none | providers preferred when a loose model name matches several |
 | `SUBHARNESS_MAX_TASKS` | `4` | tasks running at once; more are queued |
-| `SUBHARNESS_EDITOR_SHELL` | `false` | give editing agents a shell (not sandboxed) |
+| `SUBHARNESS_SHELL_MODES` | `none,sandbox,allowlist` | shell modes an agent may ask for; add `unsandboxed` to allow it |
+| `SUBHARNESS_SHELL_ALLOW` | none | command patterns for the `allowlist` mode (`git add *,npm test`) |
 | `SUBHARNESS_PASS_ENV` | none | extra variables for the private opencode server (`MY_KEY,CORP_*`) |
 | `SUBHARNESS_SERVER` | `private` | `private`, `shared` (opencode's background service) or an `http(s)://` URL |
 | `SUBHARNESS_CLIENT_TYPE` | detected | force a tool shape (`generic`, `codex`, `devin`, ...) |
