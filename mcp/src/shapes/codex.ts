@@ -1,10 +1,10 @@
 // The Codex shape: spawn_agent, send_input, wait_agent, close_agent and list_agents (Codex's multi_agent_v1 names).
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { Config } from "../config.ts";
+import type { Config, ShellMode } from "../config.ts";
 import { EDITOR, READER, failed, report, tool } from "../ops.ts";
 import type { Ops, ToolResult } from "../ops.ts";
-import { agentList, firstWords, mapAgentType, refuseNative, registerModels, resumeNote, unsupported } from "./common.ts";
+import { agentList, firstWords, mapAgentType, refuseNative, registerModels, resumeNote, unsupported, shellField, worktreeField } from "./common.ts";
 import type { Shape } from "./index.ts";
 
 const DEFAULT_WAIT_MS = 30_000;
@@ -24,14 +24,16 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
       agent_type: z.string().optional().describe("explore or default (read-only); subharness-editor edits"),
       model: z.string().optional().describe('Model as "provider/model[#variant]" or loose words (see models)'),
       isolation: z.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files"),
+      worktree: worktreeField,
+      shell: shellField,
       fork_context: unsupported("Fork this conversation into the subagent"),
       reasoning_effort: unsupported("Reasoning effort"),
       items: unsupported("Structured input items"),
     },
-  }, tool(async (a: { message: string; agent_type?: string; model?: string; isolation?: "worktree" } & Record<string, unknown>, extra): Promise<ToolResult> => {
+  }, tool(async (a: { message: string; agent_type?: string; model?: string; isolation?: "worktree"; worktree?: boolean; shell?: ShellMode } & Record<string, unknown>, extra): Promise<ToolResult> => {
     refuseNative(a, ["fork_context", "reasoning_effort", "items"]);
     const r = await ops.agent({
-      ...mapAgentType(a.agent_type, a.isolation === "worktree"),
+      ...mapAgentType(a.agent_type, a.isolation === "worktree", a.worktree), shell: a.shell,
       prompt: a.message, description: firstWords(a.message), model: a.model, run_in_background: true,
     }, extra);
     if (failed(r) || r.records.length !== 1) return text(r.text, true);

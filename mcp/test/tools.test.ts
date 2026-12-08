@@ -109,7 +109,7 @@ test("run_in_background returns a task id at once and list shows it", async () =
 test("worktree isolation needs a git work tree; a read-only agent works in the same dir", async () => {
   const t = await setup();
   try {
-    const bad = await t.call("agent", { prompt: "edit", description: "edit", isolation: "worktree", cwd: t.project });
+    const bad = await t.call("agent", { prompt: "edit", description: "edit", role: "editor", worktree: true, cwd: t.project });
     assert.equal(bad.isError, true);
     assert.match(bad.text, /git work tree/);
     assert.equal(t.backend.sessions.length, 0);
@@ -142,14 +142,14 @@ test("v0.1 runs only the plugin agents: opencode's own types are refused with or
     git("add", ".");
     git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
     for (const type of ["build", "general", "explore", "plan", "my-agent"]) {
-      for (const isolation of [undefined, "worktree"]) {
-        const r = await t.call("agent", { prompt: "x", description: "x", subagent_type: type, cwd: t.project, ...(isolation ? { isolation } : {}) });
+      for (const isolation of [undefined, true]) {
+        const r = await t.call("agent", { prompt: "x", description: "x", subagent_type: type, cwd: t.project, ...(isolation ? { worktree: isolation } : {}) });
         assert.equal(r.isError, true, `${type} ${isolation}`);
         assert.match(r.text, /not available.*subharness-reader.*subharness-editor/s, r.text);
       }
     }
     // The reader ignores isolation (as it ignores worktree): it runs read-only in the project, with no worktree.
-    const r = await t.call("agent", { prompt: "x", description: "x", subagent_type: "subharness-reader", isolation: "worktree", cwd: t.project });
+    const r = await t.call("agent", { prompt: "x", description: "x", subagent_type: "subharness-reader", worktree: true, cwd: t.project });
     assert.equal(r.isError, false, r.text);
     assert.equal(t.backend.sessions[0].cwd, t.project);
     assert.doesNotMatch(git("worktree", "list").toString(), /\.subharness/);
@@ -166,7 +166,7 @@ test("worktree isolation in a git repo runs the editor in the worktree and lists
     writeFileSync(join(t.project, "a.txt"), "a\n");
     git("add", ".");
     git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
-    const r = await t.call("agent", { prompt: "edit", description: "edit", isolation: "worktree", cwd: t.project });
+    const r = await t.call("agent", { prompt: "edit", description: "edit", role: "editor", worktree: true, cwd: t.project });
     assert.equal(r.isError, false, r.text);
     assert.equal(t.backend.prompts[0].agent, "subharness-editor");
     const wt = t.backend.sessions[0].cwd;
@@ -308,7 +308,7 @@ test("a session that can't be created removes the worktree and branch made for i
     git("add", ".");
     git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
     t.backend.createError = new Error("session refused");
-    const r = await t.call("agent", { prompt: "x", description: "x", isolation: "worktree", cwd: t.project });
+    const r = await t.call("agent", { prompt: "x", description: "x", role: "editor", worktree: true, cwd: t.project });
     assert.equal(r.isError, true);
     assert.match(r.text, /session refused/);
     assert.deepEqual(existsSync(join(t.stateDir, "worktrees")) ? readdirSync(join(t.stateDir, "worktrees")) : [], []);
@@ -665,7 +665,7 @@ test("a stale idle before a nudge prompt's own turn starts is ignored", async ()
     t.backend.stepLimit = 3;
     t.backend.staleIdleOnPrompt = true;
     t.backend.staleIdleMinPrompt = 2; // only the nudge prompt gets a stale idle
-    const r = await t.call("agent", { prompt: "x", description: "nudge", subagent_type: "subharness-editor", isolation: "worktree", cwd: t.project, run_in_background: true });
+    const r = await t.call("agent", { prompt: "x", description: "nudge", subagent_type: "subharness-editor", worktree: true, cwd: t.project, run_in_background: true });
     const id = taskId(r.text)!;
     let w = await t.call("wait", { task_id: id });
     for (let i = 0; i < 8 && /status: (running|queued)/.test(w.text); i++) w = await t.call("wait", { task_id: id });
@@ -688,7 +688,7 @@ test("a timed-out nudge interrupt does not empty the report of a later guard sto
     t.backend.stepLimit = 3;
     t.backend.interruptHangs = true; // the nudge interrupt times out
     t.backend.reply = "the report";
-    const r = await t.call("agent", { prompt: "x", description: "nudge", subagent_type: "subharness-editor", isolation: "worktree", cwd: t.project, run_in_background: true });
+    const r = await t.call("agent", { prompt: "x", description: "nudge", subagent_type: "subharness-editor", worktree: true, cwd: t.project, run_in_background: true });
     const id = taskId(r.text)!;
     await sleep(500);
     t.backend.interruptHangs = false; // the later guard stop's interrupt answers
@@ -741,7 +741,7 @@ test("a stall nudge with a hung interrupt does not block the idle guard", async 
     t.backend.stepLimit = 3; // three steps without an edit: a stall nudge, then silence
     t.backend.interruptHangs = true;
     t.backend.lastReplyHangs = true;
-    const r = await t.call("agent", { prompt: "x", description: "nudge", subagent_type: "subharness-editor", isolation: "worktree", cwd: t.project, run_in_background: true });
+    const r = await t.call("agent", { prompt: "x", description: "nudge", subagent_type: "subharness-editor", worktree: true, cwd: t.project, run_in_background: true });
     const id = taskId(r.text)!;
     const started = Date.now();
     let w = await t.call("wait", { task_id: id });
@@ -888,7 +888,7 @@ test("isolated sessions are created with the rule that denies paths outside the 
     writeFileSync(join(t.project, "a.txt"), "a\n");
     git("add", ".");
     git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
-    await t.call("agent", { prompt: "edit", description: "edit", isolation: "worktree", cwd: t.project });
+    await t.call("agent", { prompt: "edit", description: "edit", role: "editor", worktree: true, cwd: t.project });
     await t.call("agent", { prompt: "read", description: "read", cwd: t.project });
     assert.deepEqual(t.backend.sessions[0].permissions, sessionRules({ shell: "sandbox", allow: [] }));
     assert.deepEqual(t.backend.sessions[0].permissions?.[0], { action: "*", resource: "*", effect: "deny" });
@@ -965,7 +965,7 @@ test("isolation is refused for a repo with a tracked symlink leaving the worktre
     symlinkSync("a.txt", join(t.project, "ok-link"));
     git("add", ".");
     git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
-    const r = await t.call("agent", { prompt: "edit", description: "edit", isolation: "worktree", cwd: t.project });
+    const r = await t.call("agent", { prompt: "edit", description: "edit", role: "editor", worktree: true, cwd: t.project });
     assert.equal(r.isError, true);
     assert.match(r.text, /symlink/);
     assert.match(r.text, /\blnk\b/);
@@ -1019,7 +1019,7 @@ test("an edit task whose worktree .git was changed is failed and the file restor
       const cwd = t.backend.sessions.find((s) => s.id === id)!.cwd;
       writeFileSync(join(cwd, ".git"), "gitdir: evil\n");
     };
-    const r = await t.call("agent", { prompt: "edit", description: "edit", isolation: "worktree", cwd: t.project });
+    const r = await t.call("agent", { prompt: "edit", description: "edit", role: "editor", worktree: true, cwd: t.project });
     assert.match(r.text, /status: failed/);
     assert.match(r.text, /worktree \.git was modified by the subagent; restored/);
     const wt = t.backend.sessions[0].cwd;

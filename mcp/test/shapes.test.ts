@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { isSubharnessWorktreePath } from "../src/worktree.ts";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -92,9 +92,13 @@ async function callShape(shape: ShapeId, name: string, args: Record<string, unkn
 test("mapAgentType maps reader-like names, the editor and passes unknown names through", () => {
   for (const n of [undefined, "explore", "subagent_explore", "research", "codebase_investigator", "generalist", "general-purpose", "subagent_general", "subharness-reader"]) {
     assert.deepEqual(mapAgentType(n, false), { subagent_type: "subharness-reader" }, String(n));
-    assert.deepEqual(mapAgentType(n, true), { subagent_type: "subharness-editor", isolation: "worktree" }, String(n));
+    assert.deepEqual(mapAgentType(n, true), { subagent_type: "subharness-editor", worktree: true }, String(n));
+    assert.deepEqual(mapAgentType(n, false, true), { subagent_type: "subharness-editor", worktree: true }, String(n));
+    assert.deepEqual(mapAgentType(n, false, false), { subagent_type: "subharness-reader" }, `${n} bare worktree false stays a reader`);
   }
-  assert.deepEqual(mapAgentType("subharness-editor", false), { subagent_type: "subharness-editor", isolation: "worktree" });
+  assert.deepEqual(mapAgentType("subharness-editor", false), { subagent_type: "subharness-editor", worktree: true });
+  assert.deepEqual(mapAgentType("subharness-editor", false, false), { subagent_type: "subharness-editor", worktree: false });
+  assert.throws(() => mapAgentType("subharness-editor", true, false), /disagree/);
   assert.deepEqual(mapAgentType("browser_agent", false), { subagent_type: "browser_agent" });
 });
 
@@ -1102,7 +1106,7 @@ test("grok lists its three native tools and models, with the native parameter na
   const tools = await listShape("grok");
   assert.deepEqual(tools.map((t) => t.name), ["spawn_subagent", "get_command_or_subagent_output", "kill_command_or_subagent", "models", "config"]);
   const props = (n: string) => Object.keys((tools.find((t) => t.name === n)!.inputSchema as { properties: object }).properties);
-  assert.deepEqual(props("spawn_subagent"), ["prompt", "description", "background", "isolation", "resume_from", "cwd", "model"]);
+  assert.deepEqual(props("spawn_subagent"), ["prompt", "description", "background", "isolation", "resume_from", "worktree", "shell", "cwd", "model"]);
   assert.deepEqual(props("get_command_or_subagent_output"), ["task_ids", "timeout_ms"]);
   assert.deepEqual(props("kill_command_or_subagent"), ["task_id"]);
 });
@@ -1326,4 +1330,101 @@ test("grok output tool: an unknown id is an error; a failed and a finished subag
   } finally {
     await t.close();
   }
+});
+
+// --- role, worktree and shell (Task 6) ---
+
+const storedOf = (t: { stateDir: string }) => JSON.parse(readFileSync(join(t.stateDir, "tasks.json"), "utf8")).tasks.reverse() as
+  { agent: string; shell?: string; worktree?: { path: string } }[];
+
+test("generic role editor needs worktree", async () => {
+  const t = await codexSession({}, undefined, true, "generic");
+  try {
+    const r = await t.call("agent", { prompt: "edit", description: "edit", role: "editor", cwd: t.project });
+    assert.equal(r.isError, true, r.text);
+    assert.match(r.text, /worktree: true.*worktree: false/);
+    const ok = await t.call("agent", { prompt: "edit", description: "edit", role: "editor", worktree: true, cwd: t.project });
+    assert.equal(ok.isError, false, ok.text);
+    assert.equal(storedOf(t)[0].agent, "subharness-editor");
+    assert.match(storedOf(t)[0].worktree!.path, /worktrees/);
+  } finally { await t.close(); }
+});
+
+test("generic role editor cwd; role and subagent_type that disagree are refused", async () => {
+  const t = await codexSession({}, undefined, true, "generic");
+  try {
+    const r = await t.call("agent", { prompt: "edit", description: "edit", role: "editor", worktree: false, cwd: t.project });
+    assert.equal(r.isError, false, r.text);
+    assert.equal(storedOf(t)[0].agent, "subharness-editor");
+    assert.equal(storedOf(t)[0].worktree, undefined);
+    const bad = await t.call("agent", { prompt: "x", description: "x", role: "reader", subagent_type: "subharness-editor", cwd: t.project });
+    assert.equal(bad.isError, true);
+    assert.match(bad.text, /role reader.*subagent_type subharness-editor/);
+    const reader = await t.call("agent", { prompt: "x", description: "x", cwd: t.project });
+    assert.equal(reader.isError, false, reader.text);
+    assert.equal(storedOf(t)[1].agent, "subharness-reader");
+  } finally { await t.close(); }
+});
+
+test("native isolation maps to worktree true", async () => {
+  const t = await codexSession({}, undefined, true);
+  try {
+    const j = JSON.parse((await t.call("spawn_agent", { message: "edit it", isolation: "worktree" })).text);
+    assert.match(j.worktree, /worktrees/);
+    assert.equal(storedOf(t)[0].agent, "subharness-editor");
+  } finally { await t.close(); }
+});
+
+test("native worktree false is editor in cwd", async () => {
+  const t = await codexSession({}, undefined, true);
+  try {
+    const j = JSON.parse((await t.call("spawn_agent", { message: "edit it", agent_type: "subharness-editor", worktree: false })).text);
+    assert.equal(j.worktree, undefined);
+    assert.equal(storedOf(t)[0].agent, "subharness-editor");
+    // A bare worktree false on a reader-type call never widens it.
+    const r = JSON.parse((await t.call("spawn_agent", { message: "look", agent_type: "explore", worktree: false })).text);
+    assert.equal(r.worktree, undefined);
+    assert.equal(storedOf(t)[1].agent, "subharness-reader");
+    const both = await t.call("spawn_agent", { message: "x", isolation: "worktree", worktree: false });
+    assert.equal(both.isError, true);
+  } finally { await t.close(); }
+});
+
+test("grok none stays reader; worktree true is an editor", async () => {
+  const t = await codexSession({}, undefined, true, "grok");
+  try {
+    const n = await t.call("spawn_subagent", { prompt: "look", description: "look", isolation: "none", worktree: false });
+    assert.equal(n.isError, false, n.text);
+    assert.equal(storedOf(t)[0].agent, "subharness-reader");
+    const w = await t.call("spawn_subagent", { prompt: "edit", description: "edit", worktree: true });
+    assert.equal(w.isError, false, w.text);
+    assert.equal(storedOf(t)[1].agent, "subharness-editor");
+  } finally { await t.close(); }
+});
+
+test("shell passed through", async () => {
+  const t = await codexSession({}, undefined, true);
+  try {
+    await t.call("spawn_agent", { message: "edit it", agent_type: "subharness-editor", worktree: false, shell: "none" });
+    assert.equal(storedOf(t)[0].shell, "none");
+    await t.call("spawn_agent", { message: "edit it", isolation: "worktree" });
+    assert.equal(storedOf(t)[1].shell, "sandbox");
+    const bad = await t.call("spawn_agent", { message: "x", isolation: "worktree", shell: "bogus" });
+    assert.equal(bad.isError, true);
+  } finally { await t.close(); }
+});
+
+test("resume refuses new worktree or shell", async () => {
+  const t = await codexSession({}, undefined, true, "devin");
+  try {
+    const first = await t.call("run_subagent", { title: "d", prompt: "p" });
+    const id = /agent_id: ([A-Za-z0-9_-]+)/.exec(first.text)![1];
+    const n = t.backend.prompts.length;
+    for (const extra of [{ worktree: false }, { worktree: true }, { shell: "none" }]) {
+      const r = await t.call("run_subagent", { title: "d", prompt: "more", resume: id, ...extra });
+      assert.equal(r.isError, true, r.text);
+      assert.match(r.text, /resume continues the existing task/);
+    }
+    assert.equal(t.backend.prompts.length, n);
+  } finally { await t.close(); }
 });

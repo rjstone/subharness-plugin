@@ -71,8 +71,6 @@ export interface AgentArgs {
   worktree?: boolean;
   /** Editors' shell mode (default: sandbox on the private server, none elsewhere). Ignored for readers. */
   shell?: ShellMode;
-  /** Old alias of `worktree: true`, kept until every shape passes `worktree`. */
-  isolation?: "worktree";
   cwd?: string; max_turns?: number;
 }
 
@@ -402,8 +400,8 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
 
   return {
     async agent(args: AgentArgs, extra: Extra): Promise<OpResult> {
-      const wantWorktree = args.worktree ?? (args.isolation === "worktree" ? true : undefined);
-      const agent = args.subagent_type ?? (wantWorktree ? EDITOR : READER);
+      const wantWorktree = args.worktree;
+      const agent = args.subagent_type ?? READER;
       if (!PLUGIN_AGENTS.includes(agent)) {
         throw new ToolError(
           `subagent_type "${agent}" is not available: subharness runs only ${READER} (read-only) and ${EDITOR} ` +

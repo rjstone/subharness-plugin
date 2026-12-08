@@ -39363,8 +39363,8 @@ ${statusLine(rec)}`, [rec], true));
   };
   return {
     async agent(args, extra) {
-      const wantWorktree = args.worktree ?? (args.isolation === "worktree" ? true : void 0);
-      const agent = args.subagent_type ?? (wantWorktree ? EDITOR : READER);
+      const wantWorktree = args.worktree;
+      const agent = args.subagent_type ?? READER;
       if (!PLUGIN_AGENTS.includes(agent)) {
         throw new ToolError(
           `subagent_type "${agent}" is not available: subharness runs only ${READER} (read-only) and ${EDITOR} (with worktree: true or false), whose permissions it sets itself; opencode's own agents can't be confined reliably`
@@ -39665,11 +39665,19 @@ var READER_TYPES = /* @__PURE__ */ new Set([
   "subagent_general",
   READER
 ]);
-function mapAgentType(name, editing) {
-  if (name === EDITOR || editing && (name === void 0 || READER_TYPES.has(name))) return { subagent_type: EDITOR, isolation: "worktree" };
-  if (name === void 0 || READER_TYPES.has(name)) return { subagent_type: READER };
+function mapAgentType(name, editing, worktree) {
+  if (editing && worktree === false) throw new ToolError('isolation: "worktree" and worktree: false disagree; set one');
+  const wt = editing || worktree === true ? true : worktree;
+  if (name === EDITOR) return { subagent_type: EDITOR, worktree: wt ?? true };
+  if (name === void 0 || READER_TYPES.has(name)) return wt === true ? { subagent_type: EDITOR, worktree: true } : { subagent_type: READER };
   return { subagent_type: name };
 }
+var worktreeField = external_exports.boolean().optional().describe(
+  "Editor only: true works in a new git worktree on its own branch, false edits the project directory itself"
+);
+var shellField = external_exports.enum(SHELL_MODES).optional().describe(
+  "Editor only: its shell mode (none, sandbox, allowlist or unsandboxed); default sandbox on subharness's private server, none on a shared or URL server"
+);
 function firstWords(prompt) {
   const w = prompt.trim().split(/\s+/).filter(Boolean).slice(0, 5).join(" ");
   return w || "subagent task";
@@ -39728,8 +39736,8 @@ function registerModels(server2, ops, spawn3, name = "models") {
   }, tool(async (a) => (await ops.models(a)).text));
 }
 var RESUME_REFUSAL = "resume continues the existing task; its agent and worktree can't change";
-async function checkResume(ops, id, agentType, isolation, model) {
-  if (isolation) throw new ToolError(RESUME_REFUSAL);
+async function checkResume(ops, id, agentType, isolation, model, more = {}) {
+  if (isolation || more.worktree !== void 0 || more.shell !== void 0) throw new ToolError(RESUME_REFUSAL);
   if (model !== void 0) throw new ToolError("resume keeps the task's model; model can't change");
   if (agentType === void 0) return;
   const wanted = mapAgentType(agentType, false).subagent_type;
@@ -39757,7 +39765,7 @@ function agentList(records, empty) {
   return `Agents:
 ${lines.join("\n")}
 
-Agent types: ${READER} (read-only, the default), ${EDITOR} (edits; needs isolation: "worktree").`;
+Agent types: ${READER} (read-only, the default), ${EDITOR} (edits; needs worktree: true or false).`;
 }
 var NOW_S = 1e-3;
 function registerReadTool(server2, ops, cfg, t) {
@@ -39797,11 +39805,14 @@ function register(server2, ops, cfg) {
       task: external_exports.string().min(1).describe("The full task: the subagent sees nothing of this conversation"),
       model: external_exports.string().optional().describe('Model as "provider/model[#variant]" or loose words (see models)'),
       isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files"),
+      worktree: worktreeField,
+      shell: shellField,
       run_in_background: external_exports.boolean().optional().describe("Return a task_id at once instead of waiting")
     }
   }, tool(async (a, extra) => {
     const r = await ops.agent({
-      ...mapAgentType(void 0, a.isolation === "worktree"),
+      ...mapAgentType(void 0, a.isolation === "worktree", a.worktree),
+      shell: a.shell,
       prompt: `${a.systemPrompt}
 
 ${a.task}`,
@@ -39828,6 +39839,8 @@ function register2(server2, ops, cfg) {
       agent_type: external_exports.string().optional().describe("explore or default (read-only); subharness-editor edits"),
       model: external_exports.string().optional().describe('Model as "provider/model[#variant]" or loose words (see models)'),
       isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files"),
+      worktree: worktreeField,
+      shell: shellField,
       fork_context: unsupported("Fork this conversation into the subagent"),
       reasoning_effort: unsupported("Reasoning effort"),
       items: unsupported("Structured input items")
@@ -39835,7 +39848,8 @@ function register2(server2, ops, cfg) {
   }, tool(async (a, extra) => {
     refuseNative(a, ["fork_context", "reasoning_effort", "items"]);
     const r = await ops.agent({
-      ...mapAgentType(a.agent_type, a.isolation === "worktree"),
+      ...mapAgentType(a.agent_type, a.isolation === "worktree", a.worktree),
+      shell: a.shell,
       prompt: a.message,
       description: firstWords(a.message),
       model: a.model,
@@ -39913,7 +39927,9 @@ function register3(server2, ops, cfg) {
         Role: external_exports.string().min(1).describe("A 2-5 word description of the subagent's role"),
         Prompt: external_exports.string().min(1).describe("A clear, actionable task description for the subagent"),
         Workspace: external_exports.enum(["inherit", "branch"]).optional().describe("inherit (default): read-only; branch: isolated git worktree so it may edit"),
-        Model: external_exports.string().optional().describe('Model as "provider/model[#variant]" or loose words (see models)')
+        Model: external_exports.string().optional().describe('Model as "provider/model[#variant]" or loose words (see models)'),
+        Worktree: worktreeField,
+        Shell: shellField
       }).strict()).min(1).max(8).describe("Subagents to launch concurrently")
     }
   }, tool(async (a, extra) => {
@@ -39923,7 +39939,8 @@ function register3(server2, ops, cfg) {
     for (const s of a.Subagents) {
       try {
         const r = await ops.agent({
-          ...mapAgentType(s.TypeName === "self" ? READER : s.TypeName, s.Workspace === "branch"),
+          ...mapAgentType(s.TypeName === "self" ? READER : s.TypeName, s.Workspace === "branch", s.Worktree),
+          shell: s.Shell,
           prompt: s.Prompt,
           description: s.Role,
           model: s.Model,
@@ -40009,15 +40026,18 @@ function register4(server2, ops, cfg) {
       model: external_exports.string().optional().describe('Model as "provider/model[#variant]" or loose words (see models)'),
       run_in_background: external_exports.boolean().optional().describe("Run in the background and return the agent ID at once"),
       resume: external_exports.string().optional().describe("An agent ID to continue; prompt becomes its next message"),
-      isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the agent may edit files")
+      isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the agent may edit files"),
+      worktree: worktreeField,
+      shell: shellField
     }
   }, tool(async (a, extra) => {
     if (a.resume) {
-      await checkResume(ops, a.resume, a.subagent_type === "plan" ? "explore" : a.subagent_type, a.isolation, a.model);
+      await checkResume(ops, a.resume, a.subagent_type === "plan" ? "explore" : a.subagent_type, a.isolation, a.model, { worktree: a.worktree, shell: a.shell });
       return started2(await ops.sendMessage({ task_id: a.resume, message: a.prompt, run_in_background: a.run_in_background }, extra));
     }
     return started2(await ops.agent({
-      ...mapAgentType(a.subagent_type === "plan" ? "explore" : a.subagent_type, a.isolation === "worktree"),
+      ...mapAgentType(a.subagent_type === "plan" ? "explore" : a.subagent_type, a.isolation === "worktree", a.worktree),
+      shell: a.shell,
       prompt: a.prompt,
       description: a.description,
       model: a.model,
@@ -40061,12 +40081,15 @@ function register5(server2, ops, cfg) {
       agent_type: external_exports.string().optional().describe("explore or general-purpose (read-only); subharness-editor edits"),
       model: external_exports.string().optional().describe('Model as "provider/model[#variant]" or loose words (see models)'),
       mode: external_exports.enum(["sync", "background"]).optional().describe("sync (default) or background"),
-      isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files")
+      isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files"),
+      worktree: worktreeField,
+      shell: shellField
     }
   }, tool(async (a, extra) => {
     const asked = a.mode === "background";
     return started(await ops.agent({
-      ...mapAgentType(a.agent_type, a.isolation === "worktree"),
+      ...mapAgentType(a.agent_type, a.isolation === "worktree", a.worktree),
+      shell: a.shell,
       prompt: a.prompt,
       description: a.description,
       model: a.model,
@@ -40122,18 +40145,21 @@ function register6(server2, ops, cfg) {
       resume: external_exports.string().optional().describe("A task_id to continue instead of starting a new task"),
       run_in_background: external_exports.boolean().optional().describe("Return a task_id at once instead of waiting"),
       isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files"),
+      worktree: worktreeField,
+      shell: shellField,
       attachments: unsupported("Image attachments")
     }
   }, tool(async (a, extra) => {
     refuseNative(a, ["attachments"]);
     if (a.resume) {
-      await checkResume(ops, a.resume, a.subagent_type === "generalPurpose" ? void 0 : a.subagent_type, a.isolation, a.model);
+      await checkResume(ops, a.resume, a.subagent_type === "generalPurpose" ? void 0 : a.subagent_type, a.isolation, a.model, { worktree: a.worktree, shell: a.shell });
       const r2 = await ops.sendMessage({ task_id: a.resume, message: a.prompt, run_in_background: a.run_in_background }, extra);
       return { content: [{ type: "text", text: r2.text }], isError: failed(r2) ? true : void 0 };
     }
     const type = a.subagent_type === "generalPurpose" ? "general-purpose" : a.subagent_type;
     const r = await ops.agent({
-      ...mapAgentType(type, a.isolation === "worktree"),
+      ...mapAgentType(type, a.isolation === "worktree", a.worktree),
+      shell: a.shell,
       prompt: a.prompt,
       description: a.description,
       model: a.model,
@@ -40158,15 +40184,18 @@ function register7(server2, ops, cfg) {
       is_background: external_exports.boolean().optional().describe("Run in the background and return the agent_id at once"),
       resume: external_exports.string().optional().describe("An agent_id to continue instead of starting a new subagent"),
       model: external_exports.string().optional().describe('Model as "provider/model[#variant]" or loose words (see models)'),
-      isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files")
+      isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files"),
+      worktree: worktreeField,
+      shell: shellField
     }
   }, tool(async (a, extra) => {
     if (a.resume) {
-      await checkResume(ops, a.resume, a.profile, a.isolation, a.model);
+      await checkResume(ops, a.resume, a.profile, a.isolation, a.model, { worktree: a.worktree, shell: a.shell });
       return started3(await ops.sendMessage({ task_id: a.resume, message: a.prompt, run_in_background: a.is_background }, extra));
     }
     return started3(await ops.agent({
-      ...mapAgentType(a.profile, a.isolation === "worktree"),
+      ...mapAgentType(a.profile, a.isolation === "worktree", a.worktree),
+      shell: a.shell,
       prompt: a.prompt,
       description: a.title,
       model: a.model,
@@ -40195,11 +40224,14 @@ function register8(server2, ops, cfg) {
       prompt: external_exports.string().min(1).describe("The full task: the subagent sees nothing of this conversation"),
       model: external_exports.string().optional().describe('Model as "provider/model[#variant]" or loose words (see models)'),
       isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files"),
+      worktree: worktreeField,
+      shell: shellField,
       run_in_background: external_exports.boolean().optional().describe("Return a task_id at once instead of waiting")
     }
   }, tool(async (a, extra) => {
     const r = await ops.agent({
-      ...mapAgentType(a.agent_name, a.isolation === "worktree"),
+      ...mapAgentType(a.agent_name, a.isolation === "worktree", a.worktree),
+      shell: a.shell,
       prompt: a.prompt,
       description: firstWords(a.prompt),
       model: a.model,
@@ -40221,20 +40253,29 @@ var gemini = { id: "gemini", register: register8 };
 var result = (r) => ({ content: [{ type: "text", text: r.text }], isError: failed(r) ? true : void 0 });
 function register9(server2, ops, cfg) {
   server2.registerTool("agent", {
-    description: `Start a subagent on an opencode model to do a task and return its report. By default it is read-only (${READER}): it reads, searches and answers but cannot change files. To let it change files set isolation: "worktree": it then works as ${EDITOR} in a new git worktree on its own branch and the report lists the changed files; your working tree is never touched. Calls that take longer than the foreground limit move to the background and return a task_id for wait.`,
+    description: `Start a subagent on an opencode model to do a task and return its report. By default it is read-only (${READER}): it reads, searches and answers but cannot change files. To let it change files set role: "editor": it then works as ${EDITOR}, in a new git worktree on its own branch (worktree: true) or in the project directory (worktree: false), and the report lists the changed files. Calls that take longer than the foreground limit move to the background and return a task_id for wait.`,
     inputSchema: {
       prompt: external_exports.string().min(1).describe("The full task: the subagent sees nothing of this conversation"),
       description: external_exports.string().min(1).describe("A short (3-5 word) description of the task"),
-      subagent_type: external_exports.string().optional().describe(`${READER} (default, read-only) or ${EDITOR} (needs isolation: "worktree"); no other type in v0.1`),
+      role: external_exports.enum(["reader", "editor"]).optional().describe(`reader (default, read-only, ${READER}) or editor (${EDITOR}; needs worktree true or false)`),
+      subagent_type: external_exports.string().optional().describe(`Alias of role: ${READER} or ${EDITOR}`),
       model: external_exports.string().optional().describe('Model as "provider/model[#variant]" or loose words such as "opus 5.5" (see models)'),
       run_in_background: external_exports.boolean().optional().describe("Return a task_id at once instead of waiting"),
-      isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files"),
-      worktree: external_exports.boolean().optional().describe(`${EDITOR} only: true = a new git worktree on its own branch, false = edit in cwd`),
-      shell: external_exports.enum(SHELL_MODES).optional().describe(`${EDITOR} only: none, sandbox, allowlist or unsandboxed`),
+      worktree: worktreeField,
+      shell: shellField,
       cwd: external_exports.string().optional().describe("Project directory (default: the client's first root, else the server's directory)"),
       max_turns: external_exports.number().int().positive().optional().describe("Stop after this many model steps")
     }
-  }, tool(async (a, extra) => result(await ops.agent(a, extra))));
+  }, tool(async ({ role, ...a }, extra) => {
+    if (role !== void 0) {
+      const wanted = role === "editor" ? EDITOR : READER;
+      if (a.subagent_type !== void 0 && a.subagent_type !== wanted) {
+        throw new ToolError(`role ${role} and subagent_type ${a.subagent_type} disagree; give one`);
+      }
+      a.subagent_type = wanted;
+    }
+    return result(await ops.agent(a, extra));
+  }));
   server2.registerTool("send_message", {
     description: "Send a follow-up message to a finished, stopped or interrupted task: the same subagent session continues with its earlier context. Also accepts an opencode session id this server has not seen (taken over read-only).",
     inputSchema: {
@@ -40286,21 +40327,24 @@ function register10(server2, ops, cfg) {
         'Isolation mode: "none" (default, a read-only reader) or "worktree" (an editor in its own git worktree; its edits do not affect your workspace).'
       ),
       resume_from: external_exports.string().nullable().optional().describe("Resume from a previously completed subagent's conversation. Pass the subagent_id returned by a prior spawn_subagent call."),
+      worktree: external_exports.boolean().nullable().optional().describe("Editor only: true works in a new git worktree (the same as isolation worktree); false stays a reader"),
+      shell: shellField.nullable(),
       cwd: external_exports.string().nullable().optional().describe('Explicit project directory for the subagent. Mutually exclusive with isolation="worktree". Not allowed with resume_from.'),
       model: external_exports.string().nullable().optional().describe('Optional model as "provider/model[#variant]" or loose words (see models). Do not pass if resume_from is set.')
     }
   }, tool(async (a, extra) => {
-    const worktree = a.isolation === "worktree";
+    const worktree = a.isolation === "worktree" || a.worktree === true;
     const background = a.background ?? true;
     if (a.cwd != null && a.cwd !== "" && worktree) throw new ToolError('cwd and isolation: "worktree" are mutually exclusive');
     if (a.resume_from === "") throw new ToolError("resume_from is empty: pass the subagent_id of an earlier subagent, or leave it out");
     if (a.resume_from != null) {
       if (a.cwd != null) throw new ToolError("cwd can't be used with resume_from: the resumed subagent keeps its directory");
-      await checkResume(ops, a.resume_from, void 0, worktree ? "worktree" : void 0, a.model ?? void 0);
+      await checkResume(ops, a.resume_from, void 0, worktree ? "worktree" : void 0, a.model ?? void 0, { worktree: a.worktree ?? void 0, shell: a.shell ?? void 0 });
       return started4(await ops.sendMessage({ task_id: a.resume_from, message: a.prompt, run_in_background: background }, extra), background, true);
     }
     return started4(await ops.agent({
       ...mapAgentType(void 0, worktree),
+      shell: a.shell ?? void 0,
       prompt: a.prompt,
       description: a.description,
       model: a.model ?? void 0,

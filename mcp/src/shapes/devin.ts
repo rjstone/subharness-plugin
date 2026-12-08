@@ -1,10 +1,10 @@
 // The Devin shape: run_subagent, read_subagent, plus stop, list and models.
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { Config } from "../config.ts";
+import type { Config, ShellMode } from "../config.ts";
 import { EDITOR, READER, tool } from "../ops.ts";
 import type { OpResult, Ops, ToolResult } from "../ops.ts";
-import { checkResume, mapAgentType, registerAgentIdCompanions, registerReadTool, started as startedIn, worktreeLine } from "./common.ts";
+import { checkResume, mapAgentType, registerAgentIdCompanions, registerReadTool, started as startedIn, worktreeLine, shellField, worktreeField } from "./common.ts";
 import type { Shape } from "./index.ts";
 
 const HINT = "call read_subagent with this agent_id";
@@ -26,16 +26,18 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
       resume: z.string().optional().describe("An agent_id to continue instead of starting a new subagent"),
       model: z.string().optional().describe('Model as "provider/model[#variant]" or loose words (see models)'),
       isolation: z.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files"),
+      worktree: worktreeField,
+      shell: shellField,
     },
   }, tool(async (a: {
-    title: string; prompt: string; profile?: string; is_background?: boolean; resume?: string; model?: string; isolation?: "worktree";
+    title: string; prompt: string; profile?: string; is_background?: boolean; resume?: string; model?: string; isolation?: "worktree"; worktree?: boolean; shell?: ShellMode;
   }, extra): Promise<ToolResult> => {
     if (a.resume) {
-      await checkResume(ops, a.resume, a.profile, a.isolation, a.model);
+      await checkResume(ops, a.resume, a.profile, a.isolation, a.model, { worktree: a.worktree, shell: a.shell });
       return started(await ops.sendMessage({ task_id: a.resume, message: a.prompt, run_in_background: a.is_background }, extra));
     }
     return started(await ops.agent({
-      ...mapAgentType(a.profile, a.isolation === "worktree"),
+      ...mapAgentType(a.profile, a.isolation === "worktree", a.worktree), shell: a.shell,
       prompt: a.prompt, description: a.title, model: a.model, run_in_background: a.is_background,
     }, extra));
   }));

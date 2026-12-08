@@ -1,10 +1,10 @@
 // The Copilot CLI / VS Code shape: task, read_agent, write_agent, list_agents, stop_agent (Copilot's own subagent tools).
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { Config } from "../config.ts";
+import type { Config, ShellMode } from "../config.ts";
 import { EDITOR, READER, report, tool } from "../ops.ts";
 import type { Ops, ToolResult } from "../ops.ts";
-import { agentList, mapAgentType, registerModels, registerReadTool, started, worktreeLine } from "./common.ts";
+import { agentList, mapAgentType, registerModels, registerReadTool, started, worktreeLine, shellField, worktreeField } from "./common.ts";
 import type { Shape } from "./index.ts";
 
 const HINT = "call read_agent with this agent_id";
@@ -22,14 +22,16 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
       model: z.string().optional().describe('Model as "provider/model[#variant]" or loose words (see models)'),
       mode: z.enum(["sync", "background"]).optional().describe("sync (default) or background"),
       isolation: z.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files"),
+      worktree: worktreeField,
+      shell: shellField,
     },
   }, tool(async (a: {
-    description: string; prompt: string; agent_type?: string; model?: string; mode?: "sync" | "background"; isolation?: "worktree";
+    description: string; prompt: string; agent_type?: string; model?: string; mode?: "sync" | "background"; isolation?: "worktree"; worktree?: boolean; shell?: ShellMode;
   }, extra): Promise<ToolResult> => {
     const asked = a.mode === "background";
     // A sync call that outlasted the foreground limit also comes back in the background: that one says it moved.
     return started(await ops.agent({
-      ...mapAgentType(a.agent_type, a.isolation === "worktree"),
+      ...mapAgentType(a.agent_type, a.isolation === "worktree", a.worktree), shell: a.shell,
       prompt: a.prompt, description: a.description, model: a.model, run_in_background: asked,
     }, extra), HINT, (rec) => asked
       ? `Background agent started (agent_id=${rec.id}). Follow it with read_agent.${worktreeLine(rec)}`

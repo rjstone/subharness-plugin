@@ -1,11 +1,11 @@
 // The Google Antigravity shape: invoke_subagent, send_message and manage_subagents (its native names), plus wait and models.
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { Config } from "../config.ts";
+import type { Config, ShellMode } from "../config.ts";
 import { BackendUnavailable } from "../opencode.ts";
 import { EDITOR, READER, ToolError, errorText, failed, tool } from "../ops.ts";
 import type { Ops, ToolResult } from "../ops.ts";
-import { mapAgentType, registerCompanions, taskLines, warned } from "./common.ts";
+import { mapAgentType, registerCompanions, shellField, taskLines, warned, worktreeField } from "./common.ts";
 import type { Shape } from "./index.ts";
 
 const ID_LABEL = "conversation id";
@@ -32,16 +32,18 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
         Prompt: z.string().min(1).describe("A clear, actionable task description for the subagent"),
         Workspace: z.enum(["inherit", "branch"]).optional().describe("inherit (default): read-only; branch: isolated git worktree so it may edit"),
         Model: z.string().optional().describe('Model as "provider/model[#variant]" or loose words (see models)'),
+        Worktree: worktreeField,
+        Shell: shellField,
       }).strict()).min(1).max(8).describe("Subagents to launch concurrently"),
     },
-  }, tool(async (a: { Subagents: { TypeName: string; Role: string; Prompt: string; Workspace?: "inherit" | "branch"; Model?: string }[] }, extra): Promise<ToolResult> => {
+  }, tool(async (a: { Subagents: { TypeName: string; Role: string; Prompt: string; Workspace?: "inherit" | "branch"; Model?: string; Worktree?: boolean; Shell?: ShellMode }[] }, extra): Promise<ToolResult> => {
     let started = 0;
     const lines: string[] = [];
     const warnings = new Set<string>();
     for (const s of a.Subagents) {
       try {
         const r = await ops.agent({
-          ...mapAgentType(s.TypeName === "self" ? READER : s.TypeName, s.Workspace === "branch"),
+          ...mapAgentType(s.TypeName === "self" ? READER : s.TypeName, s.Workspace === "branch", s.Worktree), shell: s.Shell,
           prompt: s.Prompt, description: s.Role, model: s.Model, run_in_background: true,
         }, extra);
         if (r.records.length !== 1) throw new ToolError(r.text);

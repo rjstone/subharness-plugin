@@ -1,11 +1,11 @@
 // The Augment Auggie shape: agent, get-subagent-result, steer-subagent, plus stop, list and models.
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { Config } from "../config.ts";
+import type { Config, ShellMode } from "../config.ts";
 import { EDITOR, READER, tool } from "../ops.ts";
 import type { OpResult, Ops, ToolResult } from "../ops.ts";
 import type { TaskRecord } from "../registry.ts";
-import { checkResume, mapAgentType, registerAgentIdCompanions, registerReadTool, started as startedIn, worktreeLine } from "./common.ts";
+import { checkResume, mapAgentType, registerAgentIdCompanions, registerReadTool, started as startedIn, worktreeLine, shellField, worktreeField } from "./common.ts";
 import type { Shape } from "./index.ts";
 
 const HINT = "call get-subagent-result with this agent_id";
@@ -28,17 +28,19 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
       run_in_background: z.boolean().optional().describe("Run in the background and return the agent ID at once"),
       resume: z.string().optional().describe("An agent ID to continue; prompt becomes its next message"),
       isolation: z.enum(["worktree"]).optional().describe("Run in a new git worktree so the agent may edit files"),
+      worktree: worktreeField,
+      shell: shellField,
     },
   }, tool(async (a: {
     prompt: string; description: string; subagent_type: string; model?: string; run_in_background?: boolean;
-    resume?: string; isolation?: "worktree";
+    resume?: string; isolation?: "worktree"; worktree?: boolean; shell?: ShellMode;
   }, extra): Promise<ToolResult> => {
     if (a.resume) {
-      await checkResume(ops, a.resume, a.subagent_type === "plan" ? "explore" : a.subagent_type, a.isolation, a.model);
+      await checkResume(ops, a.resume, a.subagent_type === "plan" ? "explore" : a.subagent_type, a.isolation, a.model, { worktree: a.worktree, shell: a.shell });
       return started(await ops.sendMessage({ task_id: a.resume, message: a.prompt, run_in_background: a.run_in_background }, extra));
     }
     return started(await ops.agent({
-      ...mapAgentType(a.subagent_type === "plan" ? "explore" : a.subagent_type, a.isolation === "worktree"),
+      ...mapAgentType(a.subagent_type === "plan" ? "explore" : a.subagent_type, a.isolation === "worktree", a.worktree), shell: a.shell,
       prompt: a.prompt, description: a.description, model: a.model, run_in_background: a.run_in_background,
     }, extra));
   }));

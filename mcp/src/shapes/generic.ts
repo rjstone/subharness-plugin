@@ -1,11 +1,10 @@
 // The generic shape: subharness's own six tools (agent, send_message, wait, stop, list, models).
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { SHELL_MODES } from "../config.ts";
-import type { Config, ShellMode } from "../config.ts";
-import { EDITOR, READER, failed, tool } from "../ops.ts";
+import type { Config } from "../config.ts";
+import { EDITOR, READER, ToolError, failed, tool } from "../ops.ts";
 import type { AgentArgs, OpResult, Ops, ToolResult } from "../ops.ts";
-import { registerModels } from "./common.ts";
+import { registerModels, shellField, worktreeField } from "./common.ts";
 import type { Shape } from "./index.ts";
 
 /** The report as a result; a foreground run that failed is an error. */
@@ -16,22 +15,31 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
     description:
       "Start a subagent on an opencode model to do a task and return its report. By default it is read-only " +
       `(${READER}): it reads, searches and answers but cannot change files. To let it change files set ` +
-      `isolation: "worktree": it then works as ${EDITOR} in a new git worktree on its own branch and ` +
-      "the report lists the changed files; your working tree is never touched. Calls that take longer than the " +
+      `role: "editor": it then works as ${EDITOR}, in a new git worktree on its own branch (worktree: true) or in the ` +
+      "project directory (worktree: false), and the report lists the changed files. Calls that take longer than the " +
       "foreground limit move to the background and return a task_id for wait.",
     inputSchema: {
       prompt: z.string().min(1).describe("The full task: the subagent sees nothing of this conversation"),
       description: z.string().min(1).describe("A short (3-5 word) description of the task"),
-      subagent_type: z.string().optional().describe(`${READER} (default, read-only) or ${EDITOR} (needs isolation: "worktree"); no other type in v0.1`),
+      role: z.enum(["reader", "editor"]).optional().describe(`reader (default, read-only, ${READER}) or editor (${EDITOR}; needs worktree true or false)`),
+      subagent_type: z.string().optional().describe(`Alias of role: ${READER} or ${EDITOR}`),
       model: z.string().optional().describe('Model as "provider/model[#variant]" or loose words such as "opus 5.5" (see models)'),
       run_in_background: z.boolean().optional().describe("Return a task_id at once instead of waiting"),
-      isolation: z.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files"),
-      worktree: z.boolean().optional().describe(`${EDITOR} only: true = a new git worktree on its own branch, false = edit in cwd`),
-      shell: z.enum(SHELL_MODES as [ShellMode, ...ShellMode[]]).optional().describe(`${EDITOR} only: none, sandbox, allowlist or unsandboxed`),
+      worktree: worktreeField,
+      shell: shellField,
       cwd: z.string().optional().describe("Project directory (default: the client's first root, else the server's directory)"),
       max_turns: z.number().int().positive().optional().describe("Stop after this many model steps"),
     },
-  }, tool(async (a: AgentArgs, extra) => result(await ops.agent(a, extra))));
+  }, tool(async ({ role, ...a }: AgentArgs & { role?: "reader" | "editor" }, extra) => {
+    if (role !== undefined) {
+      const wanted = role === "editor" ? EDITOR : READER;
+      if (a.subagent_type !== undefined && a.subagent_type !== wanted) {
+        throw new ToolError(`role ${role} and subagent_type ${a.subagent_type} disagree; give one`);
+      }
+      a.subagent_type = wanted;
+    }
+    return result(await ops.agent(a, extra));
+  }));
 
   server.registerTool("send_message", {
     description:
