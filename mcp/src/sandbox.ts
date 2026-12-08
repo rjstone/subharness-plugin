@@ -1,7 +1,8 @@
 // The opencode-sandbox plugin's config file (OPENCODE_SANDBOX_CONFIG_PATH), the extra
 // git paths a worktree needs, and a probe for whether the sandbox can work here.
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { accessSync, constants, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { delimiter, dirname, join } from "node:path";
 import type { Config } from "./config.ts";
 
 /** One file per MCP process (each runs its own private server), so processes never erase each other's entries. */
@@ -150,4 +151,33 @@ export function sandboxStatus(o: {
     return { state: "unavailable", why: "bwrap cannot create a sandbox here (user namespaces may be disabled, or blocked by AppArmor)" };
   }
   return { state: "active" };
+}
+
+/** The first executable named `b` on PATH. */
+export function whichOnPath(b: string, path: string = process.env.PATH ?? ""): string | undefined {
+  for (const dir of path.split(delimiter).filter(Boolean)) {
+    const f = join(dir, b);
+    try {
+      accessSync(f, constants.X_OK);
+      return f;
+    } catch { /* next */ }
+  }
+  return undefined;
+}
+
+const statusCache = new Map<string, SandboxStatus>();
+
+/** sandboxStatus for this machine, probed once per process and server kind. */
+export function hostSandboxStatus(serverKind: "private" | "shared" | "url"): SandboxStatus {
+  let s = statusCache.get(serverKind);
+  if (!s) {
+    s = sandboxStatus({
+      platform: process.platform,
+      which: (b) => whichOnPath(b),
+      run: (cmd, args) => spawnSync(cmd, args, { stdio: "ignore", timeout: 10_000 }).status ?? 1,
+      serverKind,
+    });
+    statusCache.set(serverKind, s);
+  }
+  return s;
 }

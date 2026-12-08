@@ -183,3 +183,30 @@ test("load drops malformed records (no counters, unknown status) and keeps the g
   const r = TaskRegistry.load(f);
   assert.deepEqual(r.list().map((t) => t.id), ["good"]);
 });
+
+test("old editorShell records map to shell: true is sandbox, false or absent is none", () => {
+  const f = tmpFile();
+  mkdirSync(join(f, ".."), { recursive: true });
+  writeFileSync(f, JSON.stringify({ tasks: [
+    { ...rec("a", { mode: "edit" }), editorShell: true },
+    { ...rec("b", { mode: "edit" }), editorShell: false },
+    rec("c", { mode: "edit" }),
+    rec("d", { mode: "edit", shell: "allowlist" }),
+  ] }));
+  const r = TaskRegistry.load(f);
+  assert.equal(r.get("a")?.shell, "sandbox");
+  assert.equal(r.get("b")?.shell, "none");
+  assert.equal(r.get("c")?.shell, "none");
+  assert.equal(r.get("d")?.shell, "allowlist");
+  assert.equal((r.get("a") as unknown as Record<string, unknown>).editorShell, undefined);
+  assert.equal(r.get("c")?.mode, "edit");
+});
+
+test("a record with an unknown shell mode is dropped", () => {
+  const f = tmpFile();
+  mkdirSync(join(f, ".."), { recursive: true });
+  writeFileSync(f, JSON.stringify({ tasks: [{ ...rec("a"), shell: "root" }, rec("b")] }));
+  const r = TaskRegistry.load(f);
+  assert.equal(r.get("a"), undefined);
+  assert.ok(r.get("b"));
+});

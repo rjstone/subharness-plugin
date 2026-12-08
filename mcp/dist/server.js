@@ -410,11 +410,11 @@ var require_codegen = __commonJS({
         const rhs = this.rhs === void 0 ? "" : ` = ${this.rhs}`;
         return `${varKind} ${this.name}${rhs};` + _n;
       }
-      optimizeNames(names, constants2) {
+      optimizeNames(names, constants3) {
         if (!names[this.name.str])
           return;
         if (this.rhs)
-          this.rhs = optimizeExpr(this.rhs, names, constants2);
+          this.rhs = optimizeExpr(this.rhs, names, constants3);
         return this;
       }
       get names() {
@@ -431,10 +431,10 @@ var require_codegen = __commonJS({
       render({ _n }) {
         return `${this.lhs} = ${this.rhs};` + _n;
       }
-      optimizeNames(names, constants2) {
+      optimizeNames(names, constants3) {
         if (this.lhs instanceof code_1.Name && !names[this.lhs.str] && !this.sideEffects)
           return;
-        this.rhs = optimizeExpr(this.rhs, names, constants2);
+        this.rhs = optimizeExpr(this.rhs, names, constants3);
         return this;
       }
       get names() {
@@ -495,8 +495,8 @@ var require_codegen = __commonJS({
       optimizeNodes() {
         return `${this.code}` ? this : void 0;
       }
-      optimizeNames(names, constants2) {
-        this.code = optimizeExpr(this.code, names, constants2);
+      optimizeNames(names, constants3) {
+        this.code = optimizeExpr(this.code, names, constants3);
         return this;
       }
       get names() {
@@ -525,12 +525,12 @@ var require_codegen = __commonJS({
         }
         return nodes.length > 0 ? this : void 0;
       }
-      optimizeNames(names, constants2) {
+      optimizeNames(names, constants3) {
         const { nodes } = this;
         let i = nodes.length;
         while (i--) {
           const n = nodes[i];
-          if (n.optimizeNames(names, constants2))
+          if (n.optimizeNames(names, constants3))
             continue;
           subtractNames(names, n.names);
           nodes.splice(i, 1);
@@ -583,12 +583,12 @@ var require_codegen = __commonJS({
           return void 0;
         return this;
       }
-      optimizeNames(names, constants2) {
+      optimizeNames(names, constants3) {
         var _a3;
-        this.else = (_a3 = this.else) === null || _a3 === void 0 ? void 0 : _a3.optimizeNames(names, constants2);
-        if (!(super.optimizeNames(names, constants2) || this.else))
+        this.else = (_a3 = this.else) === null || _a3 === void 0 ? void 0 : _a3.optimizeNames(names, constants3);
+        if (!(super.optimizeNames(names, constants3) || this.else))
           return;
-        this.condition = optimizeExpr(this.condition, names, constants2);
+        this.condition = optimizeExpr(this.condition, names, constants3);
         return this;
       }
       get names() {
@@ -611,10 +611,10 @@ var require_codegen = __commonJS({
       render(opts) {
         return `for(${this.iteration})` + super.render(opts);
       }
-      optimizeNames(names, constants2) {
-        if (!super.optimizeNames(names, constants2))
+      optimizeNames(names, constants3) {
+        if (!super.optimizeNames(names, constants3))
           return;
-        this.iteration = optimizeExpr(this.iteration, names, constants2);
+        this.iteration = optimizeExpr(this.iteration, names, constants3);
         return this;
       }
       get names() {
@@ -650,10 +650,10 @@ var require_codegen = __commonJS({
       render(opts) {
         return `for(${this.varKind} ${this.name} ${this.loop} ${this.iterable})` + super.render(opts);
       }
-      optimizeNames(names, constants2) {
-        if (!super.optimizeNames(names, constants2))
+      optimizeNames(names, constants3) {
+        if (!super.optimizeNames(names, constants3))
           return;
-        this.iterable = optimizeExpr(this.iterable, names, constants2);
+        this.iterable = optimizeExpr(this.iterable, names, constants3);
         return this;
       }
       get names() {
@@ -695,11 +695,11 @@ var require_codegen = __commonJS({
         (_b = this.finally) === null || _b === void 0 ? void 0 : _b.optimizeNodes();
         return this;
       }
-      optimizeNames(names, constants2) {
+      optimizeNames(names, constants3) {
         var _a3, _b;
-        super.optimizeNames(names, constants2);
-        (_a3 = this.catch) === null || _a3 === void 0 ? void 0 : _a3.optimizeNames(names, constants2);
-        (_b = this.finally) === null || _b === void 0 ? void 0 : _b.optimizeNames(names, constants2);
+        super.optimizeNames(names, constants3);
+        (_a3 = this.catch) === null || _a3 === void 0 ? void 0 : _a3.optimizeNames(names, constants3);
+        (_b = this.finally) === null || _b === void 0 ? void 0 : _b.optimizeNames(names, constants3);
         return this;
       }
       get names() {
@@ -1000,7 +1000,7 @@ var require_codegen = __commonJS({
     function addExprNames(names, from) {
       return from instanceof code_1._CodeOrName ? addNames(names, from.names) : names;
     }
-    function optimizeExpr(expr, names, constants2) {
+    function optimizeExpr(expr, names, constants3) {
       if (expr instanceof code_1.Name)
         return replaceName(expr);
       if (!canOptimize(expr))
@@ -1015,14 +1015,14 @@ var require_codegen = __commonJS({
         return items;
       }, []));
       function replaceName(n) {
-        const c = constants2[n.str];
+        const c = constants3[n.str];
         if (c === void 0 || names[n.str] !== 1)
           return n;
         delete names[n.str];
         return c;
       }
       function canOptimize(e) {
-        return e instanceof code_1._Code && e._items.some((c) => c instanceof code_1.Name && names[c.str] === 1 && constants2[c.str] !== void 0);
+        return e instanceof code_1._Code && e._items.some((c) => c instanceof code_1.Name && names[c.str] === 1 && constants3[c.str] !== void 0);
       }
     }
     function subtractNames(names, from) {
@@ -12902,8 +12902,8 @@ function emoji() {
 }
 var ipv4 = /^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])$/;
 var ipv6 = /^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))$/;
-var mac = (delimiter2) => {
-  const escapedDelim = escapeRegex(delimiter2 ?? ":");
+var mac = (delimiter3) => {
+  const escapedDelim = escapeRegex(delimiter3 ?? ":");
   return new RegExp(`^(?:[0-9A-F]{2}${escapedDelim}){5}[0-9A-F]{2}$|^(?:[0-9a-f]{2}${escapedDelim}){5}[0-9a-f]{2}$`);
 };
 var cidrv4 = /^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\/([0-9]|[1-2][0-9]|3[0-2])$/;
@@ -36920,7 +36920,6 @@ function loadConfig(env, platform = process.platform, home = homedir()) {
     maxNudges: int2(env, "SUBHARNESS_MAX_NUDGES", 4),
     maxTasks: int2(env, "SUBHARNESS_MAX_TASKS", 4),
     lowPriority: bool(env, "SUBHARNESS_LOW_PRIORITY", true),
-    editorShell: bool(env, "SUBHARNESS_EDITOR_SHELL", false),
     shellModes: shellModes(env),
     shellAllow: (str(env, "SUBHARNESS_SHELL_ALLOW") ?? "").split(",").map((s) => s.trim()).filter(Boolean),
     legacyEditorShell: str(env, "SUBHARNESS_EDITOR_SHELL") !== void 0,
@@ -37319,7 +37318,13 @@ function validRecord(t) {
   if (!t || typeof t !== "object") return false;
   const r = t;
   const c = r.counters;
-  return typeof r.id === "string" && typeof r.description === "string" && typeof r.agent === "string" && typeof r.cwd === "string" && (r.mode === "read" || r.mode === "edit") && STATUSES.includes(r.status) && typeof r.createdAt === "number" && !!c && typeof c === "object" && COUNTERS.every((k) => typeof c[k] === "number") && (r.worktree === void 0 || typeof r.worktree === "object" && r.worktree !== null && typeof r.worktree.path === "string" && typeof r.worktree.branch === "string");
+  return typeof r.id === "string" && typeof r.description === "string" && typeof r.agent === "string" && typeof r.cwd === "string" && (r.mode === "read" || r.mode === "edit") && STATUSES.includes(r.status) && typeof r.createdAt === "number" && !!c && typeof c === "object" && COUNTERS.every((k) => typeof c[k] === "number") && (r.shell === void 0 || SHELL_MODES.includes(r.shell)) && (r.worktree === void 0 || typeof r.worktree === "object" && r.worktree !== null && typeof r.worktree.path === "string" && typeof r.worktree.branch === "string");
+}
+function upgrade(t) {
+  const r = t;
+  if (r.mode === "edit" && r.shell === void 0) r.shell = r.editorShell === true ? "sandbox" : "none";
+  delete r.editorShell;
+  return r;
 }
 var sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 var TaskRegistry = class _TaskRegistry {
@@ -37426,7 +37431,7 @@ var TaskRegistry = class _TaskRegistry {
     try {
       const list = JSON.parse(readFileSync(this.#file, "utf8"))?.tasks;
       if (Array.isArray(list)) {
-        for (const t of list) if (validRecord(t)) out.set(t.id, t);
+        for (const t of list) if (validRecord(t)) out.set(t.id, upgrade(t));
       }
     } catch {
     }
@@ -37492,8 +37497,9 @@ var TaskRegistry = class _TaskRegistry {
 };
 
 // src/sandbox.ts
-import { mkdirSync as mkdirSync2, readdirSync, readFileSync as readFileSync2, renameSync as renameSync2, rmSync, writeFileSync as writeFileSync2 } from "node:fs";
-import { dirname as dirname2, join as join3 } from "node:path";
+import { spawnSync } from "node:child_process";
+import { accessSync as accessSync2, constants as constants2, mkdirSync as mkdirSync2, readdirSync, readFileSync as readFileSync2, renameSync as renameSync2, rmSync, writeFileSync as writeFileSync2 } from "node:fs";
+import { delimiter as delimiter2, dirname as dirname2, join as join3 } from "node:path";
 function sandboxFilePath(cfg, id = String(process.pid)) {
   return join3(cfg.dirs.state, "sandbox", `${id}.json`);
 }
@@ -37509,6 +37515,14 @@ function sweepSandboxFiles(cfg, isAlive) {
     const m = /^(\d+)\.json$/.exec(n);
     if (m && !isAlive(Number(m[1]))) rmSync(join3(dir, n), { force: true });
   }
+}
+function worktreeGitPaths(commonDir, worktreeId) {
+  return [
+    join3(commonDir, "worktrees", worktreeId),
+    join3(commonDir, "objects"),
+    join3(commonDir, "refs", "heads", "subharness"),
+    join3(commonDir, "logs")
+  ];
 }
 var isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 function buildSandboxConfig(user, extraWrite) {
@@ -37589,6 +37603,48 @@ var SandboxFile = class {
     }
   }
 };
+function sandboxStatus(o) {
+  if (o.serverKind !== "private") {
+    return { state: "not-loaded", why: "the sandbox plugin is only loaded into the private opencode server; this server is used as configured" };
+  }
+  if (o.platform === "win32") return { state: "unavailable", why: "Windows has no sandbox support" };
+  if (o.platform === "darwin") {
+    return o.which("sandbox-exec") ? { state: "active" } : { state: "unavailable", why: "sandbox-exec was not found on PATH" };
+  }
+  if (!o.which("bwrap")) return { state: "unavailable", why: "bwrap (bubblewrap) was not found on PATH" };
+  if (!o.which("socat")) {
+    return { state: "unavailable", why: "socat was not found on PATH; without it the sandbox silently runs unsandboxed" };
+  }
+  if (o.run("bwrap", ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--", "true"]) !== 0) {
+    return { state: "unavailable", why: "bwrap cannot create a sandbox here (user namespaces may be disabled, or blocked by AppArmor)" };
+  }
+  return { state: "active" };
+}
+function whichOnPath(b, path = process.env.PATH ?? "") {
+  for (const dir of path.split(delimiter2).filter(Boolean)) {
+    const f = join3(dir, b);
+    try {
+      accessSync2(f, constants2.X_OK);
+      return f;
+    } catch {
+    }
+  }
+  return void 0;
+}
+var statusCache = /* @__PURE__ */ new Map();
+function hostSandboxStatus(serverKind) {
+  let s = statusCache.get(serverKind);
+  if (!s) {
+    s = sandboxStatus({
+      platform: process.platform,
+      which: (b) => whichOnPath(b),
+      run: (cmd, args) => spawnSync(cmd, args, { stdio: "ignore", timeout: 1e4 }).status ?? 1,
+      serverKind
+    });
+    statusCache.set(serverKind, s);
+  }
+  return s;
+}
 
 // src/configreport.ts
 import { join as join4 } from "node:path";
@@ -39051,6 +39107,35 @@ var WAIT_HINT = "call wait with this task_id";
 var BACKGROUND_TEXT = `Moved to the background; ${WAIT_HINT}.`;
 var ToolError = class extends Error {
 };
+var NOT_OURS = "this opencode server is not subharness's own private server";
+function resolveShell(requested, kind, cfg) {
+  let note;
+  let mode = requested;
+  if (mode === void 0) {
+    if (kind === "private") mode = cfg.shellModes.includes("sandbox") ? "sandbox" : "none";
+    else {
+      mode = "none";
+      note = `Shell: none (the default here): ${NOT_OURS}, so subharness can't add its sandbox and uses the server as you configured it.`;
+    }
+  }
+  if (mode === "sandbox" && kind !== "private") {
+    throw new ToolError(`shell: "sandbox" is not available: ${NOT_OURS}, so the sandbox can't be added to it; subharness uses it as you configured it. Use shell "none", "allowlist" or "unsandboxed"`);
+  }
+  if (mode === "unsandboxed" && kind === "private") {
+    throw new ToolError(`shell: "unsandboxed" is refused: subharness's private opencode server is always sandboxed; use shell "sandbox" or "allowlist"`);
+  }
+  if (!cfg.shellModes.includes(mode)) {
+    throw new ToolError(`shell: "${mode}" is not allowed by SUBHARNESS_SHELL_MODES (allowed: ${cfg.shellModes.join(", ")})`);
+  }
+  if (mode === "allowlist" && !cfg.shellAllow.length) {
+    throw new ToolError(`shell: "allowlist" needs SUBHARNESS_SHELL_ALLOW (a comma list of shell command patterns), which is empty`);
+  }
+  return note ? { mode, note } : { mode };
+}
+function sandboxPaths(wt) {
+  if (!wt.gitDir) return void 0;
+  return worktreeGitPaths(wt.commonDir ?? dirname4(dirname4(wt.gitDir)), basename2(wt.gitDir));
+}
 function errorText2(e) {
   let msg = e instanceof Error ? e.message : String(e);
   if (e instanceof BackendUnavailable && !msg.includes("SUBHARNESS_OPENCODE_BIN") && !msg.includes("SUBHARNESS_HTTP_TIMEOUT_MS")) {
@@ -39257,20 +39342,25 @@ ${statusLine(rec)}`, [rec], true));
       counters: { steps: 0, edits: 0, compactions: 0, nudges: 0 }
     };
   };
+  const sandboxLine = (mode) => {
+    if (cfg.server.kind !== "private" || mode !== "sandbox" && mode !== "allowlist") return void 0;
+    const st = (deps.sandboxStatus ?? (() => hostSandboxStatus(cfg.server.kind)))();
+    return st.state === "unavailable" ? `Warning: the shell runs without OS sandboxing: ${st.why} (the sandbox is in permissive mode).` : void 0;
+  };
   return {
     async agent(args, extra) {
-      const agent = args.subagent_type ?? (args.isolation ? EDITOR : READER);
+      const wantWorktree = args.worktree ?? (args.isolation === "worktree" ? true : void 0);
+      const agent = args.subagent_type ?? (wantWorktree ? EDITOR : READER);
       if (!PLUGIN_AGENTS.includes(agent)) {
         throw new ToolError(
-          `subagent_type "${agent}" is not available: subharness v0.1 runs only ${READER} (read-only) and ${EDITOR} (with isolation: "worktree"), whose permissions it sets itself; opencode's own agents can't be confined reliably`
+          `subagent_type "${agent}" is not available: subharness runs only ${READER} (read-only) and ${EDITOR} (with worktree: true or false), whose permissions it sets itself; opencode's own agents can't be confined reliably`
         );
       }
-      if (agent === READER && args.isolation) {
-        throw new ToolError(`${READER} is read-only and needs no worktree; drop isolation, or use ${EDITOR} to change files`);
+      const editing = agent === EDITOR;
+      if (editing && wantWorktree === void 0) {
+        throw new ToolError(`${EDITOR} changes files: set worktree: true to run it in a new git worktree on its own branch, or worktree: false to let it work in cwd`);
       }
-      if (agent === EDITOR && !args.isolation) {
-        throw new ToolError(`${EDITOR} changes files; set isolation: "worktree" to run it in its own git worktree (only ${READER} runs without isolation)`);
-      }
+      const useWorktree = editing && wantWorktree === true;
       if (args.cwd !== void 0) {
         let isDir2 = false;
         try {
@@ -39282,12 +39372,26 @@ ${statusLine(rec)}`, [rec], true));
       const dir = resolveProjectDir(args.cwd, await roots(), deps.processCwd);
       if (!dir) throw new ToolError("no usable project directory: pass cwd");
       checkNotBroad(dir);
-      if (args.isolation && !await isGitWorkTree(dir)) {
-        throw new ToolError(`isolation: "worktree" needs a git work tree, and ${dir} is not inside one; run read-only (no isolation) or pick a git repository as cwd`);
+      const shell = editing ? resolveShell(args.shell, cfg.server.kind, cfg) : void 0;
+      if (useWorktree && !await isGitWorkTree(dir)) {
+        throw new ToolError(`worktree: true needs a git work tree, and ${dir} is not inside one; use worktree: false to edit in place, or pick a git repository as cwd`);
+      }
+      if (editing && !useWorktree && await isGitWorkTree(dir)) {
+        let links;
+        try {
+          links = await projectOutwardSymlinks(dir);
+        } catch (e) {
+          links = [`(could not check: ${e instanceof Error ? e.message : String(e)})`];
+        }
+        if (links.length) {
+          throw new ToolError(
+            `editing refused: the project tracks symlinks that lead outside it, through which an editing agent could change files elsewhere: ${links.join(", ")}. Remove or retarget them, or run read-only.`
+          );
+        }
       }
       await backend.start();
       await checkAgentAvailable(agent, dir);
-      const mode = agent === READER ? "read" : "edit";
+      const mode = editing ? "edit" : "read";
       let model;
       if (args.model !== void 0) {
         let r = resolveModel(args.model, await backend.models(dir), cfg.preferredProviders);
@@ -39302,7 +39406,8 @@ ${statusLine(rec)}`, [rec], true));
         model = cfg.readModel;
       }
       let worktree;
-      if (args.isolation) {
+      let wtPaths;
+      if (useWorktree) {
         worktree = await createWorktree(dir, `w${randomBytes2(6).toString("hex")}`);
         let links;
         try {
@@ -39318,21 +39423,27 @@ ${statusLine(rec)}`, [rec], true));
             cleanup = ` The worktree could not be removed (${e instanceof Error ? e.message : String(e)}): remove ${worktree.path} and branch ${worktree.branch} by hand.`;
           }
           throw new ToolError(
-            `isolation refused: the repository tracks symlinks that lead outside the worktree, through which an editing agent could change files elsewhere: ${links.join(", ")}. Remove or retarget them, or run read-only (no isolation).${cleanup}`
+            `worktree refused: the repository tracks symlinks that lead outside the worktree, through which an editing agent could change files elsewhere: ${links.join(", ")}. Remove or retarget them, or run read-only.${cleanup}`
           );
         }
       }
       const sessionCwd = worktree?.path ?? dir;
       let id;
       try {
+        if (worktree && backend.sandbox) {
+          wtPaths = sandboxPaths(worktree);
+          if (wtPaths) await backend.sandbox.add(wtPaths);
+        }
         id = await backend.createSession({
           cwd: sessionCwd,
           title: args.description,
-          ...worktree ? { permissions: sessionRules({ shell: cfg.editorShell ? "sandbox" : "none", allow: cfg.shellAllow }) } : {}
+          ...shell ? { permissions: sessionRules({ shell: shell.mode, allow: cfg.shellAllow }) } : {}
         });
         if (!TASK_ID.test(id)) throw new ToolError(`opencode returned an unusable session id "${id}"`);
       } catch (e) {
         if (worktree) {
+          if (wtPaths) await backend.sandbox?.remove(wtPaths).catch(() => {
+          });
           try {
             await removeWorktree(dir, worktree);
           } catch (r) {
@@ -39353,12 +39464,11 @@ ${statusLine(rec)}`, [rec], true));
         counters: { steps: 0, edits: 0, compactions: 0, nudges: 0 }
       };
       if (model !== void 0) rec.model = model;
-      if (worktree) {
-        rec.worktree = worktree;
-        rec.editorShell = cfg.editorShell;
-      }
+      if (worktree) rec.worktree = worktree;
+      if (shell) rec.shell = shell.mode;
       if (args.max_turns !== void 0) rec.maxTurns = args.max_turns;
-      const warning = worktree ? void 0 : await symlinkWarning(dir);
+      const notes = [mode === "read" ? await symlinkWarning(dir) : void 0, shell?.note, shell ? sandboxLine(shell.mode) : void 0];
+      const warning = notes.filter(Boolean).join("\n") || void 0;
       const promise2 = startRun(rec, args.prompt);
       return foreground(rec, promise2, args.run_in_background, extra, warning);
     },
@@ -39380,18 +39490,19 @@ ${statusLine(rec)}`, [rec], true));
         if (!PLUGIN_AGENTS.includes(rec.agent)) {
           throw new ToolError(`task ${id} uses ${rec.agent}, which subharness v0.1 no longer runs; start a new task with ${READER} or ${EDITOR}`);
         }
-        if (rec.agent === EDITOR && !rec.worktree) {
-          throw new ToolError(`task ${id} uses ${rec.agent} without a worktree; only ${READER} runs outside one, so start a new task with isolation: "worktree"`);
-        }
         if (!rec.worktree) checkNotBroad(rec.cwd);
+        const editing = rec.mode === "edit";
+        const shell = editing ? resolveShell(rec.shell ?? "none", cfg.server.kind, cfg) : void 0;
         await backend.start();
         await checkAgentAvailable(rec.agent, rec.cwd);
-        if (rec.worktree) {
-          await backend.setSessionPermissions(id, sessionRules({ shell: cfg.editorShell ? "sandbox" : "none", allow: cfg.shellAllow }));
-          rec.editorShell = cfg.editorShell;
+        if (shell) {
+          const paths = rec.worktree && backend.sandbox ? sandboxPaths(rec.worktree) : void 0;
+          if (paths) await backend.sandbox.add(paths);
+          await backend.setSessionPermissions(id, sessionRules({ shell: shell.mode, allow: cfg.shellAllow }));
+          rec.shell = shell.mode;
         }
         delete rec.result;
-        warning = rec.worktree ? void 0 : await symlinkWarning(rec.cwd);
+        warning = shell ? sandboxLine(shell.mode) : await symlinkWarning(rec.cwd);
         promise2 = startRun(rec, args.message);
       } finally {
         reserved.delete(id);
@@ -39523,7 +39634,7 @@ ${finalReport(rec, idLabel)}`, [rec]);
       return opResult(`Tasks:
 ${lines.join("\n")}
 
-Agent types: ${READER} (read-only, the default), ${EDITOR} (edits; needs isolation: "worktree").`, tasks);
+Agent types: ${READER} (read-only, the default), ${EDITOR} (edits; needs worktree: true or false).`, tasks);
     },
     async models(args) {
       const words = (args.filter ?? "").toLowerCase().split(/\s+/).filter(Boolean);
@@ -40115,6 +40226,8 @@ function register9(server2, ops, cfg) {
       model: external_exports.string().optional().describe('Model as "provider/model[#variant]" or loose words such as "opus 5.5" (see models)'),
       run_in_background: external_exports.boolean().optional().describe("Return a task_id at once instead of waiting"),
       isolation: external_exports.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files"),
+      worktree: external_exports.boolean().optional().describe(`${EDITOR} only: true = a new git worktree on its own branch, false = edit in cwd`),
+      shell: external_exports.enum(SHELL_MODES).optional().describe(`${EDITOR} only: none, sandbox, allowlist or unsandboxed`),
       cwd: external_exports.string().optional().describe("Project directory (default: the client's first root, else the server's directory)"),
       max_turns: external_exports.number().int().positive().optional().describe("Stop after this many model steps")
     }
@@ -40306,6 +40419,7 @@ function createServer2(deps = {}) {
     progressMs: deps.progressMs,
     stopGraceMs: deps.stopGraceMs,
     env: deps.env,
+    sandboxStatus: deps.sandboxStatus,
     argv1: process.argv[1]
   };
   const log = deps.log ?? ((line) => void process.stderr.write(`${line}

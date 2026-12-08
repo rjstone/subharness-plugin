@@ -1,5 +1,7 @@
 import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { SHELL_MODES } from "./config.ts";
+import type { ShellMode } from "./config.ts";
 
 export type TaskStatus = "queued" | "running" | "completed" | "failed" | "interrupted" | "stopped";
 
@@ -11,10 +13,10 @@ export interface TaskRecord {
   cwd: string;
   mode: "read" | "edit";
   /** gitDir: the worktree's git admin dir, found at creation; git never reads the worktree's own `.git`. */
-  worktree?: { path: string; branch: string; gitDir?: string; dotGit?: string };
+  worktree?: { path: string; branch: string; gitDir?: string; commonDir?: string; dotGit?: string };
   maxTurns?: number;
-  /** Editing tasks: whether the session rules last set gave the shell (SUBHARNESS_EDITOR_SHELL); absent = no. */
-  editorShell?: boolean;
+  /** Editing tasks: the shell mode their session rules last got. Older records' `editorShell` loads as sandbox/none. */
+  shell?: ShellMode;
   status: TaskStatus;
   createdAt: number;
   finishedAt?: number;
@@ -59,8 +61,17 @@ function validRecord(t: unknown): t is TaskRecord {
   return typeof r.id === "string" && typeof r.description === "string" && typeof r.agent === "string" &&
     typeof r.cwd === "string" && (r.mode === "read" || r.mode === "edit") && STATUSES.includes(r.status as TaskStatus) &&
     typeof r.createdAt === "number" && !!c && typeof c === "object" && COUNTERS.every((k) => typeof c[k] === "number") &&
+    (r.shell === undefined || SHELL_MODES.includes(r.shell as ShellMode)) &&
     (r.worktree === undefined || (typeof r.worktree === "object" && r.worktree !== null &&
       typeof (r.worktree as Record<string, unknown>).path === "string" && typeof (r.worktree as Record<string, unknown>).branch === "string"));
+}
+
+/** Records from before shell modes: `editorShell: true` was the sandboxed shell, false or absent no shell. */
+function upgrade(t: TaskRecord): TaskRecord {
+  const r = t as TaskRecord & { editorShell?: unknown };
+  if (r.mode === "edit" && r.shell === undefined) r.shell = r.editorShell === true ? "sandbox" : "none";
+  delete r.editorShell;
+  return r;
 }
 
 const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -188,7 +199,7 @@ export class TaskRegistry {
     const out = new Map<string, TaskRecord>();
     try {
       const list = (JSON.parse(readFileSync(this.#file, "utf8")) as { tasks?: unknown })?.tasks;
-      if (Array.isArray(list)) for (const t of list) if (validRecord(t)) out.set(t.id, t);
+      if (Array.isArray(list)) for (const t of list) if (validRecord(t)) out.set(t.id, upgrade(t));
     } catch {
       // missing or corrupt: empty
     }

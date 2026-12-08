@@ -36,7 +36,15 @@ export interface IntegrationInfo { id: string; name: string; envNames: string[];
 /** What opencode reports about configuration, reduced field by field so no secret can travel with it. */
 export interface ConfigFacts { version?: string; providers: ProviderInfo[]; integrations: IntegrationInfo[]; configDirs: string[]; configFiles: string[] }
 
+/** Extra write paths of the OS sandbox around the shell (the private server only). */
+export interface SandboxPaths {
+  add(paths: string[]): Promise<void>;
+  remove(paths: string[]): Promise<void>;
+}
+
 export interface Backend {
+  /** The private server's sandbox config; undefined where subharness adds no sandbox (shared and URL servers). */
+  sandbox?: SandboxPaths;
   /** Idempotent. In private mode spawns the server; rejects with BackendUnavailable. */
   start(): Promise<void>;
   /** Kills the private server's process group; resolves once it has exited. */

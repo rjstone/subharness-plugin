@@ -1,8 +1,9 @@
 // A scripted Backend for the tool tests: each prompt finishes after `delayMs` with `steps` step events.
-import type { Backend, BackendEvent, ConfigFacts, ModelInfo, PermissionRule } from "../src/backend.ts";
+import type { Backend, BackendEvent, ConfigFacts, ModelInfo, PermissionRule, SandboxPaths } from "../src/backend.ts";
 
 export class FakeBackend implements Backend {
   startError?: Error;
+  sandbox?: SandboxPaths;
   delayMs = 0;
   steps = 2;
   reply = "the report";

@@ -8,11 +8,13 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
 import type { ServerNotification, ServerRequest } from "@modelcontextprotocol/sdk/types.js";
 import type { Backend } from "./backend.ts";
-import type { Config } from "./config.ts";
+import type { Config, ShellMode } from "./config.ts";
 import type { Limiter } from "./limiter.ts";
 import { sessionRules } from "./agents.ts";
 import { configReport } from "./configop.ts";
 import { resolveModel } from "./models.ts";
+import { hostSandboxStatus, worktreeGitPaths } from "./sandbox.ts";
+import type { SandboxStatus } from "./sandbox.ts";
 import { BackendUnavailable } from "./opencode.ts";
 import { broadDirProblem, resolveProjectDir } from "./project.ts";
 import type { TaskRecord, TaskRegistry } from "./registry.ts";
@@ -34,6 +36,8 @@ export interface ToolDeps {
   env?: NodeJS.ProcessEnv;
   /** The server script's path, for the `auth` command `config` prints (default process.argv[1]). */
   argv1?: string;
+  /** Whether the OS sandbox can work here (default: probed once per process). */
+  sandboxStatus?: () => SandboxStatus;
 }
 
 /** A run in this process. Once `detached` (stop gave up on it), it no longer writes the task's record. */
@@ -63,7 +67,51 @@ export type ToolResult = { content: { type: "text"; text: string }[]; isError?: 
 
 export interface AgentArgs {
   prompt: string; description: string; subagent_type?: string; model?: string; run_in_background?: boolean;
-  isolation?: "worktree"; cwd?: string; max_turns?: number;
+  /** Editors: true = a new git worktree, false = work in cwd. Ignored for readers. */
+  worktree?: boolean;
+  /** Editors' shell mode (default: sandbox on the private server, none elsewhere). Ignored for readers. */
+  shell?: ShellMode;
+  /** Old alias of `worktree: true`, kept until every shape passes `worktree`. */
+  isolation?: "worktree";
+  cwd?: string; max_turns?: number;
+}
+
+const NOT_OURS = "this opencode server is not subharness's own private server";
+
+/**
+ * The shell mode an editor gets: `requested`, or the default (sandbox on the private server, none on a shared or URL
+ * server, which subharness uses as the user configured it). Throws a ToolError for a mode the server or the
+ * settings don't allow; `note` is a line for the result when the default was chosen for a reason worth saying.
+ */
+export function resolveShell(requested: ShellMode | undefined, kind: "private" | "shared" | "url", cfg: Config): { mode: ShellMode; note?: string } {
+  let note: string | undefined;
+  let mode = requested;
+  if (mode === undefined) {
+    if (kind === "private") mode = cfg.shellModes.includes("sandbox") ? "sandbox" : "none";
+    else {
+      mode = "none";
+      note = `Shell: none (the default here): ${NOT_OURS}, so subharness can't add its sandbox and uses the server as you configured it.`;
+    }
+  }
+  if (mode === "sandbox" && kind !== "private") {
+    throw new ToolError(`shell: "sandbox" is not available: ${NOT_OURS}, so the sandbox can't be added to it; subharness uses it as you configured it. Use shell "none", "allowlist" or "unsandboxed"`);
+  }
+  if (mode === "unsandboxed" && kind === "private") {
+    throw new ToolError(`shell: "unsandboxed" is refused: subharness's private opencode server is always sandboxed; use shell "sandbox" or "allowlist"`);
+  }
+  if (!cfg.shellModes.includes(mode)) {
+    throw new ToolError(`shell: "${mode}" is not allowed by SUBHARNESS_SHELL_MODES (allowed: ${cfg.shellModes.join(", ")})`);
+  }
+  if (mode === "allowlist" && !cfg.shellAllow.length) {
+    throw new ToolError(`shell: "allowlist" needs SUBHARNESS_SHELL_ALLOW (a comma list of shell command patterns), which is empty`);
+  }
+  return note ? { mode, note } : { mode };
+}
+
+/** The git paths a worktree's shell must write, for the sandbox (gitDir is `<common>/worktrees/<id>`). */
+function sandboxPaths(wt: { gitDir?: string; commonDir?: string }): string[] | undefined {
+  if (!wt.gitDir) return undefined;
+  return worktreeGitPaths(wt.commonDir ?? dirname(dirname(wt.gitDir)), basename(wt.gitDir));
 }
 
 /** `text` is the report the generic tools return; `background` is true when the call returned before the task finished. */
@@ -328,21 +376,29 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
     };
   };
 
+  /** One line when a sandboxed shell mode will run without the OS sandbox (permissive mode). */
+  const sandboxLine = (mode: ShellMode): string | undefined => {
+    if (cfg.server.kind !== "private" || (mode !== "sandbox" && mode !== "allowlist")) return undefined;
+    const st = (deps.sandboxStatus ?? (() => hostSandboxStatus(cfg.server.kind)))();
+    return st.state === "unavailable" ? `Warning: the shell runs without OS sandboxing: ${st.why} (the sandbox is in permissive mode).` : undefined;
+  };
+
   return {
     async agent(args: AgentArgs, extra: Extra): Promise<OpResult> {
-      const agent = args.subagent_type ?? (args.isolation ? EDITOR : READER);
+      const wantWorktree = args.worktree ?? (args.isolation === "worktree" ? true : undefined);
+      const agent = args.subagent_type ?? (wantWorktree ? EDITOR : READER);
       if (!PLUGIN_AGENTS.includes(agent)) {
         throw new ToolError(
-          `subagent_type "${agent}" is not available: subharness v0.1 runs only ${READER} (read-only) and ${EDITOR} ` +
-          `(with isolation: "worktree"), whose permissions it sets itself; opencode's own agents can't be confined reliably`,
+          `subagent_type "${agent}" is not available: subharness runs only ${READER} (read-only) and ${EDITOR} ` +
+          `(with worktree: true or false), whose permissions it sets itself; opencode's own agents can't be confined reliably`,
         );
       }
-      if (agent === READER && args.isolation) {
-        throw new ToolError(`${READER} is read-only and needs no worktree; drop isolation, or use ${EDITOR} to change files`);
+      // Readers ignore worktree and shell.
+      const editing = agent === EDITOR;
+      if (editing && wantWorktree === undefined) {
+        throw new ToolError(`${EDITOR} changes files: set worktree: true to run it in a new git worktree on its own branch, or worktree: false to let it work in cwd`);
       }
-      if (agent === EDITOR && !args.isolation) {
-        throw new ToolError(`${EDITOR} changes files; set isolation: "worktree" to run it in its own git worktree (only ${READER} runs without isolation)`);
-      }
+      const useWorktree = editing && wantWorktree === true;
       if (args.cwd !== undefined) {
         let isDir = false;
         try { isDir = statSync(args.cwd).isDirectory(); } catch { /* missing */ }
@@ -351,12 +407,27 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
       const dir = resolveProjectDir(args.cwd, await roots(), deps.processCwd);
       if (!dir) throw new ToolError("no usable project directory: pass cwd");
       checkNotBroad(dir);
-      if (args.isolation && !(await isGitWorkTree(dir))) {
-        throw new ToolError(`isolation: "worktree" needs a git work tree, and ${dir} is not inside one; run read-only (no isolation) or pick a git repository as cwd`);
+      const shell = editing ? resolveShell(args.shell, cfg.server.kind, cfg) : undefined;
+      if (useWorktree && !(await isGitWorkTree(dir))) {
+        throw new ToolError(`worktree: true needs a git work tree, and ${dir} is not inside one; use worktree: false to edit in place, or pick a git repository as cwd`);
+      }
+      if (editing && !useWorktree && (await isGitWorkTree(dir))) {
+        let links: string[];
+        try {
+          links = await projectOutwardSymlinks(dir);
+        } catch (e) {
+          links = [`(could not check: ${e instanceof Error ? e.message : String(e)})`];
+        }
+        if (links.length) {
+          throw new ToolError(
+            `editing refused: the project tracks symlinks that lead outside it, through which an editing agent could change files elsewhere: ${links.join(", ")}. ` +
+            "Remove or retarget them, or run read-only.",
+          );
+        }
       }
       await backend.start();
       await checkAgentAvailable(agent, dir);
-      const mode: TaskRecord["mode"] = agent === READER ? "read" : "edit";
+      const mode: TaskRecord["mode"] = editing ? "edit" : "read";
       let model: string | undefined;
       if (args.model !== undefined) {
         let r = resolveModel(args.model, await backend.models(dir), cfg.preferredProviders);
@@ -372,7 +443,8 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
         model = cfg.readModel;
       }
       let worktree: Worktree | undefined;
-      if (args.isolation) {
+      let wtPaths: string[] | undefined;
+      if (useWorktree) {
         worktree = await createWorktree(dir, `w${randomBytes(6).toString("hex")}`);
         let links: string[];
         try {
@@ -386,21 +458,27 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
             cleanup = ` The worktree could not be removed (${e instanceof Error ? e.message : String(e)}): remove ${worktree.path} and branch ${worktree.branch} by hand.`;
           }
           throw new ToolError(
-            `isolation refused: the repository tracks symlinks that lead outside the worktree, through which an editing agent could change files elsewhere: ${links.join(", ")}.` +
-            ` Remove or retarget them, or run read-only (no isolation).${cleanup}`,
+            `worktree refused: the repository tracks symlinks that lead outside the worktree, through which an editing agent could change files elsewhere: ${links.join(", ")}.` +
+            ` Remove or retarget them, or run read-only.${cleanup}`,
           );
         }
       }
       const sessionCwd = worktree?.path ?? dir;
       let id: string;
       try {
+        // The sandbox must list the worktree's git paths before its first session opens the directory.
+        if (worktree && backend.sandbox) {
+          wtPaths = sandboxPaths(worktree);
+          if (wtPaths) await backend.sandbox.add(wtPaths);
+        }
         id = await backend.createSession({
-          cwd: sessionCwd, title: args.description, ...(worktree ? { permissions: sessionRules({ shell: cfg.editorShell ? "sandbox" : "none", allow: cfg.shellAllow }) } : {}),
+          cwd: sessionCwd, title: args.description, ...(shell ? { permissions: sessionRules({ shell: shell.mode, allow: cfg.shellAllow }) } : {}),
         });
         if (!TASK_ID.test(id)) throw new ToolError(`opencode returned an unusable session id "${id}"`);
       } catch (e) {
         // No task record will show the worktree, so remove it (and its branch) now.
         if (worktree) {
+          if (wtPaths) await backend.sandbox?.remove(wtPaths).catch(() => {});
           try { await removeWorktree(dir, worktree); } catch (r) {
             const why = r instanceof Error ? r.message : String(r);
             throw new ToolError(`${e instanceof Error ? e.message : String(e)}. The worktree could not be removed (${why}): remove ${worktree.path} and branch ${worktree.branch} by hand.`);
@@ -413,9 +491,11 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
         counters: { steps: 0, edits: 0, compactions: 0, nudges: 0 },
       };
       if (model !== undefined) rec.model = model;
-      if (worktree) { rec.worktree = worktree; rec.editorShell = cfg.editorShell; }
+      if (worktree) rec.worktree = worktree;
+      if (shell) rec.shell = shell.mode;
       if (args.max_turns !== undefined) rec.maxTurns = args.max_turns;
-      const warning = worktree ? undefined : await symlinkWarning(dir);
+      const notes = [mode === "read" ? await symlinkWarning(dir) : undefined, shell?.note, shell ? sandboxLine(shell.mode) : undefined];
+      const warning = notes.filter(Boolean).join("\n") || undefined;
       const promise = startRun(rec, args.prompt);
       return foreground(rec, promise, args.run_in_background, extra, warning);
     },
@@ -439,20 +519,22 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
         if (!PLUGIN_AGENTS.includes(rec.agent)) {
           throw new ToolError(`task ${id} uses ${rec.agent}, which subharness v0.1 no longer runs; start a new task with ${READER} or ${EDITOR}`);
         }
-        if (rec.agent === EDITOR && !rec.worktree) {
-          throw new ToolError(`task ${id} uses ${rec.agent} without a worktree; only ${READER} runs outside one, so start a new task with isolation: "worktree"`);
-        }
         if (!rec.worktree) checkNotBroad(rec.cwd);
+        const editing = rec.mode === "edit";
+        // Resume reuses the stored mode, re-checked against today's settings (SUBHARNESS_SHELL_MODES above all).
+        const shell = editing ? resolveShell(rec.shell ?? "none", cfg.server.kind, cfg) : undefined;
         await backend.start();
         await checkAgentAvailable(rec.agent, rec.cwd);
-        if (rec.worktree) {
-          // The session keeps the rules it was created with: set today's, so a change of SUBHARNESS_EDITOR_SHELL
-          // (turning the shell off, above all) reaches tasks started before it.
-          await backend.setSessionPermissions(id, sessionRules({ shell: cfg.editorShell ? "sandbox" : "none", allow: cfg.shellAllow }));
-          rec.editorShell = cfg.editorShell;
+        if (shell) {
+          // This process's sandbox may not list the worktree yet (a new server since the task started).
+          const paths = rec.worktree && backend.sandbox ? sandboxPaths(rec.worktree) : undefined;
+          if (paths) await backend.sandbox!.add(paths);
+          // The session keeps the rules it was created with: set today's, so a change of settings reaches it.
+          await backend.setSessionPermissions(id, sessionRules({ shell: shell.mode, allow: cfg.shellAllow }));
+          rec.shell = shell.mode;
         }
         delete rec.result;
-        warning = rec.worktree ? undefined : await symlinkWarning(rec.cwd);
+        warning = (shell ? sandboxLine(shell.mode) : await symlinkWarning(rec.cwd));
         promise = startRun(rec, args.message);
       } finally {
         reserved.delete(id);
@@ -581,7 +663,7 @@ export function createOps(server: McpServer, deps: ToolDeps): Ops {
       const lines = tasks.length
         ? tasks.map((t) => `- ${statusLine(t)} | ${t.agent}${t.model ? ` on ${t.model}` : ""} | ${t.description} | ${new Date(t.createdAt).toISOString()}`)
         : ["No tasks."];
-      return opResult(`Tasks:\n${lines.join("\n")}\n\nAgent types: ${READER} (read-only, the default), ${EDITOR} (edits; needs isolation: "worktree").`, tasks);
+      return opResult(`Tasks:\n${lines.join("\n")}\n\nAgent types: ${READER} (read-only, the default), ${EDITOR} (edits; needs worktree: true or false).`, tasks);
     },
 
     async models(args: { filter?: string }): Promise<OpResult> {

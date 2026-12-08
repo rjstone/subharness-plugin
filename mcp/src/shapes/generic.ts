@@ -1,7 +1,8 @@
 // The generic shape: subharness's own six tools (agent, send_message, wait, stop, list, models).
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { Config } from "../config.ts";
+import { SHELL_MODES } from "../config.ts";
+import type { Config, ShellMode } from "../config.ts";
 import { EDITOR, READER, failed, tool } from "../ops.ts";
 import type { AgentArgs, OpResult, Ops, ToolResult } from "../ops.ts";
 import { registerModels } from "./common.ts";
@@ -25,6 +26,8 @@ function register(server: McpServer, ops: Ops, cfg: Config): void {
       model: z.string().optional().describe('Model as "provider/model[#variant]" or loose words such as "opus 5.5" (see models)'),
       run_in_background: z.boolean().optional().describe("Return a task_id at once instead of waiting"),
       isolation: z.enum(["worktree"]).optional().describe("Run in a new git worktree so the subagent may edit files"),
+      worktree: z.boolean().optional().describe(`${EDITOR} only: true = a new git worktree on its own branch, false = edit in cwd`),
+      shell: z.enum(SHELL_MODES as [ShellMode, ...ShellMode[]]).optional().describe(`${EDITOR} only: none, sandbox, allowlist or unsandboxed`),
       cwd: z.string().optional().describe("Project directory (default: the client's first root, else the server's directory)"),
       max_turns: z.number().int().positive().optional().describe("Stop after this many model steps"),
     },

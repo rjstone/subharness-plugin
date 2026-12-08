@@ -20,8 +20,6 @@ export interface Config {
   maxNudges: number;
   maxTasks: number;
   lowPriority: boolean;
-  /** Give editing agents (run with isolation) a shell. Off: opencode can't keep shell commands in the worktree. */
-  editorShell: boolean;
   /** Shell modes an agent may ask for (SUBHARNESS_SHELL_MODES). */
   shellModes: ShellMode[];
   /** Command patterns the `allowlist` mode adds (SUBHARNESS_SHELL_ALLOW). */
@@ -156,7 +154,6 @@ export function loadConfig(
     maxNudges: int(env, "SUBHARNESS_MAX_NUDGES", 4),
     maxTasks: int(env, "SUBHARNESS_MAX_TASKS", 4),
     lowPriority: bool(env, "SUBHARNESS_LOW_PRIORITY", true),
-    editorShell: bool(env, "SUBHARNESS_EDITOR_SHELL", false),
     shellModes: shellModes(env),
     shellAllow: (str(env, "SUBHARNESS_SHELL_ALLOW") ?? "").split(",").map((s) => s.trim()).filter(Boolean),
     legacyEditorShell: str(env, "SUBHARNESS_EDITOR_SHELL") !== undefined,
