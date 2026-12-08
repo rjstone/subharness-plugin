@@ -4,7 +4,7 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { authHint } from "./authcmd.ts";
 import type { ConfigFacts, ModelInfo } from "./backend.ts";
 import type { ToolDeps } from "./ops.ts";
@@ -142,7 +142,10 @@ function legacyLines(cfg: ToolDeps["cfg"], platform: NodeJS.Platform = process.p
   const from = join(old, "opencode", "data", "opencode", "auth.json");
   if (existsSync(from)) {
     const to = join(cfg.dirs.server.XDG_DATA_HOME, "opencode", "auth.json");
-    const cmd = platform === "win32" ? `copy "${from}" "${to}"` : `cp '${from.replace(/'/g, "'\\''")}' '${to.replace(/'/g, "'\\''")}'`;
+    const dir = dirname(to);
+    const q = (v: string) => `'${v.replace(/'/g, "'\\''")}'`;
+    // The folder exists only once the private server has started: create it first.
+    const cmd = platform === "win32" ? `(if not exist "${dir}" mkdir "${dir}") && copy "${from}" "${to}"` : `mkdir -p ${q(dir)} && cp ${q(from)} ${q(to)}`;
     out.push(`saved keys are still in the old folder ${old}; subharness no longer reads them. To keep them (overwrites any keys saved since): ${cmd}`);
   }
   if (existsSync(join(old, "tasks.json"))) out.push(`an old task list (tasks.json) is in ${old}; its tasks are not shown. Delete it when you no longer need it`);

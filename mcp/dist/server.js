@@ -38662,13 +38662,13 @@ function shapeFromClientInfo(name) {
 import { randomBytes as randomBytes2 } from "node:crypto";
 import { realpathSync as realpathSync3, statSync as statSync4 } from "node:fs";
 import { homedir as homedir4 } from "node:os";
-import { basename as basename2, dirname as dirname2, join as join7, resolve as resolve3, sep as sep3 } from "node:path";
+import { basename as basename2, dirname as dirname3, join as join7, resolve as resolve3, sep as sep3 } from "node:path";
 
 // src/configop.ts
 import { execFile as execFile2 } from "node:child_process";
 import { existsSync as existsSync4 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
-import { join as join6 } from "node:path";
+import { dirname as dirname2, join as join6 } from "node:path";
 var KNOWN_SETTINGS = /* @__PURE__ */ new Set([
   "SUBHARNESS_ALLOW_BROAD_DIR",
   "SUBHARNESS_CLIENT_TYPE",
@@ -38785,7 +38785,9 @@ function legacyLines(cfg, platform = process.platform) {
   const from = join6(old, "opencode", "data", "opencode", "auth.json");
   if (existsSync4(from)) {
     const to = join6(cfg.dirs.server.XDG_DATA_HOME, "opencode", "auth.json");
-    const cmd = platform === "win32" ? `copy "${from}" "${to}"` : `cp '${from.replace(/'/g, "'\\''")}' '${to.replace(/'/g, "'\\''")}'`;
+    const dir = dirname2(to);
+    const q = (v) => `'${v.replace(/'/g, "'\\''")}'`;
+    const cmd = platform === "win32" ? `(if not exist "${dir}" mkdir "${dir}") && copy "${from}" "${to}"` : `mkdir -p ${q(dir)} && cp ${q(from)} ${q(to)}`;
     out.push(`saved keys are still in the old folder ${old}; subharness no longer reads them. To keep them (overwrites any keys saved since): ${cmd}`);
   }
   if (existsSync4(join6(old, "tasks.json"))) out.push(`an old task list (tasks.json) is in ${old}; its tasks are not shown. Delete it when you no longer need it`);
@@ -38958,7 +38960,7 @@ function pathForms(p) {
       const real2 = join7(realpathSync3(head), ...tail);
       return real2 === abs ? [abs] : [abs, real2];
     } catch {
-      const up = dirname2(head);
+      const up = dirname3(head);
       if (up === head) return [abs];
       tail.unshift(basename2(head));
       head = up;

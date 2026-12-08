@@ -147,7 +147,7 @@ test("config notes keys and tasks left in the old plugin data folder, with a cop
   const t = await setup({ SUBHARNESS_LEGACY_DIR: legacy });
   try {
     const { text } = await t.call("config");
-    assert.ok(text.includes(`cp '${join(legacy, "opencode", "data", "opencode", "auth.json")}' '${join(t.stateDir, "opencode", "data", "opencode", "auth.json")}'`), text);
+    assert.ok(text.includes(`mkdir -p '${join(t.stateDir, "opencode", "data", "opencode")}' && cp '${join(legacy, "opencode", "data", "opencode", "auth.json")}' '${join(t.stateDir, "opencode", "data", "opencode", "auth.json")}'`), text);
     assert.match(text, /tasks\.json/);
     assert.ok(!text.includes("SECRET-VALUE"));
   } finally { await t.close(); }
