@@ -14,6 +14,7 @@ import type { ProviderRow } from "./configreport.ts";
 import { filteredKeyNames, opencodeEnv } from "./env.ts";
 import { privateServerEnv } from "./opencode.ts";
 import { findExecutable } from "./process.ts";
+import { hostSandboxStatus } from "./sandbox.ts";
 
 /** The settings subharness reads (config.ts, client.ts); any other SUBHARNESS_* variable is listed by name only. */
 const KNOWN_SETTINGS = new Set([
@@ -111,6 +112,10 @@ export async function configReport(deps: ToolDeps, a: ConfigArgs): Promise<strin
   }
 
   return formatReport({
+    shell: {
+      modes: cfg.shellModes, allow: cfg.shellAllow, platform: process.platform, legacyEditorShell: cfg.legacyEditorShell,
+      sandbox: (deps.sandboxStatus ?? (() => hostSandboxStatus(cfg.server.kind)))(),
+    },
     settings,
     binary: cfg.opencodeBin,
     version: facts?.version,

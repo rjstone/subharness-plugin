@@ -2,6 +2,8 @@
 // no secret can enter here: the inputs are names, ids, counts and booleans (see ConfigFacts in backend.ts).
 import { join } from "node:path";
 import type { IntegrationInfo, ProviderInfo } from "./backend.ts";
+import type { ShellMode } from "./config.ts";
+import type { SandboxStatus } from "./sandbox.ts";
 
 /** One status per provider; precedence: a connection, then a key in the config, then expected variables, then none. */
 export function providerStatus(p: ProviderInfo, i: IntegrationInfo | undefined): string {
@@ -54,6 +56,37 @@ export function parseDebugPaths(text: string): string | undefined {
   return m ? m[1] : undefined;
 }
 
+export interface ShellFacts {
+  modes: ShellMode[];
+  allow: string[];
+  sandbox: SandboxStatus;
+  platform: NodeJS.Platform;
+  /** SUBHARNESS_EDITOR_SHELL is set. */
+  legacyEditorShell: boolean;
+}
+
+/** The fix hint for an unavailable sandbox, by platform. */
+function sandboxFix(platform: NodeJS.Platform): string {
+  if (platform === "win32") return "the sandbox is not available on Windows";
+  if (platform === "darwin") return "sandbox-exec is missing; it ships with macOS, so check that /usr/bin is on PATH";
+  return "install bubblewrap and socat (for example apt install bubblewrap socat); on Ubuntu 24.04 and later an AppArmor rule must also allow unprivileged user namespaces for bwrap";
+}
+
+function shellLines(sh: ShellFacts): string[] {
+  const out = ["", "Shell"];
+  out.push(`- modes allowed (SUBHARNESS_SHELL_MODES): ${sh.modes.join(", ")}`);
+  out.push(`- allow list (SUBHARNESS_SHELL_ALLOW): ${sh.allow.length ? sh.allow.join(", ") : "empty"}`);
+  const st = sh.sandbox;
+  if (st.state === "active") out.push("- sandbox: active");
+  else if (st.state === "not-loaded") out.push(`- sandbox: not loaded: ${st.why}`);
+  else {
+    out.push(`- sandbox: unavailable: ${st.why}`);
+    out.push(`- the shell runs without OS sandboxing in permissive mode until this is fixed: ${sandboxFix(sh.platform)}. The subharness-setup skill walks through it.`);
+  }
+  if (sh.legacyEditorShell) out.push("- SUBHARNESS_EDITOR_SHELL is no longer used; use SUBHARNESS_SHELL_MODES and the `shell` parameter of the agent tool.");
+  return out;
+}
+
 export interface ProviderRow { id: string; name: string; models: number; status: string }
 
 export interface ReportInput {
@@ -83,6 +116,8 @@ export interface ReportInput {
   /** The terminal commands that add a key and copy saved keys (private mode only). */
   authLogin?: string;
   authImport?: string;
+  /** Shell modes, allow list, sandbox status. */
+  shell?: ShellFacts;
 }
 
 const SNIPPET = `{
@@ -111,6 +146,8 @@ export function formatReport(i: ReportInput): string {
   out.push(...i.layers.map((l) => `- ${l}`));
   if (i.privateDirs) out.push(`- private server data: ${i.privateDirs.data} (keys saved with the auth command live here); state: ${i.privateDirs.state}`);
   if (i.legacy?.length) out.push("", "Left in the old folder", ...i.legacy.map((l) => `- ${l}`));
+
+  if (i.shell) out.push(...shellLines(i.shell));
 
   if (i.filtered.length) {
     out.push("", "Environment");

@@ -37683,6 +37683,25 @@ function parseDebugPaths(text3) {
   const m = /^\s*config\s+(\S.*?)\s*$/m.exec(text3);
   return m ? m[1] : void 0;
 }
+function sandboxFix(platform) {
+  if (platform === "win32") return "the sandbox is not available on Windows";
+  if (platform === "darwin") return "sandbox-exec is missing; it ships with macOS, so check that /usr/bin is on PATH";
+  return "install bubblewrap and socat (for example apt install bubblewrap socat); on Ubuntu 24.04 and later an AppArmor rule must also allow unprivileged user namespaces for bwrap";
+}
+function shellLines(sh) {
+  const out = ["", "Shell"];
+  out.push(`- modes allowed (SUBHARNESS_SHELL_MODES): ${sh.modes.join(", ")}`);
+  out.push(`- allow list (SUBHARNESS_SHELL_ALLOW): ${sh.allow.length ? sh.allow.join(", ") : "empty"}`);
+  const st = sh.sandbox;
+  if (st.state === "active") out.push("- sandbox: active");
+  else if (st.state === "not-loaded") out.push(`- sandbox: not loaded: ${st.why}`);
+  else {
+    out.push(`- sandbox: unavailable: ${st.why}`);
+    out.push(`- the shell runs without OS sandboxing in permissive mode until this is fixed: ${sandboxFix(sh.platform)}. The subharness-setup skill walks through it.`);
+  }
+  if (sh.legacyEditorShell) out.push("- SUBHARNESS_EDITOR_SHELL is no longer used; use SUBHARNESS_SHELL_MODES and the `shell` parameter of the agent tool.");
+  return out;
+}
 var SNIPPET = `{
   "$schema": "https://opencode.ai/config.json",
   "providers": {
@@ -37707,6 +37726,7 @@ function formatReport(i) {
   out.push(...i.layers.map((l) => `- ${l}`));
   if (i.privateDirs) out.push(`- private server data: ${i.privateDirs.data} (keys saved with the auth command live here); state: ${i.privateDirs.state}`);
   if (i.legacy?.length) out.push("", "Left in the old folder", ...i.legacy.map((l) => `- ${l}`));
+  if (i.shell) out.push(...shellLines(i.shell));
   if (i.filtered.length) {
     out.push("", "Environment");
     out.push(`- set here but not passed to opencode, although a provider expects it: ${i.filtered.join(", ")}. To pass one on, add its name to SUBHARNESS_PASS_ENV (names only, comma separated).`);
@@ -38963,6 +38983,13 @@ async function configReport(deps, a) {
     }
   }
   return formatReport({
+    shell: {
+      modes: cfg.shellModes,
+      allow: cfg.shellAllow,
+      platform: process.platform,
+      legacyEditorShell: cfg.legacyEditorShell,
+      sandbox: (deps.sandboxStatus ?? (() => hostSandboxStatus(cfg.server.kind)))()
+    },
     settings,
     binary: cfg.opencodeBin,
     version: facts?.version,

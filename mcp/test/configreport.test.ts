@@ -87,3 +87,38 @@ test("formatReport: sections, auth command only for a private server, snippet na
   assert.match(formatReport({ ...base, filtered: ["CORP_KEY"] }), /Environment\n- set here but not passed to opencode.*: CORP_KEY\./);
   assert.match(formatReport({ ...base, unavailable: "opencode was not found" }), /not available: opencode was not found/);
 });
+
+const shellBase = {
+  settings: [], binary: "opencode", mode: "private" as const, layers: [], filtered: [], providers: [], others: 0,
+};
+
+test("report shows shell modes and allow list", () => {
+  const r = formatReport({ ...shellBase, shell: { modes: ["none", "sandbox", "allowlist"], allow: ["git *", "ls"], sandbox: { state: "active" }, platform: "linux", legacyEditorShell: false } });
+  assert.match(r, /Shell\n- modes allowed \(SUBHARNESS_SHELL_MODES\): none, sandbox, allowlist/);
+  assert.match(r, /allow list \(SUBHARNESS_SHELL_ALLOW\): git \*, ls/);
+  const empty = formatReport({ ...shellBase, shell: { modes: ["none"], allow: [], sandbox: { state: "active" }, platform: "linux", legacyEditorShell: false } });
+  assert.match(empty, /allow list \(SUBHARNESS_SHELL_ALLOW\): empty/);
+});
+
+test("report shows sandbox status", () => {
+  const s = (sandbox: import("../src/sandbox.ts").SandboxStatus, platform: NodeJS.Platform = "linux") =>
+    formatReport({ ...shellBase, shell: { modes: ["sandbox"], allow: [], sandbox, platform, legacyEditorShell: false } });
+  assert.match(s({ state: "active" }), /sandbox: active/);
+  assert.match(s({ state: "not-loaded", why: "only the private server" }), /sandbox: not loaded: only the private server/);
+  const lin = s({ state: "unavailable", why: "bwrap missing" });
+  assert.match(lin, /sandbox: unavailable: bwrap missing/);
+  assert.match(lin, /without OS sandboxing in permissive mode/);
+  assert.match(lin, /install bubblewrap and socat/);
+  assert.match(lin, /AppArmor/);
+  assert.match(lin, /subharness-setup/);
+  assert.match(s({ state: "unavailable", why: "x" }, "darwin"), /sandbox-exec/);
+  assert.match(s({ state: "unavailable", why: "x" }, "win32"), /not available on Windows/);
+});
+
+test("legacy editor shell notice", () => {
+  const r = formatReport({ ...shellBase, shell: { modes: ["none"], allow: [], sandbox: { state: "active" }, platform: "linux", legacyEditorShell: true } });
+  assert.match(r, /SUBHARNESS_EDITOR_SHELL is no longer used/);
+  assert.match(r, /SUBHARNESS_SHELL_MODES/);
+  assert.match(r, /`shell` parameter/);
+  assert.ok(!formatReport({ ...shellBase, shell: { modes: ["none"], allow: [], sandbox: { state: "active" }, platform: "linux", legacyEditorShell: false } }).includes("EDITOR_SHELL"));
+});
