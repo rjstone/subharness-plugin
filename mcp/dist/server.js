@@ -40500,7 +40500,7 @@ function registerTools(server2, deps, shape = "generic") {
 
 // src/server.ts
 function serverVersion() {
-  if (true) return "0.4.0";
+  if (true) return "0.5.0";
   const url2 = new URL("../../plugin.config.json", import.meta.url);
   return JSON.parse(readFileSync5(url2, "utf8")).version;
 }
