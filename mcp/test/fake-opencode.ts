@@ -203,6 +203,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     OPENCODE_CONFIG_CONTENT: process.env.OPENCODE_CONFIG_CONTENT,
     OPENCODE_DISABLE_PROJECT_CONFIG: process.env.OPENCODE_DISABLE_PROJECT_CONFIG,
     OPENCODE_CONFIG_PROJECT_DISABLE: process.env.OPENCODE_CONFIG_PROJECT_DISABLE,
+    OPENCODE_CONFIG: process.env.OPENCODE_CONFIG,
     hasPassword: Boolean(process.env.OPENCODE_PASSWORD),
     envKeys: Object.keys(process.env),
   };

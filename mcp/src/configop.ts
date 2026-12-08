@@ -12,13 +12,13 @@ import { errorText } from "./ops.ts";
 import { catalogueLines, configFilePath, formatReport, parseDebugPaths, providerStatus, redactUrl } from "./configreport.ts";
 import type { ProviderRow } from "./configreport.ts";
 import { filteredKeyNames, opencodeEnv } from "./env.ts";
-import { privateServerDirs } from "./opencode.ts";
+import { privateServerEnv } from "./opencode.ts";
 import { findExecutable } from "./process.ts";
 
 /** The settings subharness reads (config.ts, client.ts); any other SUBHARNESS_* variable is listed by name only. */
 const KNOWN_SETTINGS = new Set([
   "SUBHARNESS_ALLOW_BROAD_DIR", "SUBHARNESS_CLIENT_TYPE", "SUBHARNESS_EDITOR_SHELL", "SUBHARNESS_FOREGROUND_SECONDS",
-  "SUBHARNESS_HTTP_TIMEOUT_MS", "SUBHARNESS_IDLE_TIMEOUT", "SUBHARNESS_LOOP_COMPACTIONS", "SUBHARNESS_LOW_PRIORITY",
+  "SUBHARNESS_HTTP_TIMEOUT_MS", "SUBHARNESS_IDLE_TIMEOUT", "SUBHARNESS_LEGACY_DIR", "SUBHARNESS_LOOP_COMPACTIONS", "SUBHARNESS_LOW_PRIORITY",
   "SUBHARNESS_MAX_NUDGES", "SUBHARNESS_MAX_OUTPUT", "SUBHARNESS_MAX_TASKS", "SUBHARNESS_MODEL", "SUBHARNESS_OPENCODE_BIN",
   "SUBHARNESS_PASS_ENV", "SUBHARNESS_PREFERRED_PROVIDERS", "SUBHARNESS_READ_MODEL", "SUBHARNESS_READ_STEPS",
   "SUBHARNESS_SERVER", "SUBHARNESS_STALL_STEPS", "SUBHARNESS_STATE_DIR", "SUBHARNESS_TIMEOUT",
@@ -33,7 +33,7 @@ export interface ConfigArgs { provider?: string; all?: boolean }
 function debugConfigDir(deps: ToolDeps, env: NodeJS.ProcessEnv): Promise<string | undefined> {
   const { cfg } = deps;
   if (!findExecutable(cfg.opencodeBin, env)) return Promise.resolve(undefined);
-  const childEnv = { ...opencodeEnv(env, cfg), ...privateServerDirs(join(cfg.stateDir, "opencode")) };
+  const childEnv = { ...opencodeEnv(env, cfg), ...privateServerEnv(cfg) };
   return new Promise((resolve) => {
     execFile(cfg.opencodeBin, ["debug", "paths"], { env: childEnv, timeout: 10_000, encoding: "utf8" }, (err, stdout) => {
       resolve(err ? undefined : parseDebugPaths(stdout));
@@ -71,17 +71,22 @@ export async function configReport(deps: ToolDeps, a: ConfigArgs): Promise<strin
       guess = true;
     }
   }
-  const configFile = configDir
-    ? configFilePath(configDir, (p) => (facts?.configFiles.includes(p) ?? false) || (priv && existsSync(p)))
-    : undefined;
+  // Private: subharness's own file, laid over the global folder. Otherwise: the server's global file.
+  const configFile = priv
+    ? configFilePath(cfg.dirs.config, existsSync)
+    : configDir
+      ? configFilePath(configDir, (p) => facts?.configFiles.includes(p) ?? false)
+      : undefined;
 
   const layers: string[] = [];
   if (priv) {
+    layers.push(`subharness's own file (above) is laid over the global config folder; its settings win. Keys and providers set up for your normal opencode are seen too`);
     layers.push("inline config: subharness's two agents (subharness-reader, subharness-editor) plus formatter and LSP off, merged over any OPENCODE_CONFIG_CONTENT in the environment");
     layers.push("project config (opencode.json or .opencode/ in a project folder) is ignored on purpose: a project plugin would run code inside this server");
   }
   // Names only (their values are paths); and only here, since a remote server never sees this environment.
-  if (priv) for (const n of ["OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR"]) if (env[n]) layers.push(`${n} is set in the environment; opencode reads it as another layer`);
+  if (priv && env.OPENCODE_CONFIG) layers.push("OPENCODE_CONFIG is set in the environment; the private server uses subharness's own file in its place");
+  if (priv && env.OPENCODE_CONFIG_DIR) layers.push("OPENCODE_CONFIG_DIR is set in the environment; opencode reads that folder instead of the global config folder");
 
   const byId = new Map((facts?.integrations ?? []).map((i) => [i.id, i]));
   const perProvider = new Map<string, number>();
@@ -114,7 +119,8 @@ export async function configReport(deps: ToolDeps, a: ConfigArgs): Promise<strin
     configDirGuess: guess,
     configFile,
     layers,
-    privateDirs: priv ? (({ XDG_DATA_HOME, XDG_STATE_HOME }) => ({ data: XDG_DATA_HOME, state: XDG_STATE_HOME }))(privateServerDirs(join(cfg.stateDir, "opencode"))) : undefined,
+    privateDirs: priv ? { data: cfg.dirs.server.XDG_DATA_HOME, state: cfg.dirs.server.XDG_STATE_HOME } : undefined,
+    legacy: legacyLines(cfg),
     filtered,
     unavailable,
     providers,
@@ -123,4 +129,22 @@ export async function configReport(deps: ToolDeps, a: ConfigArgs): Promise<strin
     authLogin: priv ? authHint({ cfg, argv1: deps.argv1 ?? process.argv[1] ?? "" }) : undefined,
     authImport: priv ? authHint({ cfg, argv1: deps.argv1 ?? process.argv[1] ?? "", sub: "import <name>" }) : undefined,
   });
+}
+
+/**
+ * What an older install left in the harness's plugin data folder (SUBHARNESS_LEGACY_DIR), which subharness no
+ * longer uses: one line per finding, with a command to copy the keys. Checks existence only; never reads them.
+ */
+function legacyLines(cfg: ToolDeps["cfg"], platform: NodeJS.Platform = process.platform): string[] {
+  const old = cfg.legacyDir;
+  if (!old || old === cfg.dirs.state) return [];
+  const out: string[] = [];
+  const from = join(old, "opencode", "data", "opencode", "auth.json");
+  if (existsSync(from)) {
+    const to = join(cfg.dirs.server.XDG_DATA_HOME, "opencode", "auth.json");
+    const cmd = platform === "win32" ? `copy "${from}" "${to}"` : `cp '${from.replace(/'/g, "'\\''")}' '${to.replace(/'/g, "'\\''")}'`;
+    out.push(`saved keys are still in the old folder ${old}; subharness no longer reads them. To keep them (overwrites any keys saved since): ${cmd}`);
+  }
+  if (existsSync(join(old, "tasks.json"))) out.push(`an old task list (tasks.json) is in ${old}; its tasks are not shown. Delete it when you no longer need it`);
+  return out;
 }

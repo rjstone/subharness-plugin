@@ -30,6 +30,8 @@ export interface Config {
   /** Equals `dirs.state`. */
   stateDir: string;
   dirs: Dirs;
+  /** SUBHARNESS_STATE_DIR was set (so a terminal command must name it too). */
+  stateDirSet: boolean;
   /** An older state folder (the harness's plugin data folder), checked only to tell the user what is left there. */
   legacyDir?: string;
   /** Tool shape or harness name (SUBHARNESS_CLIENT_TYPE); unset: detected. */
@@ -142,6 +144,7 @@ export function loadConfig(
     passEnv: passEnv(env),
     stateDir: dirs.state,
     dirs,
+    stateDirSet: ((v) => v !== undefined && !v.includes("${"))(str(env, "SUBHARNESS_STATE_DIR")),
     legacyDir: ((v) => (v && !v.includes("${") ? v : undefined))(str(env, "SUBHARNESS_LEGACY_DIR")),
     clientType: str(env, "SUBHARNESS_CLIENT_TYPE"),
   };

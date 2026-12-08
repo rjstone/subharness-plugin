@@ -41,7 +41,8 @@ test("live: private opencode server, mock provider: turn, events, edit, reply, i
   process.env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ providers: mod.mockProvider(mock.port) });
   const agents = { "subharness-live": { description: "live test agent", mode: "subagent", system: "LIVE-AGENT",
     permissions: [{ action: "shell", resource: "*", effect: "deny" }] } };
-  const b = new OpencodeBackend(loadConfig({ SUBHARNESS_STATE_DIR: tmp(), ...(process.env.SUBHARNESS_OPENCODE_BIN ? { SUBHARNESS_OPENCODE_BIN: process.env.SUBHARNESS_OPENCODE_BIN } : {}) }), agents);
+  const cfg = loadConfig({ SUBHARNESS_STATE_DIR: tmp(), ...(process.env.SUBHARNESS_OPENCODE_BIN ? { SUBHARNESS_OPENCODE_BIN: process.env.SUBHARNESS_OPENCODE_BIN } : {}) });
+  const b = new OpencodeBackend(cfg, agents);
   let port = "";
   try {
     await b.start();
@@ -88,7 +89,7 @@ test("live: private opencode server, mock provider: turn, events, edit, reply, i
     mock.stop();
   }
   assert.equal(serverRunning(port), false, "opencode serve still running after stop()");
-  assert.ok(existsSync(join(b.serverStateDir!, "data", "opencode", "opencode.db")), "server state is not in serverStateDir");
+  assert.ok(existsSync(join(cfg.dirs.server.XDG_DATA_HOME, "opencode", "opencode.db")), "server data is not in cfg.dirs.server.XDG_DATA_HOME");
 });
 
 test("live: a real free model answers (a free-limit / 429 is reported as skipped)", { skip, timeout: 180_000 }, async (t) => {

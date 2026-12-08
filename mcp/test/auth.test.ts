@@ -7,15 +7,14 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { authHint, planAuth } from "../src/authcmd.ts";
 import { loadConfig } from "../src/config.ts";
-import { privateServerDirs } from "../src/opencode.ts";
 
 const SERVER = fileURLToPath(new URL("../src/server.ts", import.meta.url));
 const tmp = () => mkdtempSync(join(tmpdir(), "sh-auth-"));
 
 test("planAuth: login, logout and list run opencode's command against the private folders", () => {
   const state = tmp();
-  const dirs = privateServerDirs(join(state, "opencode"));
   const env = { SUBHARNESS_STATE_DIR: state };
+  const dirs = loadConfig(env).dirs.server;
   assert.deepEqual(planAuth(["login"], env), { kind: "run", args: ["auth", "login", "--standalone"], dirs });
   assert.deepEqual(planAuth(["login", "openrouter"], env), { kind: "run", args: ["auth", "login", "--standalone", "openrouter"], dirs });
   assert.deepEqual(planAuth(["logout", "x"], env), { kind: "run", args: ["auth", "logout", "--standalone", "x"], dirs });
@@ -25,7 +24,7 @@ test("planAuth: login, logout and list run opencode's command against the privat
 test("planAuth: the default state folder is used when none is set", () => {
   const p = planAuth(["list"], {});
   assert.equal(p.kind, "run");
-  if (p.kind === "run") assert.deepEqual(p.dirs, privateServerDirs(join(loadConfig({}).stateDir, "opencode")));
+  if (p.kind === "run") assert.deepEqual(p.dirs, loadConfig({}).dirs.server);
 });
 
 test("planAuth: import needs names or --all; export, unknown words and nothing refuse", () => {
@@ -181,15 +180,16 @@ test("auth: export, unknown subcommands and a missing binary exit nonzero", () =
   assert.equal(r.status, 2);
 });
 
-test("authHint: always sets the state folder; npx when installed from npm, node <path> otherwise", () => {
+test("authHint: sets the state folder only when SUBHARNESS_STATE_DIR was set; npx when installed from npm, node <path> otherwise", () => {
   const cfg = loadConfig({ SUBHARNESS_STATE_DIR: "/data/sh" });
   assert.equal(authHint({ cfg, argv1: "/home/u/.npm/_npx/abc/node_modules/subharness-mcp/dist/server.js", platform: "linux" }), "SUBHARNESS_STATE_DIR='/data/sh' npx -y subharness-mcp auth login");
   assert.equal(authHint({ cfg, argv1: "/usr/lib/node_modules/subharness-mcp/dist/server.js", platform: "linux" }), "SUBHARNESS_STATE_DIR='/data/sh' npx -y subharness-mcp auth login");
   assert.equal(authHint({ cfg, argv1: "/p/mcp/dist/server.js", platform: "linux" }), "SUBHARNESS_STATE_DIR='/data/sh' node /p/mcp/dist/server.js auth login");
   assert.equal(authHint({ cfg, argv1: "/my plugin/server.js", platform: "linux" }), "SUBHARNESS_STATE_DIR='/data/sh' node '/my plugin/server.js' auth login");
   assert.equal(authHint({ cfg, argv1: "/p/server.js", platform: "linux", sub: "import <name>" }), "SUBHARNESS_STATE_DIR='/data/sh' node /p/server.js auth import <name>");
-  // the default state folder is named too: the terminal's own default can differ from the MCP server's
-  assert.match(authHint({ cfg: loadConfig({}), argv1: "/p/server.js", platform: "linux" }), /^SUBHARNESS_STATE_DIR='.+' node/);
+  // the default folders are the same for the terminal and every harness: no prefix
+  assert.equal(authHint({ cfg: loadConfig({}), argv1: "/p/server.js", platform: "linux" }), "node /p/server.js auth login");
+  assert.equal(authHint({ cfg: loadConfig({}), argv1: "C:\\p\\server.js", platform: "win32" }), "node C:\\p\\server.js auth login");
 });
 
 test("authHint: a custom opencode binary is carried, quotes in values are escaped", () => {

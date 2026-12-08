@@ -7,11 +7,10 @@ import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { loadConfig } from "./config.ts";
 import type { Config } from "./config.ts";
-import { privateServerDirs } from "./opencode.ts";
 import { findExecutable } from "./process.ts";
 import { join } from "node:path";
 
-type Dirs = Record<string, string>;
+type Dirs = import("./config.ts").ServerDirs;
 export type AuthPlan =
   | { kind: "run"; args: string[]; dirs: Dirs } // login | logout | list
   | { kind: "import"; names: string[] | "all"; dirs: Dirs }
@@ -30,7 +29,7 @@ export function planAuth(argv: string[], env: NodeJS.ProcessEnv): AuthPlan {
   if (cfg.server.kind !== "private") {
     return { kind: "refuse", message: "subharness is not running its own opencode server (SUBHARNESS_SERVER is set), so there is no private store to put keys in. Run `opencode auth login` for the server you use instead." };
   }
-  const dirs = privateServerDirs(join(cfg.stateDir, "opencode"));
+  const dirs = cfg.dirs.server;
   const [sub, ...rest] = argv;
   if (sub === "login" || sub === "logout" || sub === "list") return { kind: "run", args: ["auth", sub, "--standalone", ...rest], dirs };
   if (sub === "import") {
@@ -125,8 +124,9 @@ export function authHint(o: { cfg: Config; argv1: string; platform?: NodeJS.Plat
     ? "npx -y subharness-mcp"
     : `node ${pathArg}`;
   const cmd = `${base} auth ${o.sub ?? "login"}`;
-  const vars: [string, string][] = [["SUBHARNESS_STATE_DIR", o.cfg.stateDir]];
+  const vars: [string, string][] = o.cfg.stateDirSet ? [["SUBHARNESS_STATE_DIR", o.cfg.stateDir]] : [];
   if (o.cfg.opencodeBin !== "opencode") vars.push(["SUBHARNESS_OPENCODE_BIN", o.cfg.opencodeBin]);
+  if (vars.length === 0) return cmd;
   if (!win) return `${vars.map(([k, v]) => `${k}=${posixQuote(v)}`).join(" ")} ${cmd}`;
   const cmdExe = `${vars.map(([k, v]) => `set "${k}=${v}"`).join(" && ")} && ${cmd}`;
   const ps = `${vars.map(([k, v]) => `$env:${k}='${v.replace(/'/g, "''")}'`).join("; ")}; ${cmd}`;
