@@ -115,8 +115,8 @@ be overridden the same way. Parameters and detection: [REFERENCE.md](REFERENCE.m
   commands (`ls`, `cat`, `git log`, `git diff`, ...). The read tool refuses key files and folders
   (`.env`, `.ssh`, `.aws`, `.git/config` and others), though grep has known gaps. No web access, no
   other MCP tools.
-- **Editing (worktree):** subharness creates a git worktree on a new `subharness/...` branch and
-  the agent edits only there. Changes are left uncommitted for you to review and merge. Check
+- **Editing (worktree):** subharness creates a git worktree on a new `subharness/...` branch, in
+  `.subharness/worktrees/<id>` at the repo's root (git ignores it locally), and the agent edits only there. Changes are left uncommitted for you to review and merge. Check
   the diff before you take it, especially files that run code (git hooks, `package.json` scripts,
   CI files).
 - **No shell for editors** unless you set `SUBHARNESS_EDITOR_SHELL=true`, and that shell is not
@@ -136,9 +136,9 @@ you saved with your own `opencode auth login`**. Never paste a key into the chat
   `SUBHARNESS_PASS_ENV`.
 - **Type a key once** in a terminal: `npx -y subharness-mcp auth login openrouter` (opencode asks for
   the key there; no restart). To copy keys you already saved in opencode:
-  `npx -y subharness-mcp auth import openrouter`, or `auth import --all`. Use the exact command the
-  `config` tool prints: it starts with `SUBHARNESS_STATE_DIR=...` so the key lands in the folder your
-  install really uses (a plugin install keeps its data in its own folder, not the default one).
+  `npx -y subharness-mcp auth import openrouter`, or `auth import --all`. Every harness and the terminal
+  use the same folders ([where things are](REFERENCE.md#where-subharness-keeps-things)), so the command
+  needs no prefix unless you set `SUBHARNESS_STATE_DIR`; the `config` tool prints the exact command.
 - **A custom OpenAI-compatible provider**: add it to your opencode config. Reflection's public
   endpoint as an example (a placeholder `apiKey` is only for a proxy that injects the key or a
   provider that needs none; real keys go in with `auth login` or an environment variable):
